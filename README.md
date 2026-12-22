@@ -149,6 +149,7 @@ Last checked in the build environment (Linux, Node 24, no Docker):
 ## Documentation
 
 - [Install and deploy](docs/INSTALL.md)
+- [Deploy on Railway (free plan)](docs/DEPLOY_RAILWAY.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Backup and restore](docs/BACKUP_RESTORE.md)
 - [Updating](docs/UPDATING.md)
