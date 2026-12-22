@@ -181,8 +181,8 @@ input[type="checkbox"] { accent-color: #5b9dff; width: 16px; height: 16px; }
 /* ── Dashboard ── */
 .hero { padding: 24px 26px; margin-bottom: 18px; display: flex; gap: 22px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .hero h1 { font-size: 27px; font-weight: 600; }
-.hero p { color: var(--muted); margin-top: 6px; max-width: 560px; }
-.hero canvas { width: 210px; height: 140px; flex-shrink: 0; }
+.hero p { color: var(--muted); margin-top: 6px; max-width: 420px; }
+.hero canvas { width: 180px; height: 132px; flex-shrink: 0; }
 .grid { display: grid; gap: 14px; }
 .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
 .stat { padding: 16px 18px; }
