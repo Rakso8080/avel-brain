@@ -1,0 +1,28 @@
+import { processDocument } from './knowledge/ingest';
+import { processResearchRun } from './research/radar';
+import { executeAgentRun, resumeAgentRun } from './agents/runner';
+import { synthesizeWorkflow } from './agents/orchestrator';
+import { extractConversationMemories } from './brain/extract-memory';
+
+export type JobHandler = (payload: Record<string, any>) => Promise<void>;
+
+export const JOB_HANDLERS: Record<string, JobHandler> = {
+  'document.ingest': async (p) => {
+    await processDocument(String(p.documentId ?? ''));
+  },
+  'research.run': async (p) => {
+    await processResearchRun(String(p.runId ?? ''), p.userId ? String(p.userId) : null);
+  },
+  'agent.run': async (p) => {
+    await executeAgentRun(String(p.runId ?? ''));
+  },
+  'agent.resume': async (p) => {
+    await resumeAgentRun(String(p.runId ?? ''));
+  },
+  'workflow.synthesize': async (p) => {
+    await synthesizeWorkflow(String(p.parentRunId ?? ''));
+  },
+  'memory.extract': async (p) => {
+    await extractConversationMemories(String(p.conversationId ?? ''), p.userId ? String(p.userId) : null);
+  },
+};

@@ -1,0 +1,161 @@
+# AVEL BRAIN
+
+**The self-hosted AI Business Operating System by Avel Agency.**
+
+AVEL BRAIN connects ideas, business intelligence, AI agents, knowledge, strategy and execution in one private workspace. You own the server, the database and the AI keys. There is no Avel cloud and no telemetry. Every number, citation, agent step and activity entry comes from real workspace data or a real model call.
+
+```
+Ideas & analysis → Projects & tasks → Knowledge with citations → Agents with approvals → Business simulator → Live 3D Brain
+```
+
+---
+
+## What is in the box
+
+| Area | What it does |
+| --- | --- |
+| **Onboarding wizard** | Creates the owner account and workspace, connects and verifies an AI provider, discovers its models and sets one model per role (with optional fallbacks). |
+| **Central Brain** | Streaming chat with SSE, conversation history, tool calls, memory extraction and retrieval. Shows citations when workspace sources are used. Follows the workspace language, currency and timezone. |
+| **Ideas** | Idea library, Idea Atlas, 2D/3D Idea Tree, structured 9-dimension analysis with `evidence` / `assumption` / `estimate` labels, AI studio (improve, alternatives, red-team critique, business models), AI idea extraction, combine two ideas, versions, comments, links and conversion to a project. |
+| **Opportunity Radar** | Researches topics you choose with your own search API key (Tavily, Brave Search or Serper), extracts sourced opportunities and can convert them into ideas. No fake opportunities: without a search key the radar tells you it is not configured. |
+| **Knowledge Center** | Upload PDF, DOCX, XLSX/XLS, TXT, Markdown, CSV, JSON, HTML, code files and images. Extracts text, chunks and embeds it, writes an AI summary and creates a linked memory. |
+| **Projects, tasks, milestones** | Kanban tasks, milestones, comments, budgets, an AI planner that proposes tasks/milestones, and explicit accept before anything is created. |
+| **Agents** | Seven default agents (CEO, Research, Finance, Innovation, Growth, Project, Critical) with editable instructions, model role, tools and 4 autonomy levels. Real tool runs with a visible step log. Sensitive actions (email) pause for explicit approval. Emergency stop. Team review workflow (Research + Finance + Critical, then CEO synthesis). |
+| **Business Simulator** | Deterministic financial model with base, best and worst scenarios. Saved simulations stay linked to ideas. |
+| **3D experiences** | Dreaming Brain and AI Activity Space built from real workspace events; Idea Tree from real idea links and similarity. Idea Tree has a 2D fallback when WebGL is unavailable. |
+| **Collaboration & privacy** | Roles: owner, admin, editor, viewer. Invite by secure link (and email when SMTP is configured). Private ideas, memories and documents stay private; search, AI context, activity and export respect visibility. |
+| **Operations** | Analytics, token usage and estimated cost, spending limit, activity log, workspace JSON export, SMTP + search integrations, backup/restore scripts, Docker Compose, health endpoint. |
+
+---
+
+## Quick start (local)
+
+Requirements: **Node.js 22 or newer** and npm. No external database is needed for a local start.
+
+```bash
+npm install
+npm run dev
+```
+
+Open <http://localhost:3000>. The first run opens the onboarding wizard. Local data is stored in `.data/pgdata` (embedded PostgreSQL with pgvector) and `uploads/`. Both folders are git-ignored.
+
+Start the development server on another port with `PORT=3100 npm run dev`.
+
+### Production locally
+
+```bash
+cp .env.example .env        # set APP_SECRET (openssl rand -base64 48)
+npm run build
+npm start
+```
+
+In production `APP_SECRET` is required (at least 16 characters). For plain HTTP on localhost only, also set `COOKIE_SECURE=false`.
+
+### Docker Compose (recommended for a server)
+
+```bash
+cp .env.example .env
+# Set APP_SECRET, POSTGRES_PASSWORD, APP_URL, and optionally ACCESS_CODE
+docker compose up -d --build
+```
+
+This starts the app and `pgvector/pgvector:pg16`. For HTTPS with automatic certificates, set `APP_DOMAIN` and run `docker compose --profile https up -d`. See [docs/INSTALL.md](docs/INSTALL.md).
+
+---
+
+## Access code gate (one entry per user)
+
+You can protect an installation with an access code. When `ACCESS_CODE` (or its SHA-256 hash in `ACCESS_CODE_SHA256`) is set:
+
+- Every visitor must enter the code before they can open a page or call an API.
+- A correct entry stores a signed, http-only cookie for one year. Each user types the code **only one time** in that browser.
+- API calls without the code get `401 access_required`; pages redirect to `/access`.
+- Changing the code invalidates all old cookies. `/api/health` stays public for monitoring.
+
+Set it in the environment (or in your hosting secrets), never in the repository:
+
+```bash
+ACCESS_CODE='your-long-code'               # or:
+ACCESS_CODE_SHA256="$(printf '%s' 'your-long-code' | sha256sum | cut -d' ' -f1)"
+```
+
+Without these variables the gate is off. Wrong codes are rate limited (10 tries per minute per IP).
+
+---
+
+## AI providers
+
+Connect any of: **OpenAI, Anthropic, Google Gemini, Ollama (local) or any OpenAI-compatible endpoint** in Settings → AI Connections or in the onboarding wizard. Each provider is verified with a real request before it is saved. API keys are encrypted at rest (AES-256-GCM with a key derived from `APP_SECRET`) and are never returned by the API or included in exports.
+
+Model roles: `brain`, `reasoning`, `research`, `fast`, `documents`, `agents`, `embeddings`. Each role can use its own model and an optional fallback. Semantic retrieval turns on when the `embeddings` route is set; otherwise keyword retrieval is used.
+
+Web research (Opportunity Radar, agents, Brain) needs your own Tavily, Brave Search or Serper key in Settings → Integrations. SMTP email (invites and approved agent emails) uses your own SMTP server.
+
+---
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Development server on `PORT` (default 3000). |
+| `npm run build` | Production build. |
+| `npm run start` | Production server on `PORT` (default 3000). |
+| `npm run typecheck` | TypeScript check. |
+| `npm run db:migrate` | Apply SQL migrations to `DATABASE_URL` (PostgreSQL) or `.data/pgdata` (embedded). |
+| `npm run test:smoke` | End-to-end smoke test (see below). |
+| `scripts/backup.sh` / `scripts/restore.sh` | Backup and restore database + uploads. |
+
+---
+
+## Smoke test
+
+`npm run test:smoke` drives the real HTTP API on a fresh installation: access gate, onboarding, provider validation, routing, streaming chat with a tool call, memories, ideas and AI studio, project planning, document upload and indexing, briefing, agents with tool call, approval-gated email, emergency stop, team review, simulator, invites, role permissions, private items, search, analytics, activity, 3D data feeds and export. It starts its own local mock OpenAI-compatible server and mock SMTP server, so it needs no real keys and no internet access.
+
+Use a fresh data directory; the script refuses to run if the installation already has a user.
+
+```bash
+# terminal 1 — production server on a separate port with a fresh database
+DATA_DIR=/tmp/avel-smoke/data UPLOAD_DIR=/tmp/avel-smoke/uploads \
+APP_SECRET=smoke-test-secret-0123456789abcdef COOKIE_SECURE=false \
+ACCESS_CODE=smoke-access-code-12345 PORT=3100 npm start
+
+# terminal 2
+SMOKE_BASE_URL=http://127.0.0.1:3100 SMOKE_ACCESS_CODE=smoke-access-code-12345 npm run test:smoke
+```
+
+Leave out `ACCESS_CODE` and `SMOKE_ACCESS_CODE` to test with the gate off.
+
+---
+
+## Verified status
+
+Last checked in the build environment (Linux, Node 24, no Docker):
+
+- **Passed:** `npx tsc --noEmit`; `npm run build`; smoke test **140/140 checks** against the production server (`next start`) with the embedded Postgres database and the access gate enabled; backup and restore of the embedded database + uploads.
+- **Not verified here (needs your configuration):** real OpenAI, Anthropic, Gemini or Ollama endpoints; real Tavily, Brave or Serper web search; a real SMTP provider; the PostgreSQL + pgvector path via `DATABASE_URL` (covered by code and SQL, the smoke run used embedded Postgres).
+- **Not verified here (needs Docker):** `docker build` and `docker compose up`. The Dockerfile, compose file and entrypoint follow the same steps that were run locally, but they were not built in this environment.
+- **Not verified here (needs a browser session):** automated click-through or visual review of every screen. Pages compile and server-render in the production build; the smoke test covers the API only.
+
+## Known limitations
+
+- Single-instance design: the background worker and rate limiter run in process. Do not run several app replicas against one database.
+- No public self-signup. The owner creates the workspace, then invites people.
+- Token costs are estimates based on configurable per-model prices; they are not billing data.
+- Image extraction depends on the configured document model; PDF scans without a text layer need OCR outside AVEL BRAIN.
+- Web research and the Opportunity Radar are off until you add a search API key.
+- Embedded Postgres backups should be taken while the app is stopped; use PostgreSQL for online `pg_dump` backups.
+- The interface text is English. AI answers, dates and currencies follow the workspace settings.
+
+## Documentation
+
+- [Install and deploy](docs/INSTALL.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Backup and restore](docs/BACKUP_RESTORE.md)
+- [Updating](docs/UPDATING.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Security](docs/SECURITY.md)
+- [Development](docs/DEVELOPMENT.md)
+
+## License
+
+Proprietary software © Avel Agency. All rights reserved. No license is granted for redistribution or resale without written permission from Avel Agency.

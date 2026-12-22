@@ -1,0 +1,348 @@
+'use client';
+
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import dynamic from 'next/dynamic';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowUpRight, Boxes, GitBranch, List, Network, RefreshCw, X } from 'lucide-react';
+import clsx from 'clsx';
+import { relativeTime, useApi } from '@/lib/client';
+import { Badge, Card, EmptyState, InfoNote, Skeleton } from '@/components/ui';
+
+const IdeaTreeScene = dynamic(() => import('./IdeaTreeScene'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center">
+      <div className="flex flex-col items-center gap-3 text-xs text-mist-400">
+        <div className="relative h-16 w-16">
+          <div className="absolute inset-0 animate-pulse rounded-full bg-emerald-500/20 blur-xl" />
+          <div className="absolute inset-3 rounded-full border border-azure-300/30" />
+        </div>
+        Growing your idea tree…
+      </div>
+    </div>
+  ),
+});
+
+interface GraphIdea {
+  id: string;
+  name: string;
+  category: string;
+  status: string;
+  description: string | null;
+  score: number | null;
+  updated_at: string;
+}
+interface GraphLink {
+  id: string;
+  source: string;
+  target: string;
+  relation: string;
+}
+
+const STATUS_COLORS: Record<string, string> = {
+  seed: '#fbbf24',
+  exploring: '#38bdf8',
+  validated: '#34d399',
+  building: '#63a6ff',
+  parked: '#94a3b8',
+  archived: '#64748b',
+};
+
+class SceneBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch() {
+    this.props.onError();
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+function hasWebGL(): boolean {
+  try {
+    const c = document.createElement('canvas');
+    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
+
+export function IdeaTree({ initialSelect, className }: { initialSelect?: string | null; className?: string }) {
+  const graph = useApi<{ ideas: GraphIdea[]; links: GraphLink[] }>('/api/ideas/graph');
+  const [view, setView] = useState<'3d' | 'list'>('3d');
+  const [can3d, setCan3d] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelect ?? null);
+  const [category, setCategory] = useState<string | null>(initialSelect ? null : null);
+
+  useEffect(() => {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const small = window.innerWidth < 768;
+    const ok = hasWebGL() && !reduced;
+    setCan3d(ok);
+    if (!ok || small) setView('list');
+  }, []);
+
+  // Refresh the tree periodically so it reflects new, edited or archived ideas
+  useEffect(() => {
+    const id = setInterval(() => graph.refresh(), 20000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ideas = graph.data?.ideas ?? [];
+  const links = graph.data?.links ?? [];
+  const categories = useMemo(() => Array.from(new Set(ideas.map((i) => i.category || 'Uncategorized'))).sort(), [ideas]);
+  const selected = ideas.find((i) => i.id === selectedId) ?? null;
+  const selectedLinks = useMemo(() => (selected ? links.filter((l) => l.source === selected.id || l.target === selected.id) : []), [links, selected]);
+  const use3d = view === '3d' && can3d && !failed;
+
+  const onSelect = useCallback((id: string | null) => {
+    setSelectedId(id);
+    if (id) {
+      const idea = ideas.find((i) => i.id === id);
+      if (idea && category && idea.category !== category) setCategory(null);
+    }
+  }, [ideas, category]);
+
+  if (graph.loading && !graph.data) {
+    return (
+      <div className={className}>
+        <Skeleton className="h-[520px] rounded-3xl" />
+      </div>
+    );
+  }
+  if (graph.error && !graph.data) {
+    return <InfoNote tone="red">Could not load the idea graph: {graph.error}</InfoNote>;
+  }
+
+  if (ideas.length === 0) {
+    return (
+      <Card className={clsx('rounded-3xl', className)}>
+        <EmptyState
+          icon={Network}
+          title="Your Idea Tree is a seed"
+          description="Every idea you capture becomes a leaf on the tree, grouped by category and linked to related ideas. Add two or more ideas to see branches grow."
+          action={
+            <Link href="/ideas?new=1" className="btn btn-primary">
+              Capture your first idea
+            </Link>
+          }
+        />
+      </Card>
+    );
+  }
+
+  return (
+    <div className={clsx('space-y-3', className)}>
+      <Card padded={false} className="relative overflow-hidden rounded-3xl">
+        <div className="relative h-[480px] w-full sm:h-[560px]">
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_80%,rgba(52,150,120,0.14),transparent_60%)]" />
+          {use3d ? (
+            <SceneBoundary onError={() => setFailed(true)}>
+              <IdeaTreeScene ideas={ideas} links={links} categoryFilter={category} selectedId={selectedId} onSelect={onSelect} />
+            </SceneBoundary>
+          ) : (
+            <GraphList ideas={ideas} links={links} category={category} selectedId={selectedId} onSelect={onSelect} />
+          )}
+
+          {/* Top-left stats */}
+          <div className="pointer-events-none absolute left-4 top-4 flex flex-wrap gap-2">
+            <span className="chip border-azure-400/20 bg-ink-900/70 backdrop-blur">
+              <Network size={11} className="text-azure-300" /> {ideas.length} ideas · {categories.length} categories · {links.length} links
+            </span>
+          </div>
+
+          {/* View toggle + refresh */}
+          <div className="absolute right-3 top-3 flex items-center gap-1 rounded-xl border border-white/[0.07] bg-ink-900/70 p-1 backdrop-blur">
+            <button
+              onClick={() => (can3d ? setView('3d') : undefined)}
+              disabled={!can3d}
+              title={can3d ? '3D idea tree' : '3D is disabled by reduced-motion settings or missing WebGL'}
+              className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition', use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100 disabled:opacity-40')}
+            >
+              <Boxes size={13} /> 3D tree
+            </button>
+            <button
+              onClick={() => setView('list')}
+              className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition', !use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100')}
+            >
+              <List size={13} /> Graph & list
+            </button>
+            <button onClick={() => graph.refresh()} className="rounded-lg p-1.5 text-mist-400 transition hover:bg-white/8 hover:text-mist-100" aria-label="Refresh graph" title="Refresh">
+              <RefreshCw size={13} />
+            </button>
+          </div>
+
+          {/* Category filter chips */}
+          <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setCategory(null)}
+              className={clsx('rounded-full border px-2.5 py-1 text-[11px] font-medium backdrop-blur transition', !category ? 'border-azure-400/40 bg-azure-500/20 text-azure-50' : 'border-white/10 bg-ink-900/70 text-mist-300 hover:text-mist-50')}
+            >
+              All categories
+            </button>
+            {categories.map((c) => (
+              <button
+                key={c}
+                onClick={() => setCategory(category === c ? null : c)}
+                className={clsx(
+                  'rounded-full border px-2.5 py-1 text-[11px] font-medium backdrop-blur transition',
+                  category === c ? 'border-azure-400/40 bg-azure-500/20 text-azure-50' : 'border-white/10 bg-ink-900/70 text-mist-300 hover:text-mist-50'
+                )}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+
+          {/* Selected idea inspector */}
+          <AnimatePresence>
+            {selected ? (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                className="glass-strong absolute left-4 top-16 w-[300px] max-w-[calc(100%-2rem)] rounded-2xl p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-mist-500">{selected.category || 'Uncategorized'}</span>
+                  <button onClick={() => setSelectedId(null)} className="rounded-md p-1 text-mist-400 hover:bg-white/8 hover:text-mist-100" aria-label="Close idea details">
+                    <X size={13} />
+                  </button>
+                </div>
+                <p className="mt-1 font-display text-[15px] font-semibold leading-snug text-mist-50">{selected.name}</p>
+                {selected.description ? <p className="mt-1.5 line-clamp-3 text-[12px] leading-relaxed text-mist-400">{selected.description}</p> : null}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <Badge tone="neutral" dot>
+                    <span style={{ color: STATUS_COLORS[selected.status] }}>{selected.status}</span>
+                  </Badge>
+                  {selected.score != null ? <Badge tone="cyan">Score {selected.score.toFixed(1)}/10</Badge> : null}
+                  <span className="text-[10.5px] text-mist-500">Updated {relativeTime(selected.updated_at)}</span>
+                </div>
+                {selectedLinks.length > 0 ? (
+                  <div className="mt-3 space-y-1">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-mist-500">Connections ({selectedLinks.length})</p>
+                    {selectedLinks.slice(0, 4).map((l) => {
+                      const otherId = l.source === selected.id ? l.target : l.source;
+                      const other = ideas.find((i) => i.id === otherId);
+                      if (!other) return null;
+                      return (
+                        <button key={l.id} onClick={() => setSelectedId(other.id)} className="flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[11.5px] text-mist-300 transition hover:bg-white/[0.06] hover:text-mist-50">
+                          <GitBranch size={11} className="shrink-0 text-azure-300" />
+                          <span className="truncate">{other.name}</span>
+                          <span className="ml-auto shrink-0 text-[10px] text-mist-500">{l.relation.replace(/_/g, ' ')}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                <div className="mt-3 flex items-center gap-2">
+                  <Link href={`/ideas/${selected.id}`} className="btn btn-primary btn-sm">
+                    Open idea <ArrowUpRight size={13} />
+                  </Link>
+                  <Link href={`/ideas?combine=${selected.id}`} className="btn btn-secondary btn-sm">
+                    Combine
+                  </Link>
+                </div>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+        </div>
+      </Card>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-mist-400">
+          {Object.entries(STATUS_COLORS)
+            .filter(([k]) => k !== 'archived')
+            .map(([k, c]) => (
+              <span key={k} className="inline-flex items-center gap-1.5 capitalize">
+                <span className="h-2 w-2 rounded-sm" style={{ background: c }} /> {k}
+              </span>
+            ))}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-px w-4 bg-aurora/70" /> connection
+          </span>
+        </div>
+        <p className="text-[10.5px] text-mist-500">
+          {use3d ? 'Drag to rotate · Scroll to zoom · Click a leaf to inspect. ' : ''}
+          The trunk is your knowledge base; branches are categories; leaves are your ideas.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Accessible 2D alternative: grouped idea list with link counts. */
+function GraphList({
+  ideas,
+  links,
+  category,
+  selectedId,
+  onSelect,
+}: {
+  ideas: GraphIdea[];
+  links: GraphLink[];
+  category: string | null;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+}) {
+  const linkCount = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of links) {
+      m.set(l.source, (m.get(l.source) ?? 0) + 1);
+      m.set(l.target, (m.get(l.target) ?? 0) + 1);
+    }
+    return m;
+  }, [links]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, GraphIdea[]>();
+    for (const idea of ideas) {
+      if (category && (idea.category || 'Uncategorized') !== category) continue;
+      const key = idea.category || 'Uncategorized';
+      map.set(key, [...(map.get(key) ?? []), idea]);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1].length - a[1].length);
+  }, [ideas, category]);
+
+  return (
+    <div className="h-full overflow-y-auto px-4 pb-16 pt-16 sm:px-6">
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+        {grouped.map(([cat, list]) => (
+          <div key={cat}>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="font-display text-[13px] font-semibold text-mist-100">{cat}</h3>
+              <span className="text-[11px] text-mist-500">{list.length}</span>
+            </div>
+            <div className="space-y-1.5">
+              {list.map((idea) => (
+                <button
+                  key={idea.id}
+                  onClick={() => onSelect(idea.id === selectedId ? null : idea.id)}
+                  className={clsx(
+                    'flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition',
+                    selectedId === idea.id ? 'border-azure-400/40 bg-azure-500/10' : 'border-white/[0.06] bg-white/[0.025] hover:border-white/15 hover:bg-white/[0.05]'
+                  )}
+                >
+                  <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: STATUS_COLORS[idea.status] || '#63a6ff' }} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] font-medium text-mist-100">{idea.name}</span>
+                    <span className="mt-0.5 block text-[10.5px] text-mist-500">
+                      {idea.status}
+                      {idea.score != null ? ` · score ${idea.score.toFixed(1)}` : ''} · {linkCount.get(idea.id) ?? 0} link{(linkCount.get(idea.id) ?? 0) === 1 ? '' : 's'}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
