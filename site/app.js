@@ -15,6 +15,33 @@
     ['parked', 'Parked'],
   ];
   const MAX_NOTE_CHARS = 120000;
+  const MAX_NOTE_FILES = 20;
+  const STUDIO_KINDS = [
+    {
+      key: 'improve',
+      label: 'Improve',
+      system:
+        'You are a sharp business coach inside AVEL BRAIN. Improve the idea given by the user. Return concise markdown with exactly these sections: "## Sharper version" (one paragraph), "## 5 concrete upgrades" (a list of 5 bullets) and "## What to remove" (bullets). Do not invent market numbers or statistics. Label assumptions as assumptions.',
+    },
+    {
+      key: 'alternatives',
+      label: 'Alternatives',
+      system:
+        'You are a creative strategist inside AVEL BRAIN. Suggest 4 alternative directions for the idea given by the user. Return concise markdown with one "## " heading per alternative. Under each heading, give: who it is for, why it could work, and the main risk. Do not invent statistics.',
+    },
+    {
+      key: 'redteam',
+      label: 'Red-team',
+      system:
+        'You are a direct, skeptical investor inside AVEL BRAIN. Red-team the idea given by the user. Return concise markdown with exactly these sections: "## Biggest risks" (bullets), "## Fatal flaws to test first" (bullets), "## Questions the founder must answer" (bullets) and "## Kill criteria" (bullets). Be specific. Do not invent numbers.',
+    },
+    {
+      key: 'model',
+      label: 'Business models',
+      system:
+        'You are a business model designer inside AVEL BRAIN. Propose 3 business models for the idea given by the user. Return concise markdown with one "## " heading per model. Under each heading, give: how it earns money, who pays, the price logic (do not invent market data), and the main trade-off.',
+    },
+  ];
 
   /* ───────────────────────────── helpers ───────────────────────────── */
 
@@ -46,6 +73,12 @@
     spark: '<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/>',
     download: '<path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v3h16v-3"/>',
     upload: '<path d="M12 21V9m0 0 4 4m-4-4-4 4"/><path d="M4 4h16"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    pulse: '<path d="M3 12h4l2.5-7 5 14L17 12h4"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    wand: '<path d="m15 4 5 5L7 22H2v-5Z"/><path d="m13 6 5 5"/><path d="M19 2v3M22 5h-3"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   };
   function svgIcon(name, size = 17) {
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -53,6 +86,41 @@
   function statusLabel(v) {
     const f = IDEA_STATUSES.find(([k]) => k === v);
     return f ? f[1] : 'Seed';
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        toast('Copied to clipboard');
+        return;
+      }
+      throw new Error('no clipboard');
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        toast('Copied to clipboard');
+      } catch {
+        toast('Could not copy. Select the text and copy it manually.');
+      }
+    }
+  }
+  function downloadBlob(filename, content, mime) {
+    const blob = content instanceof Blob ? content : new Blob([content], { type: mime || 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
   /* ───────────────────────────── state ───────────────────────────── */
@@ -359,6 +427,140 @@
     }
     return { text, usage, model: modelUsed };
   }
+  async function aiStream(cfg, { system = '', messages = [], temperature = 0.4, maxTokens = 1200, onDelta, signal } = {}) {
+    if (!aiConfigured(cfg)) throw new Error('No AI provider is configured. Add a provider, model and API key in Settings.');
+    const provider = cfg.provider || 'openai';
+    let text = '';
+    let usage = null;
+    let modelUsed = cfg.model;
+    const emit = (piece) => {
+      if (!piece) return;
+      text += piece;
+      if (onDelta) onDelta(piece, text);
+    };
+    const readSSE = async (res, onEvent) => {
+      if (!res.body) throw new Error('This browser does not support streaming responses.');
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, cut).replace(/\r$/, '');
+          buf = buf.slice(cut + 1);
+          if (!line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          try {
+            onEvent(JSON.parse(data));
+          } catch {
+            /* skip malformed keepalive frames */
+          }
+        }
+      }
+    };
+    try {
+      if (provider === 'anthropic') {
+        const res = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          signal,
+          headers: {
+            'content-type': 'application/json',
+            'x-api-key': cfg.apiKey,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true',
+          },
+          body: JSON.stringify({
+            model: cfg.model,
+            max_tokens: maxTokens,
+            temperature,
+            stream: true,
+            ...(system ? { system } : {}),
+            messages: messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
+          }),
+        });
+        if (!res.ok) {
+          const data = await readJson(res);
+          throw new Error(apiError(data, res.status));
+        }
+        let streamErr = null;
+        await readSSE(res, (ev) => {
+          if (ev.type === 'message_start') {
+            if (ev.message && ev.message.model) modelUsed = ev.message.model;
+            usage = { ...(usage || {}), input: (ev.message && ev.message.usage && ev.message.usage.input_tokens) ?? 0 };
+          } else if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') {
+            emit(ev.delta.text || '');
+          } else if (ev.type === 'message_delta') {
+            if (ev.usage) usage = { ...(usage || {}), output: ev.usage.output_tokens ?? 0 };
+          } else if (ev.type === 'error') {
+            streamErr = (ev.error && ev.error.message) || 'stream error';
+          }
+        });
+        if (streamErr) throw new Error('AI provider error: ' + streamErr);
+      } else if (provider === 'gemini') {
+        const base = String(cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+        const url = `${base}/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cfg.apiKey)}`;
+        const body = {
+          contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+          generationConfig: { temperature, maxOutputTokens: maxTokens },
+        };
+        if (system) body.systemInstruction = { parts: [{ text: system }] };
+        const res = await fetch(url, { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        if (!res.ok) {
+          const data = await readJson(res);
+          throw new Error(apiError(data, res.status));
+        }
+        await readSSE(res, (ev) => {
+          const parts = (ev.candidates && ev.candidates[0] && ev.candidates[0].content && ev.candidates[0].content.parts) || [];
+          emit(parts.map((p) => p.text || '').join(''));
+          if (ev.usageMetadata) usage = { input: ev.usageMetadata.promptTokenCount ?? 0, output: ev.usageMetadata.candidatesTokenCount ?? 0 };
+          if (ev.modelVersion) modelUsed = ev.modelVersion;
+        });
+      } else {
+        const base = String(cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+        const msgs = [];
+        if (system) msgs.push({ role: 'system', content: system });
+        for (const m of messages) msgs.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content });
+        const isOpenAI = /^https:\/\/api\.openai\.com\//i.test(base);
+        const body = { model: cfg.model, messages: msgs, temperature, stream: true, ...(isOpenAI ? { stream_options: { include_usage: true } } : {}) };
+        const res = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          signal,
+          headers: { 'content-type': 'application/json', ...(cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {}) },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          const data = await readJson(res);
+          throw new Error(apiError(data, res.status));
+        }
+        await readSSE(res, (ev) => {
+          const choice = ev.choices && ev.choices[0];
+          const piece = choice && choice.delta ? choice.delta.content : undefined;
+          if (typeof piece === 'string') emit(piece);
+          if (ev.usage) usage = { input: ev.usage.prompt_tokens ?? 0, output: ev.usage.completion_tokens ?? 0 };
+          if (ev.model) modelUsed = ev.model;
+        });
+      }
+    } catch (err) {
+      if (err && err.name === 'TypeError') {
+        throw new Error(
+          'Could not reach the AI provider. Check the base URL, your internet connection, and whether the provider allows direct browser requests (CORS). For Ollama, start it with OLLAMA_ORIGINS=*.'
+        );
+      }
+      throw err;
+    }
+    if (!text.trim()) throw new Error('The model returned an empty reply. Try again or choose another model.');
+    state.usage.requests += 1;
+    if (usage) {
+      state.usage.input_tokens += Number(usage.input) || 0;
+      state.usage.output_tokens += Number(usage.output) || 0;
+    }
+    save();
+    return { text, usage, model: modelUsed };
+  }
   function extractJson(text) {
     let t = String(text || '').trim();
     const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -509,6 +711,7 @@
     ['ideas', 'Ideas', 'bulb'],
     ['projects', 'Projects', 'folder'],
     ['knowledge', 'Knowledge', 'book'],
+    ['analytics', 'Analytics', 'pulse'],
     ['simulator', 'Simulator', 'chart'],
     ['settings', 'Settings', 'gear'],
   ];
@@ -518,12 +721,18 @@
     ideas: 'Ideas',
     projects: 'Projects',
     knowledge: 'Knowledge',
+    analytics: 'Analytics',
     simulator: 'Simulator',
     settings: 'Settings',
   };
   function currentRoute() {
     const h = location.hash.replace(/^#\/?/, '');
     return h.split('?')[0].split('/')[0] || '';
+  }
+  function go(route) {
+    const target = '#/' + route;
+    if (location.hash === target) renderRoute();
+    else location.hash = target;
   }
   function renderShell() {
     const active = currentRoute();
@@ -535,18 +744,24 @@
         ${NAV.map(([key, label, ic]) => `<a class="nav-item ${active === key ? 'active' : ''}" href="#/${key}">${svgIcon(ic)}<span>${label}</span></a>`).join('')}
         <div class="sidebar-foot">Data stays in this browser.<br>AI calls go from your browser to your provider.</div>
       </aside>
+      <div class="nav-backdrop" id="nav-backdrop"></div>
       <div class="content">
         <header class="topbar">
           <div style="display:flex;align-items:center;gap:8px">
             <button class="btn btn-icon menu-btn" id="menu-btn" aria-label="Menu">${svgIcon('menu')}</button>
             <h2>${esc(VIEW_TITLES[active] || 'Dashboard')}</h2>
           </div>
-          <div class="topbar-right"><span class="chip">${esc(state.workspace.name || 'Workspace')}</span><span class="chip blue">Local browser storage</span></div>
+          <div class="topbar-right"><button class="btn btn-sm search-btn" id="open-palette" aria-label="Search workspace">${svgIcon('search', 14)}<span class="sb-label">Search…</span><kbd>⌘K</kbd></button><span class="chip">${esc(state.workspace.name || 'Workspace')}</span><span class="chip blue">Local browser storage</span></div>
         </header>
         <main class="main" id="main"></main>
       </div>
     </div>`;
-    $('#menu-btn').addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    const menuBtn = $('#menu-btn');
+    if (menuBtn) menuBtn.addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    const navBackdrop = $('#nav-backdrop');
+    if (navBackdrop) navBackdrop.addEventListener('click', () => document.body.classList.remove('nav-open'));
+    const paletteBtn = $('#open-palette');
+    if (paletteBtn) paletteBtn.addEventListener('click', openPalette);
     $$('#sidebar .nav-item').forEach((a) => a.addEventListener('click', () => document.body.classList.remove('nav-open')));
     const main = $('#main');
     const views = {
@@ -555,6 +770,7 @@
       ideas: viewIdeas,
       projects: viewProjects,
       knowledge: viewKnowledge,
+      analytics: viewAnalytics,
       simulator: viewSimulator,
       settings: viewSettings,
     };
@@ -562,6 +778,7 @@
   }
   function renderRoute() {
     closeModal();
+    document.body.classList.remove('nav-open');
     if (!state.workspace.onboarded) {
       renderOnboarding();
       return;
@@ -648,7 +865,9 @@
             <a class="btn" href="#/projects">${svgIcon('plus', 15)} New project</a>
             <a class="btn" href="#/knowledge">${svgIcon('plus', 15)} Add note</a>
             <a class="btn" href="#/brain">${svgIcon('spark', 15)} Ask Brain</a>
+            <a class="btn" href="#/analytics">${svgIcon('pulse', 15)} Analytics</a>
           </div>
+          <p class="hint" style="margin-top:10px">Tip: press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> to search ideas, projects, notes and tasks from anywhere.</p>
         </div>
         <div>
           <div class="section-title">Recent activity</div>
@@ -768,31 +987,197 @@
     };
     const list = (title, items) => (items && items.length ? `<div class="section-title" style="margin:14px 0 4px">${esc(title)}</div><ul class="clean">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
     return `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-        <strong style="font-family:var(--display);font-size:15px">AI analysis</strong>
-        <span class="verdict ${esc(a.verdict)}">${esc(verdictLabel[a.verdict] || a.verdict)}</span>
-        <span class="chip blue">${esc(String(a.overall_score))}/10 overall</span>
-      </div>
+      <div class="score-hero"><span class="big">${esc(String(a.overall_score))}<small>/10</small></span><div><strong style="font-family:var(--display);font-size:15px;display:block">AI analysis</strong><span class="verdict ${esc(a.verdict)}">${esc(verdictLabel[a.verdict] || a.verdict)}</span></div></div>
       ${a.summary ? `<p style="font-size:13.5px;color:#dbe5f3">${esc(a.summary)}</p>` : ''}
       <div class="dims">
         ${(a.dimensions || [])
-          .map(
-            (d) =>
-              `<div class="dim"><span style="text-transform:capitalize;color:var(--muted)">${esc(String(d.key).replace(/_/g, ' '))}</span><span class="bar"><i style="width:${clamp(Number(d.score) * 10, 0, 100)}%"></i></span><span class="val" title="basis: ${esc(d.basis)}">${esc(String(d.score))} · ${esc(String(d.basis || '').slice(0, 4))}</span></div>`
-          )
+          .map((d) => {
+            const key = String(d.key).replace(/_/g, ' ');
+            const basis = ['evidence', 'assumption', 'estimate'].includes(d.basis) ? d.basis : 'estimate';
+            const score = clamp(Number(d.score) || 0, 0, 10);
+            return `<div class="dim-row"><div class="dim"><span style="text-transform:capitalize;color:var(--muted)">${esc(key)}</span><span class="bar"><i style="width:${clamp(score * 10, 0, 100)}%"></i></span><span class="val">${esc(String(d.score))}</span></div>${d.assessment ? `<div class="dim-note"><span class="basis ${basis}">${basis}</span>${esc(d.assessment)}</div>` : ''}</div>`;
+          })
           .join('')}
       </div>
+      <div class="hint" style="margin-top:10px">Basis labels: <span class="basis evidence">evidence</span> stated in the idea · <span class="basis assumption">assumption</span> untested belief · <span class="basis estimate">estimate</span> model estimate.</div>
       ${list('Strengths', a.strengths)}
       ${list('Weaknesses', a.weaknesses)}
       ${list('Next steps', a.next_steps)}
-      <div class="hint" style="margin-top:12px">Model: ${esc(a.model || 'unknown')} · ${esc(fmtDate(a.analyzed_at))} · basis labels: evidence = stated in the idea, assumption = untested belief, estimate = model estimate.</div>
+      <div class="hint" style="margin-top:12px">Model: ${esc(a.model || 'unknown')} · ${esc(fmtDate(a.analyzed_at))}</div>
     </div>`;
   }
 
+  function ideaPayload(idea) {
+    return {
+      name: idea.name,
+      description: idea.description || '',
+      problem: idea.problem || '',
+      solution: idea.solution || '',
+      target_audience: idea.target_audience || '',
+      business_model: idea.business_model || '',
+      category: idea.category || '',
+    };
+  }
+  function linkedProject(idea) {
+    return state.projects.find((p) => p.ideaId === idea.id) || null;
+  }
+  function studioHtml(idea) {
+    const outputs = Array.isArray(idea.studio) ? idea.studio : [];
+    const labelFor = (k) => (STUDIO_KINDS.find((s) => s.key === k) || { label: k }).label;
+    return `<div class="studio">
+      <div class="studio-head"><strong style="font-family:var(--display);font-size:15px">Idea studio</strong><span class="hint">${aiConfigured() ? 'Each action makes one real AI call.' : 'Connect an AI provider in Settings to use the studio.'}</span></div>
+      <div class="studio-btns">${STUDIO_KINDS.map((k) => `<button class="btn btn-sm" type="button" data-studio="${k.key}" ${aiConfigured() ? '' : 'disabled'}>${svgIcon('wand', 13)} ${esc(k.label)}</button>`).join('')}</div>
+      ${outputs
+        .map(
+          (o) =>
+            `<div class="studio-out"><div class="studio-out-head"><span class="chip violet">${esc(labelFor(o.kind))}</span><button class="btn btn-sm btn-ghost btn-icon" type="button" data-studio-del="${esc(o.id)}" aria-label="Delete studio result">${svgIcon('trash', 13)}</button></div>${mdToHtml(o.content)}<div class="studio-meta"><span>${esc(o.model || 'AI')}</span><span>${esc(fmtDate(o.at))}</span><button class="btn btn-sm btn-ghost" type="button" data-copy-studio="${esc(o.id)}">${svgIcon('copy', 12)} Copy</button></div></div>`
+        )
+        .join('')}
+    </div>`;
+  }
+  async function runStudio(ideaId, kind, refresh, rerender) {
+    const idea = state.ideas.find((i) => i.id === ideaId);
+    const meta = STUDIO_KINDS.find((k) => k.key === kind);
+    if (!idea || !meta) return;
+    const errBox = $('#analysis-error');
+    if (errBox) errBox.style.display = 'none';
+    $$('[data-studio]', $('#modal-root')).forEach((b) => {
+      b.disabled = true;
+    });
+    const btn = $(`[data-studio="${kind}"]`, $('#modal-root'));
+    if (btn) btn.innerHTML = `<span class="spinner"></span> ${esc(meta.label)}…`;
+    try {
+      const res = await aiRequest(state.settings, {
+        system: meta.system,
+        messages: [{ role: 'user', content: `Idea:\n${JSON.stringify(ideaPayload(idea), null, 2)}` }],
+        temperature: 0.4,
+        maxTokens: 1000,
+      });
+      idea.studio = Array.isArray(idea.studio) ? idea.studio : [];
+      idea.studio.unshift({ id: uid(), kind, content: res.text, model: res.model, at: now() });
+      idea.studio = idea.studio.slice(0, 12);
+      idea.updatedAt = now();
+      logActivity('idea.studio', `${meta.label} result saved for idea: ${idea.name}`);
+      save();
+      toast(`${meta.label} ready`);
+      refresh();
+      rerender();
+    } catch (err) {
+      rerender();
+      const box = $('#analysis-error');
+      if (box) {
+        box.textContent = err.message || 'The studio request failed.';
+        box.style.display = '';
+      } else {
+        toast(err.message || 'The studio request failed.');
+      }
+    }
+  }
+  function convertIdeaToProject(idea) {
+    const existing = linkedProject(idea);
+    if (existing) {
+      closeModal();
+      go('projects');
+      toast('This idea is already linked to a project');
+      return;
+    }
+    state.projects.unshift({
+      id: uid(),
+      name: idea.name.slice(0, 150),
+      description: [idea.description, idea.solution ? 'Solution: ' + idea.solution : ''].filter(Boolean).join('\n\n').slice(0, 3900),
+      targetDate: '',
+      ideaId: idea.id,
+      createdAt: now(),
+    });
+    if (['seed', 'exploring', 'validated'].includes(idea.status || 'seed')) idea.status = 'building';
+    idea.updatedAt = now();
+    logActivity('project.created', `Project created from idea: ${idea.name}`);
+    save();
+    closeModal();
+    go('projects');
+    toast('Project created from idea');
+  }
+  function combineIdeas(done) {
+    if (state.ideas.length < 2) {
+      toast('Add at least two ideas to combine.');
+      return;
+    }
+    const opts = (sel) => state.ideas.map((i) => `<option value="${i.id}" ${sel === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('');
+    openModal(
+      `<div class="modal-head"><h3>Combine two ideas</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
+      <p class="hint" style="margin-bottom:14px">The AI looks for one stronger concept built from both ideas. Nothing is saved until you click “Save as new idea”.</p>
+      <label class="field"><span class="lbl">Idea A</span><select class="input" id="combine-a">${opts(state.ideas[0].id)}</select></label>
+      <label class="field"><span class="lbl">Idea B</span><select class="input" id="combine-b">${opts(state.ideas[1].id)}</select></label>
+      <div id="combine-out"></div>
+      <div class="modal-foot"><button class="btn" type="button" data-close>Close</button><button class="btn btn-primary" type="button" id="combine-run">${svgIcon('spark', 14)} Combine with AI</button></div>`,
+      { wide: true }
+    );
+    let combined = null;
+    $('#combine-run').addEventListener('click', async () => {
+      const a = state.ideas.find((x) => x.id === $('#combine-a').value);
+      const b = state.ideas.find((x) => x.id === $('#combine-b').value);
+      if (!a || !b) return;
+      if (a.id === b.id) {
+        toast('Choose two different ideas.');
+        return;
+      }
+      const out = $('#combine-out');
+      if (!aiConfigured()) {
+        out.innerHTML = `<div class="note info" style="margin-bottom:10px">Connect an AI provider in Settings to combine ideas.</div>`;
+        return;
+      }
+      const btn = $('#combine-run');
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span> Combining…`;
+      out.innerHTML = `<div class="note" style="margin-bottom:10px">Thinking…</div>`;
+      try {
+        const res = await aiRequest(state.settings, {
+          system:
+            'You are a product strategist inside AVEL BRAIN. Combine two ideas into one stronger concept. Return concise markdown with exactly these sections: "## Combined concept" (a short name and one paragraph), "## How it works" (bullets), "## Why the combination is stronger" (bullets) and "## First validation step" (one short paragraph). Use only the information given. Label assumptions as assumptions and do not invent statistics.',
+          messages: [{ role: 'user', content: `Idea A:\n${JSON.stringify(ideaPayload(a), null, 2)}\n\nIdea B:\n${JSON.stringify(ideaPayload(b), null, 2)}` }],
+          temperature: 0.5,
+          maxTokens: 1000,
+        });
+        combined = { a, b, text: res.text, model: res.model, at: now() };
+        out.innerHTML = `<div class="studio-out">${mdToHtml(res.text)}<div class="studio-meta"><span>${esc(res.model)}</span><span>${esc(fmtDate(now()))}</span></div></div><div style="margin-top:10px"><button class="btn btn-primary" type="button" id="combine-save">${svgIcon('plus', 14)} Save as new idea</button></div>`;
+        $('#combine-save').addEventListener('click', () => {
+          if (!combined) return;
+          state.ideas.unshift({
+            id: uid(),
+            name: `${combined.a.name} × ${combined.b.name}`.slice(0, 150),
+            category: 'Combined',
+            status: 'seed',
+            description: combined.text.slice(0, 8000),
+            problem: '',
+            solution: '',
+            target_audience: '',
+            business_model: '',
+            analysis: null,
+            studio: [],
+            combinedFrom: [combined.a.id, combined.b.id],
+            createdAt: now(),
+            updatedAt: now(),
+          });
+          logActivity('idea.combined', `Ideas combined: ${combined.a.name} + ${combined.b.name}`);
+          save();
+          closeModal();
+          toast('Combined idea saved');
+          done();
+        });
+      } catch (err) {
+        out.innerHTML = `<div class="note err">${esc(err.message || 'The combination failed.')}</div>`;
+      }
+      btn.disabled = false;
+      btn.innerHTML = `${svgIcon('spark', 14)} Combine with AI`;
+    });
+  }
+
   function viewIdeas(main) {
-    main.innerHTML = `<div class="page-head"><div><h1>Ideas</h1><p>Capture ideas, analyze them with AI and move the best ones forward.</p></div><div class="page-actions"><button class="btn btn-primary" id="new-idea-btn">${svgIcon('plus', 15)} New idea</button></div></div><div class="toolbar"><input class="input" id="ideas-search" placeholder="Search ideas…" value="${esc(ideasQuery)}" aria-label="Search ideas"></div><div id="ideas-list"></div>`;
+    main.innerHTML = `<div class="page-head"><div><h1>Ideas</h1><p>Capture ideas, analyze them with AI, run the idea studio and combine two ideas.</p></div><div class="page-actions"><button class="btn" id="combine-ideas-btn" ${state.ideas.length < 2 ? 'disabled' : ''}>${svgIcon('link', 15)} Combine</button><button class="btn btn-primary" id="new-idea-btn">${svgIcon('plus', 15)} New idea</button></div></div><div class="toolbar"><input class="input" id="ideas-search" placeholder="Search ideas…" value="${esc(ideasQuery)}" aria-label="Search ideas"></div><div id="ideas-list"></div>`;
     const list = $('#ideas-list', main);
     const draw = () => {
+      const combineBtn = $('#combine-ideas-btn', main);
+      if (combineBtn) combineBtn.disabled = state.ideas.length < 2;
       const q = ideasQuery.trim().toLowerCase();
       const items = state.ideas
         .filter((i) => !q || [i.name, i.description, i.category, i.problem, i.solution].some((v) => String(v || '').toLowerCase().includes(q)))
@@ -814,6 +1199,7 @@
         .join('')}</div>`;
     };
     $('#new-idea-btn', main).addEventListener('click', () => ideaForm(null, draw));
+    $('#combine-ideas-btn', main).addEventListener('click', () => combineIdeas(draw));
     $('#ideas-search', main).addEventListener('input', (e) => {
       ideasQuery = e.target.value;
       draw();
@@ -902,9 +1288,28 @@
         `<div class="modal-head"><div><h3>${esc(idea.name)}</h3><div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap"><span class="chip blue">${esc(idea.category || 'General')}</span><span class="chip">${esc(statusLabel(idea.status))}</span><span class="chip">Updated ${esc(relTime(idea.updatedAt))}</span></div></div><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
         <div>${rows.length ? `<dl class="kv">${rows.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd>`).join('')}</dl>` : '<div class="hint">No description yet. Click Edit to add details for a better analysis.</div>'}
         ${a ? analysisHtml(a) : `<div class="note info" style="margin-top:14px">No AI analysis yet. ${aiConfigured() ? 'Click “Analyze with AI” for a structured 9-dimension analysis.' : 'Connect an AI provider in Settings to analyze this idea.'}</div>`}
+        ${studioHtml(idea)}
         <div id="analysis-error" class="note err" style="display:none;margin-top:12px"></div></div>
-        <div class="modal-foot"><button class="btn btn-danger" id="idea-del">${svgIcon('trash', 14)} Delete</button><span style="flex:1"></span><button class="btn" id="idea-edit">Edit</button><button class="btn btn-primary" id="idea-analyze" ${aiConfigured() ? '' : 'disabled'}>${svgIcon('spark', 14)} ${a ? 'Analyze again' : 'Analyze with AI'}</button></div>`,
+        <div class="modal-foot"><button class="btn btn-danger" id="idea-del">${svgIcon('trash', 14)} Delete</button><span style="flex:1"></span><button class="btn" id="idea-project">${svgIcon('folder', 14)} ${linkedProject(idea) ? 'Open project' : 'Convert to project'}</button><button class="btn" id="idea-edit">Edit</button><button class="btn btn-primary" id="idea-analyze" ${aiConfigured() ? '' : 'disabled'}>${svgIcon('spark', 14)} ${a ? 'Analyze again' : 'Analyze with AI'}</button></div>`,
         { wide: true }
+      );
+      $('#idea-project').addEventListener('click', () => convertIdeaToProject(idea));
+      $$('[data-studio]', $('#modal-root')).forEach((b) => b.addEventListener('click', () => runStudio(id, b.dataset.studio, refresh, render)));
+      $$('[data-studio-del]', $('#modal-root')).forEach((b) =>
+        b.addEventListener('click', () => {
+          idea.studio = (idea.studio || []).filter((o) => o.id !== b.dataset.studioDel);
+          idea.updatedAt = now();
+          logActivity('idea.studio', `Studio result removed for idea: ${idea.name}`);
+          save();
+          refresh();
+          render();
+        })
+      );
+      $$('[data-copy-studio]', $('#modal-root')).forEach((b) =>
+        b.addEventListener('click', () => {
+          const o = (idea.studio || []).find((x) => x.id === b.dataset.copyStudio);
+          if (o) copyText(o.content);
+        })
       );
       $('#idea-edit').addEventListener('click', () => {
         ideaForm(id, () => {
@@ -1024,6 +1429,8 @@
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                 <span class="chip">${tasks.length ? `${done}/${tasks.length} tasks` : 'No tasks'}</span>
                 ${p.targetDate ? `<span class="chip blue">Target ${esc(p.targetDate)}</span>` : ''}
+                ${p.ideaId ? '<span class="chip violet">From idea</span>' : ''}
+                <button class="btn btn-sm" data-plan-project="${p.id}" ${aiConfigured() ? '' : 'disabled title="Connect an AI provider in Settings to plan with AI"'}>${svgIcon('spark', 13)} Plan with AI</button>
                 <button class="btn btn-sm btn-danger" data-del-project="${p.id}">${svgIcon('trash', 13)} Delete</button>
               </div>
             </div>
@@ -1063,6 +1470,11 @@
       draw();
     });
     list.addEventListener('click', (e) => {
+      const plan = e.target.closest('[data-plan-project]');
+      if (plan) {
+        planProject(plan.dataset.planProject, draw);
+        return;
+      }
       const delT = e.target.closest('[data-del-task]');
       if (delT) {
         const t = state.tasks.find((x) => x.id === delT.dataset.delTask);
@@ -1120,6 +1532,72 @@
       done();
     });
   }
+  async function planProject(projectId, done) {
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    if (!aiConfigured()) {
+      toast('Connect an AI provider in Settings to plan with AI.');
+      return;
+    }
+    openModal(
+      `<div class="modal-head"><h3>Plan project with AI</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div><p class="hint" style="margin-bottom:12px">“${esc(project.name)}” — the AI proposes concrete tasks. You choose which ones to add.</p><div id="plan-out"><div class="note"><span class="spinner"></span> Building a task plan…</div></div>`,
+      { wide: true }
+    );
+    const out = $('#plan-out');
+    try {
+      const res = await aiRequest(state.settings, {
+        system:
+          'You are a pragmatic project planner inside AVEL BRAIN. Propose 5 to 8 small, concrete tasks for the project given by the user. Return ONLY valid JSON with this shape: {"tasks": [{"title": string, "reason": string}]}. Titles must start with a verb and must be doable in one sitting. Do not invent facts about the business. Return no other text.',
+        messages: [
+          {
+            role: 'user',
+            content: `Project: ${project.name}\nDescription: ${project.description || '(none)'}\nExisting tasks: ${state.tasks
+              .filter((t) => t.projectId === project.id)
+              .map((t) => t.title)
+              .join('; ') || '(none)'}`,
+          },
+        ],
+        temperature: 0.3,
+        maxTokens: 900,
+      });
+      const data = extractJson(res.text);
+      const existing = new Set(state.tasks.filter((t) => t.projectId === project.id).map((t) => String(t.title).toLowerCase().trim()));
+      const proposals = (Array.isArray(data.tasks) ? data.tasks : [])
+        .map((t) => ({ title: String((t && t.title) || '').trim().slice(0, 180), reason: String((t && t.reason) || '').trim().slice(0, 300) }))
+        .filter((t) => t.title && !existing.has(t.title.toLowerCase()))
+        .slice(0, 10);
+      if (!proposals.length) {
+        out.innerHTML = `<div class="note info">The model did not propose new tasks. Try again, or add more detail to the project description.</div>`;
+        return;
+      }
+      out.innerHTML = `<form id="plan-form"><div style="display:grid;gap:8px;margin-bottom:12px">${proposals
+        .map(
+          (t, i) =>
+            `<label class="glass-soft" style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;cursor:pointer"><input type="checkbox" name="task" value="${i}" checked style="margin-top:3px"><span><strong style="font-size:13.5px;font-weight:500">${esc(t.title)}</strong>${t.reason ? `<span class="hint" style="display:block">${esc(t.reason)}</span>` : ''}</span></label>`
+        )
+        .join('')}</div><div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-primary" type="submit">Add selected tasks</button></div></form>`;
+      $('#plan-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const chosen = fd
+          .getAll('task')
+          .map((v) => proposals[Number(v)])
+          .filter(Boolean);
+        if (!chosen.length) {
+          toast('Select at least one task.');
+          return;
+        }
+        for (const t of chosen) state.tasks.push({ id: uid(), projectId: project.id, title: t.title, done: false, createdAt: now() });
+        logActivity('project.planned', `${chosen.length} AI-planned task${chosen.length === 1 ? '' : 's'} added to ${project.name}`);
+        save();
+        closeModal();
+        toast(`${chosen.length} task${chosen.length === 1 ? '' : 's'} added`);
+        done();
+      });
+    } catch (err) {
+      out.innerHTML = `<div class="note err">${esc(err.message || 'The plan failed.')}</div>`;
+    }
+  }
 
   /* ───────────────────────────── knowledge ───────────────────────────── */
 
@@ -1163,35 +1641,76 @@
     });
     draw();
   }
-  function noteForm(done) {
+  function noteForm(done, editId) {
+    const existing = editId ? state.notes.find((n) => n.id === editId) : null;
     openModal(
-      `<div class="modal-head"><h3>Add note</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
+      `<div class="modal-head"><h3>${existing ? 'Edit note' : 'Add note'}</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
       <form id="note-form">
-        <label class="field"><span class="lbl">Title *</span><input class="input" id="note-title" name="title" required maxlength="140" placeholder="e.g. Customer interview notes"></label>
-        <label class="field"><span class="lbl">Load a text file (optional)</span><input class="input" id="note-file" type="file" accept=".txt,.md,.markdown,.csv,.json,.html,.htm,text/plain,text/markdown,text/csv,application/json"></label>
-        <label class="field"><span class="lbl">Content *</span><textarea class="input" id="note-content" name="content" required maxlength="${MAX_NOTE_CHARS}" placeholder="Paste or write the text here…" style="min-height:180px"></textarea><span class="hint">Text-based files only, up to ${num(MAX_NOTE_CHARS)} characters. PDF, Word and images are not read in the local edition. Everything is stored in this browser (about 5 MB total).</span></label>
-        <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-primary" type="submit">Save note</button></div>
+        <label class="field"><span class="lbl">Title *</span><input class="input" id="note-title" name="title" required maxlength="140" placeholder="e.g. Customer interview notes" value="${existing ? esc(existing.title) : ''}"></label>
+        <label class="field"><span class="lbl">Load text files (optional)</span><input class="input" id="note-file" type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.html,.htm,text/plain,text/markdown,text/csv,application/json"><span class="hint">Choose one file to edit it below. Choose several files to create one note per file directly.</span></label>
+        <label class="field"><span class="lbl">Content *</span><textarea class="input" id="note-content" name="content" required maxlength="${MAX_NOTE_CHARS}" placeholder="Paste or write the text here…" style="min-height:180px">${existing ? esc(existing.content) : ''}</textarea><span class="hint">Text-based files only, up to ${num(MAX_NOTE_CHARS)} characters per note. PDF, Word and images are not read in the local edition. Everything is stored in this browser (about 5 MB total).</span></label>
+        <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-primary" type="submit">${existing ? 'Save changes' : 'Save note'}</button></div>
       </form>`,
       { wide: true }
     );
     const form = $('#note-form');
     form.querySelector('#note-title').focus();
     $('#note-file').addEventListener('change', async (e) => {
-      const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      if (f.size > 400 * 1024) {
-        toast('File is larger than 400 KB. Paste the important part instead.');
+      const files = Array.from((e.target.files && e.target.files) || []);
+      if (!files.length) return;
+      if (files.length === 1) {
+        const f = files[0];
+        if (f.size > 400 * 1024) {
+          toast('File is larger than 400 KB. Paste the important part instead.');
+          e.target.value = '';
+          return;
+        }
+        try {
+          const text = await f.text();
+          $('#note-content').value = text.slice(0, MAX_NOTE_CHARS);
+          const titleEl = $('#note-title');
+          if (!titleEl.value.trim()) titleEl.value = f.name.replace(/\.[^.]+$/, '').slice(0, 120);
+          toast('File loaded: ' + f.name);
+        } catch {
+          toast('Could not read this file.');
+        }
+        return;
+      }
+      if (existing) {
+        toast('Save this note first, then add the other files.');
         e.target.value = '';
         return;
       }
-      try {
-        const text = await f.text();
-        $('#note-content').value = text.slice(0, MAX_NOTE_CHARS);
-        const titleEl = $('#note-title');
-        if (!titleEl.value.trim()) titleEl.value = f.name.replace(/\.[^.]+$/, '').slice(0, 120);
-        toast('File loaded: ' + f.name);
-      } catch {
-        toast('Could not read this file.');
+      const batch = files.slice(0, MAX_NOTE_FILES);
+      let added = 0;
+      let skipped = 0;
+      for (const f of batch) {
+        if (f.size > 400 * 1024) {
+          skipped += 1;
+          continue;
+        }
+        try {
+          const text = (await f.text()).trim();
+          if (!text) {
+            skipped += 1;
+            continue;
+          }
+          const title = f.name.replace(/\.[^.]+$/, '').slice(0, 120) || 'Untitled note';
+          state.notes.unshift({ id: uid(), title, content: text.slice(0, MAX_NOTE_CHARS), createdAt: now(), updatedAt: now() });
+          added += 1;
+        } catch {
+          skipped += 1;
+        }
+      }
+      if (added) {
+        logActivity('note.created', `${added} note${added === 1 ? '' : 's'} added from files`);
+        save();
+        closeModal();
+        toast(`${added} note${added === 1 ? '' : 's'} added${skipped ? `, ${skipped} skipped` : ''}`);
+        done();
+      } else {
+        toast('No files could be added. Files must be text and under 400 KB.');
+        e.target.value = '';
       }
     });
     form.addEventListener('submit', (e) => {
@@ -1201,11 +1720,18 @@
       let content = String(fd.get('content') || '').trim();
       if (!title || !content) return;
       if (content.length > MAX_NOTE_CHARS) content = content.slice(0, MAX_NOTE_CHARS);
-      state.notes.unshift({ id: uid(), title, content, createdAt: now() });
-      logActivity('note.created', `Note added: ${title}`);
+      if (existing) {
+        existing.title = title;
+        existing.content = content;
+        existing.updatedAt = now();
+        logActivity('note.updated', `Note updated: ${title}`);
+      } else {
+        state.notes.unshift({ id: uid(), title, content, createdAt: now(), updatedAt: now() });
+        logActivity('note.created', `Note added: ${title}`);
+      }
       save();
       closeModal();
-      toast('Note saved');
+      toast(existing ? 'Note saved' : 'Note added');
       done();
     });
   }
@@ -1213,10 +1739,17 @@
     const n = state.notes.find((x) => x.id === id);
     if (!n) return;
     openModal(
-      `<div class="modal-head"><div><h3>${esc(n.title)}</h3><div class="hint" style="margin-top:4px">${esc(fmtDate(n.createdAt))} · ${esc(num(String(n.content || '').length))} chars</div></div><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
+      `<div class="modal-head"><div><h3>${esc(n.title)}</h3><div class="hint" style="margin-top:4px">${n.updatedAt ? 'Updated ' + esc(fmtDate(n.updatedAt)) : 'Added ' + esc(fmtDate(n.createdAt))} · ${esc(num(String(n.content || '').length))} chars</div></div><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
       <div class="reader">${esc(n.content)}</div>
-      <div class="modal-foot"><button class="btn btn-danger" id="note-del">${svgIcon('trash', 14)} Delete</button><span style="flex:1"></span><button class="btn" data-close type="button">Close</button></div>`,
+      <div class="modal-foot"><button class="btn btn-danger" id="note-del">${svgIcon('trash', 14)} Delete</button><button class="btn" id="note-copy" type="button">${svgIcon('copy', 14)} Copy text</button><span style="flex:1"></span><button class="btn" id="note-edit" type="button">Edit</button><button class="btn" data-close type="button">Close</button></div>`,
       { wide: true }
+    );
+    $('#note-copy').addEventListener('click', () => copyText(n.content));
+    $('#note-edit').addEventListener('click', () =>
+      noteForm(() => {
+        refresh();
+        noteReader(id, refresh);
+      }, id)
     );
     $('#note-del').addEventListener('click', () => {
       confirmModal('Delete this note?', `“${n.title}” will be removed from this browser.`, () => {
@@ -1233,6 +1766,7 @@
   /* ───────────────────────────── central brain chat ───────────────────────────── */
 
   let chatBusy = false;
+  let activeChatAbort = null;
   function buildBrainContext() {
     const s = state;
     const ideas = s.ideas.slice(0, 12).map((i) => `- ${i.name} [${i.status || 'seed'}${i.category ? ', ' + i.category : ''}${i.analysis ? `, score ${i.analysis.overall_score}/10 (${i.analysis.verdict})` : ''}]${i.description ? ': ' + String(i.description).slice(0, 220) : ''}`);
@@ -1259,7 +1793,7 @@
         ${
           configured
             ? `<div class="chat-prompts">${prompts.map((p) => `<button class="btn btn-sm" type="button" data-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
-               <form class="chat-form" id="chat-form"><textarea class="input" id="chat-input" placeholder="Ask the Brain…" rows="1" maxlength="4000"></textarea><button class="btn btn-primary" type="submit" id="chat-send">${svgIcon('send', 15)} Send</button></form>`
+               <form class="chat-form" id="chat-form"><textarea class="input" id="chat-input" placeholder="Ask the Brain…" rows="1" maxlength="4000"></textarea><button class="btn chat-stop" type="button" id="chat-stop">${svgIcon('stop', 14)} Stop</button><button class="btn btn-primary" type="submit" id="chat-send">${svgIcon('send', 15)} Send</button></form>`
             : `<div class="chat-lock"><span>Connect your own AI provider in Settings to chat with the Brain. Your key stays in this browser.</span><a class="btn btn-primary btn-sm" href="#/settings">Open settings</a></div>`
         }
       </div>`;
@@ -1270,14 +1804,20 @@
         return;
       }
       log.innerHTML = state.chat
-        .map((m) =>
+        .map((m, idx) =>
           m.role === 'user'
             ? `<div class="msg user">${esc(m.content)}</div>`
-            : `<div class="msg assistant">${mdToHtml(m.content)}<div class="msg-meta"><span>${esc(m.model || 'AI')}</span><span>${esc(m.at ? fmtDate(m.at) : '')}</span></div></div>`
+            : `<div class="msg assistant">${mdToHtml(m.content)}<div class="msg-meta"><span>${esc(m.model || 'AI')}</span><span>${esc(m.at ? fmtDate(m.at) : '')}</span>${m.stopped ? '<span class="chip amber">stopped</span>' : ''}<button class="btn btn-sm btn-ghost" type="button" data-copy-msg="${idx}" aria-label="Copy reply">${svgIcon('copy', 12)} Copy</button></div></div>`
         )
         .join('');
       log.scrollTop = log.scrollHeight;
     };
+    log.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-copy-msg]');
+      if (!btn) return;
+      const m = state.chat[Number(btn.dataset.copyMsg)];
+      if (m) copyText(m.content);
+    });
     drawChat();
     $('#clear-chat', main).addEventListener('click', () => {
       if (!state.chat.length) return;
@@ -1303,6 +1843,11 @@
         form.requestSubmit();
       })
     );
+    const stopBtn = $('#chat-stop', main);
+    if (stopBtn)
+      stopBtn.addEventListener('click', () => {
+        if (activeChatAbort) activeChatAbort.abort();
+      });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (chatBusy) return;
@@ -1312,41 +1857,169 @@
       input.value = '';
       input.disabled = true;
       const sendBtn = $('#chat-send', main);
-      sendBtn.disabled = true;
+      if (sendBtn) sendBtn.disabled = true;
+      if (stopBtn) stopBtn.classList.add('show');
       state.chat.push({ role: 'user', content: text, at: now() });
       state.chat = state.chat.slice(-24);
       save();
       drawChat();
-      const thinking = document.createElement('div');
-      thinking.className = 'msg assistant';
-      thinking.innerHTML = `<span class="typing"><i></i><i></i><i></i>&nbsp;Thinking…</span>`;
-      log.appendChild(thinking);
+      const bubble = document.createElement('div');
+      bubble.className = 'msg assistant';
+      bubble.innerHTML = `<span class="typing"><i></i><i></i><i></i>&nbsp;Thinking…</span>`;
+      log.appendChild(bubble);
       log.scrollTop = log.scrollHeight;
+      const controller = new AbortController();
+      activeChatAbort = controller;
+      let streamText = '';
+      const finish = () => {
+        chatBusy = false;
+        activeChatAbort = null;
+        input.disabled = false;
+        if (sendBtn) sendBtn.disabled = false;
+        if (stopBtn) stopBtn.classList.remove('show');
+      };
       try {
         const system = `You are the Business Brain of AVEL BRAIN, a private business workspace. Answer in the workspace language (${state.workspace.language === 'nb' ? 'Norwegian' : 'English'}) unless the user writes in another language. Use ONLY the workspace data below when you make claims about the user's ideas, projects, tasks or notes. If data is missing, say so plainly. Never invent numbers, customers or market facts; label assumptions as assumptions. Be concise and concrete.\n\nWORKSPACE DATA:\n${buildBrainContext()}`;
         const msgs = state.chat.slice(-12).map((m) => ({ role: m.role, content: m.content }));
-        const res = await aiRequest(state.settings, { system, messages: msgs, temperature: 0.5, maxTokens: 1200 });
+        const res = await aiStream(state.settings, {
+          system,
+          messages: msgs,
+          temperature: 0.5,
+          maxTokens: 1200,
+          signal: controller.signal,
+          onDelta: (_piece, full) => {
+            streamText = full;
+            if (bubble.isConnected) {
+              bubble.innerHTML = mdToHtml(full) + '<span class="cursor"></span>';
+              log.scrollTop = log.scrollHeight;
+            }
+          },
+        });
         state.chat.push({ role: 'assistant', content: res.text, model: res.model, at: now() });
         logActivity('brain.chat', `Question to the Brain: ${text.replace(/\s+/g, ' ').slice(0, 80)}`);
         save();
-        chatBusy = false;
-        input.disabled = false;
-        sendBtn.disabled = false;
+        finish();
         drawChat();
         input.focus();
       } catch (err) {
-        chatBusy = false;
-        input.disabled = false;
-        sendBtn.disabled = false;
-        thinking.remove();
-        const errEl = document.createElement('div');
-        errEl.className = 'msg error';
-        errEl.textContent = err.message || 'The request failed.';
-        log.appendChild(errEl);
-        log.scrollTop = log.scrollHeight;
-        input.focus();
+        if (err && err.name === 'AbortError') {
+          if (streamText.trim()) {
+            state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
+            save();
+            toast('Reply stopped. Partial answer saved.');
+          } else {
+            toast('Stopped');
+          }
+          finish();
+          drawChat();
+          input.focus();
+        } else {
+          if (streamText.trim()) {
+            state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
+            save();
+          }
+          finish();
+          drawChat();
+          const errEl = document.createElement('div');
+          errEl.className = 'msg error';
+          errEl.textContent = err.message || 'The request failed.';
+          log.appendChild(errEl);
+          log.scrollTop = log.scrollHeight;
+          input.focus();
+        }
       }
     });
+  }
+
+  /* ───────────────────────────── analytics ───────────────────────────── */
+
+  function viewAnalytics(main) {
+    const s = state;
+    const analyzed = s.ideas.filter((i) => i.analysis);
+    const avgScore = analyzed.length
+      ? Math.round((analyzed.reduce((sum, i) => sum + Number(i.analysis.overall_score || 0), 0) / analyzed.length) * 10) / 10
+      : null;
+    const tasksTotal = s.tasks.length;
+    const tasksDone = s.tasks.filter((t) => t.done).length;
+    const taskPct = tasksTotal ? Math.round((tasksDone / tasksTotal) * 100) : 0;
+    const tokens = s.usage.input_tokens + s.usage.output_tokens;
+    const statusCounts = IDEA_STATUSES.map(([k, label]) => ({ label, n: s.ideas.filter((i) => (i.status || 'seed') === k).length })).filter((x) => x.n > 0);
+    const statusMax = Math.max(1, ...statusCounts.map((c) => c.n));
+    const scored = analyzed.slice().sort((a, b) => Number(b.analysis.overall_score) - Number(a.analysis.overall_score)).slice(0, 8);
+    const days = [];
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(start.getTime() - i * 86400000);
+      const next = new Date(d.getTime() + 86400000);
+      const count = s.activity.filter((a) => {
+        const t = new Date(a.at).getTime();
+        return t >= d.getTime() && t < next.getTime();
+      }).length;
+      days.push({ label: String(d.getDate()), count, iso: d.toISOString().slice(0, 10) });
+    }
+    const dayMax = Math.max(1, ...days.map((d) => d.count));
+    const groups = {};
+    for (const a of s.activity) {
+      const g = String(a.action || 'other').split('.')[0];
+      groups[g] = (groups[g] || 0) + 1;
+    }
+    const groupList = Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const groupMax = Math.max(1, ...groupList.map((x) => x[1]));
+    const donut = tasksTotal ? `conic-gradient(#4f8dff 0 ${taskPct}%, rgba(255,255,255,0.08) ${taskPct}% 100%)` : 'rgba(255,255,255,0.08)';
+    main.innerHTML = `<div class="page-head"><div><h1>Analytics</h1><p>Real numbers from your local workspace. No estimates and no fake data.</p></div></div>
+      <div class="kpi-row">
+        ${statTile('Ideas', s.ideas.length, `${analyzed.length} analyzed`)}
+        ${statTile('Average idea score', avgScore == null ? '—' : avgScore + '/10', analyzed.length ? `from ${analyzed.length} AI analyses` : 'run an AI analysis first')}
+        ${statTile('Tasks completed', tasksTotal ? taskPct + '%' : '—', tasksTotal ? `${tasksDone} of ${tasksTotal} tasks` : 'no tasks yet')}
+        ${statTile('AI tokens', num(tokens), `${s.usage.requests} request${s.usage.requests === 1 ? '' : 's'} · ${storageKb()} KB stored`)}
+      </div>
+      <div class="chart-grid">
+        <div class="glass chart-card"><h3>Idea pipeline</h3>${
+          statusCounts.length
+            ? statusCounts.map((c) => `<div class="bar-row"><span class="bl">${esc(c.label)}</span><span class="bt"><i style="width:${Math.round((c.n / statusMax) * 100)}%"></i></span><span class="bv">${c.n}</span></div>`).join('')
+            : '<div class="empty" style="padding:18px">Add ideas to see the pipeline.</div>'
+        }</div>
+        <div class="glass chart-card"><h3>Idea scores from AI analysis</h3>${
+          scored.length
+            ? scored
+                .map(
+                  (i) =>
+                    `<div class="bar-row"><span class="bl" title="${esc(i.name)}">${esc(i.name)}</span><span class="bt"><i style="width:${clamp(Number(i.analysis.overall_score) * 10, 0, 100)}%"></i></span><span class="bv">${esc(String(i.analysis.overall_score))}/10</span></div>`
+                )
+                .join('')
+            : '<div class="empty" style="padding:18px">No analyzed ideas yet. Open an idea and run “Analyze with AI”.</div>'
+        }</div>
+        <div class="glass chart-card"><h3>Task progress</h3>${
+          tasksTotal
+            ? `<div class="donut-wrap"><div class="donut" style="background:${donut}"><div class="dv">${taskPct}%<small>done</small></div></div><div class="donut-legend"><span><i style="background:#4f8dff"></i>${tasksDone} completed</span><span><i style="background:rgba(255,255,255,0.18)"></i>${tasksTotal - tasksDone} open</span>${s.projects
+                .slice(0, 5)
+                .map((p) => {
+                  const t = s.tasks.filter((x) => x.projectId === p.id);
+                  const d = t.filter((x) => x.done).length;
+                  return `<span><i style="background:transparent"></i>${esc(p.name)}: ${d}/${t.length}</span>`;
+                })
+                .join('')}</div></div>`
+            : '<div class="empty" style="padding:18px">Add a project and tasks to track progress.</div>'
+        }</div>
+        <div class="glass chart-card"><h3>Activity, last 14 days</h3>${
+          s.activity.length
+            ? `<div class="col-chart">${days
+                .map(
+                  (d) =>
+                    `<div class="col" title="${esc(d.iso)}: ${d.count} event${d.count === 1 ? '' : 's'}"><div class="bar-track"><i style="height:${d.count ? Math.max(6, Math.round((d.count / dayMax) * 100)) : 0}%"></i></div><span class="cl">${esc(d.label)}</span></div>`
+                )
+                .join('')}</div><div class="hint" style="margin-top:8px">Each bar is the number of saved actions on that day. Today is on the right.</div>`
+            : '<div class="empty" style="padding:18px">Activity appears here when you work in the workspace.</div>'
+        }</div>
+        <div class="glass chart-card" style="grid-column:1/-1"><h3>Where your activity comes from</h3>${
+          groupList.length
+            ? `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(250px,1fr))">${groupList
+                .map(([g, n]) => `<div class="bar-row" style="margin-bottom:4px"><span class="bl" style="text-transform:capitalize">${esc(g)}</span><span class="bt"><i style="width:${Math.round((n / groupMax) * 100)}%"></i></span><span class="bv">${n}</span></div>`)
+                .join('')}</div>`
+            : '<div class="empty" style="padding:18px">No activity recorded yet.</div>'
+        }</div>
+      </div>`;
   }
 
   /* ───────────────────────────── simulator ───────────────────────────── */
@@ -1357,7 +2030,7 @@
     best: { volume: 1.25, growth: 1.5, price: 1.1, cost: 0.95, churn: 0.8 },
     worst: { volume: 0.75, growth: 0.5, price: 0.9, cost: 1.1, churn: 1.3 },
   };
-  let simInputs = { ...SIM_DEFAULTS };
+  let simInputs = { ...SIM_DEFAULTS, ideaId: '' };
   let simResult = null;
 
   function simulateScenario(inp, adj) {
@@ -1397,6 +2070,7 @@
       out[k] = Number.isFinite(v) ? v : SIM_DEFAULTS[k];
     }
     out.months = Math.max(1, Math.min(60, Math.round(out.months)));
+    out.ideaId = String(fd.get('ideaId') || '');
     return out;
   }
   function simChart(result) {
@@ -1431,6 +2105,35 @@
   function simField(label, key, opts = {}) {
     return `<label class="field" style="${opts.full ? 'grid-column:1/-1' : ''}"><span class="lbl">${esc(label)}</span><input class="input" type="number" name="${key}" value="${esc(String(simInputs[key]))}" ${opts.min != null ? `min="${opts.min}"` : ''} ${opts.max != null ? `max="${opts.max}"` : ''} step="${opts.step || 'any'}" required></label>`;
   }
+  function simInsights(result, inputs) {
+    const rows = result.base.rows;
+    const be = rows.find((r) => r.profit > 0);
+    const bestBe = result.best.rows.find((r) => r.profit > 0);
+    const worstBe = result.worst.rows.find((r) => r.profit > 0);
+    const low = rows.reduce((m, r) => (r.cash < m.cash ? r : m), rows[0]);
+    const rev = result.base.totals.revenue;
+    const margin = rev > 0 ? Math.round((result.base.totals.profit / rev) * 1000) / 10 : null;
+    const beText = be ? `Month ${be.month}` : `Not in ${rows.length} months`;
+    const beSub = be ? `Best: ${bestBe ? 'month ' + bestBe.month : 'not reached'} · Worst: ${worstBe ? 'month ' + worstBe.month : 'not reached'}` : 'The base case never makes a monthly profit in this period.';
+    return `<div class="sim-insights">
+      <div class="glass sim-insight"><div class="k">Break-even (base)</div><div class="v">${esc(beText)}</div><div class="d">${esc(beSub)}</div></div>
+      <div class="glass sim-insight"><div class="k">Lowest cash (base)</div><div class="v">${esc(money(low.cash))}</div><div class="d">in month ${low.month} · start ${esc(money(inputs.startCash))}</div></div>
+      <div class="glass sim-insight"><div class="k">Profit margin (base)</div><div class="v">${margin == null ? '—' : esc(margin + '%')}</div><div class="d">${margin == null ? 'no revenue in this period' : `${esc(money(result.base.totals.profit))} profit on ${esc(money(rev))} revenue`}</div></div>
+    </div>`;
+  }
+  function simCsv(inputs, result) {
+    const csvCell = (v) => {
+      const s = String(v ?? '');
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const lines = ['scenario,month,customers,revenue,costs,profit,cash'];
+    for (const key of ['base', 'best', 'worst']) {
+      for (const r of result[key].rows) lines.push([key, r.month, r.customers, r.revenue.toFixed(2), r.costs.toFixed(2), r.profit.toFixed(2), r.cash.toFixed(2)].join(','));
+    }
+    lines.push('input,value');
+    for (const k of Object.keys(SIM_DEFAULTS)) lines.push('input_' + k + ',' + csvCell(inputs[k]));
+    return lines.join('\n');
+  }
   function viewSimulator(main) {
     main.innerHTML = `<div class="page-head"><div><h1>Simulator</h1><p>A deterministic model for a subscription business with base, best and worst scenarios. No AI involved.</p></div></div>
       <div class="grid sim-grid">
@@ -1440,6 +2143,7 @@
           <div class="row">${simField('Monthly churn %', 'churn', { min: 0, max: 100 })}${simField('Cost to serve / customer', 'unitCost', { min: 0 })}</div>
           <div class="row">${simField('Fixed costs / month', 'fixedCosts', { min: 0 })}${simField('Starting cash', 'startCash')}</div>
           ${simField('Months (1–60)', 'months', { min: 1, max: 60, step: '1', full: true })}
+          <label class="field"><span class="lbl">Link to an idea (optional)</span><select class="input" name="ideaId" id="sim-idea"><option value="">No linked idea</option>${state.ideas.map((i) => `<option value="${esc(i.id)}" ${simInputs.ideaId === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select></label>
           <div class="actions"><button class="btn btn-primary" type="submit">Run simulation</button><button class="btn" type="button" id="sim-save" disabled>Save</button></div>
           <p class="hint" style="margin-top:10px">Best: volume +25%, growth +50%, price +10%, cost −5%, churn −20%. Worst: volume −25%, growth −50%, price −10%, cost +10%, churn +30%.</p>
         </form>
@@ -1460,10 +2164,20 @@
       const r = simResult;
       const tile = (cls, name, res) =>
         `<div class="glass scenario ${cls}"><div class="name">${name}</div><div class="big">${esc(money(res.totals.profit))}</div><div class="sub">Total profit · ${esc(money(res.totals.cash))} ending cash · ${esc(num(res.totals.customers))} customers</div></div>`;
+      const linked = simInputs.ideaId ? state.ideas.find((i) => i.id === simInputs.ideaId) : null;
       out.innerHTML = `<div class="grid scenarios">${tile('base', 'Base', r.base)}${tile('best', 'Best', r.best)}${tile('worst', 'Worst', r.worst)}</div>
+        ${simInsights(r, simInputs)}
         <div class="glass chart-box">${simChart(r)}</div>
+        <div class="sim-actions" style="margin:0 0 12px"><button class="btn" type="button" id="sim-csv">${svgIcon('download', 14)} Export CSV</button>${linked ? `<span class="chip violet">${svgIcon('link', 12)} ${esc(linked.name)}</span>` : ''}</div>
         <div class="glass card"><div class="section-title" style="margin:0 0 8px">Base scenario by month</div><div style="overflow-x:auto"><table class="data"><thead><tr><th>Month</th><th>Customers</th><th>Revenue</th><th>Costs</th><th>Profit</th><th>Cash</th></tr></thead><tbody>${r.base.rows.map((row) => `<tr><td>${row.month}</td><td>${esc(num(row.customers))}</td><td>${esc(money(row.revenue))}</td><td>${esc(money(row.costs))}</td><td>${esc(money(row.profit))}</td><td>${esc(money(row.cash))}</td></tr>`).join('')}</tbody></table></div></div>`;
       saveBtn.disabled = false;
+      const csvBtn = $('#sim-csv', out);
+      if (csvBtn)
+        csvBtn.addEventListener('click', () => {
+          if (!simResult) return;
+          downloadBlob(`avel-brain-simulation-${new Date().toISOString().slice(0, 10)}.csv`, simCsv(simInputs, simResult), 'text/csv');
+          toast('CSV file downloaded');
+        });
     };
     const drawSaved = () => {
       if (!state.simulations.length) {
@@ -1471,10 +2185,10 @@
         return;
       }
       savedWrap.innerHTML = state.simulations
-        .map(
-          (s) =>
-            `<div class="glass card" style="margin-bottom:10px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 16px"><div><strong style="font-family:var(--display)">${esc(s.name)}</strong><div class="hint">${esc(fmtDate(s.at))} · Base profit ${esc(money(s.results?.base?.totals?.profit ?? 0))} · Ending cash ${esc(money(s.results?.base?.totals?.cash ?? 0))}</div></div><div style="display:flex;gap:8px"><button class="btn btn-sm" data-load-sim="${s.id}">Load</button><button class="btn btn-sm btn-danger" data-del-sim="${s.id}">${svgIcon('trash', 13)}</button></div></div>`
-        )
+        .map((s) => {
+          const linked = s.ideaId ? state.ideas.find((i) => i.id === s.ideaId) : null;
+          return `<div class="glass card" style="margin-bottom:10px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 16px"><div><strong style="font-family:var(--display)">${esc(s.name)}</strong><div class="hint">${esc(fmtDate(s.at))} · Base profit ${esc(money(s.results?.base?.totals?.profit ?? 0))} · Ending cash ${esc(money(s.results?.base?.totals?.cash ?? 0))}</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${linked ? `<span class="chip violet">${svgIcon('link', 12)} ${esc(linked.name)}</span>` : ''}<button class="btn btn-sm" data-load-sim="${s.id}">Load</button><button class="btn btn-sm btn-danger" data-del-sim="${s.id}">${svgIcon('trash', 13)}</button></div></div>`;
+        })
         .join('');
     };
     const applyInputsToForm = () => {
@@ -1482,6 +2196,8 @@
         const el = form.elements.namedItem(k);
         if (el) el.value = simInputs[k];
       }
+      const ideaSel = form.elements.namedItem('ideaId');
+      if (ideaSel) ideaSel.value = simInputs.ideaId || '';
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -1493,7 +2209,7 @@
     saveBtn.addEventListener('click', () => {
       if (!simResult) return;
       promptModal('Save simulation', 'Name', 'e.g. Base plan 2027', `Simulation ${state.simulations.length + 1}`, (name) => {
-        state.simulations.unshift({ id: uid(), name, inputs: { ...simInputs }, results: simResult, at: now() });
+        state.simulations.unshift({ id: uid(), name, inputs: { ...simInputs }, ideaId: simInputs.ideaId || '', results: simResult, at: now() });
         logActivity('simulation.saved', `Simulation saved: ${name}`);
         save();
         closeModal();
@@ -1506,7 +2222,7 @@
       if (load) {
         const s = state.simulations.find((x) => x.id === load.dataset.loadSim);
         if (!s) return;
-        simInputs = { ...SIM_DEFAULTS, ...s.inputs };
+        simInputs = { ...SIM_DEFAULTS, ideaId: '', ...s.inputs };
         simResult = s.results || runSimulation(simInputs);
         applyInputsToForm();
         renderOut();
@@ -1532,6 +2248,129 @@
 
   /* ───────────────────────────── settings ───────────────────────────── */
 
+  function exportWorkspace() {
+    try {
+      const safe = JSON.parse(JSON.stringify(state));
+      safe.settings = { ...safe.settings, apiKey: '' };
+      const payload = JSON.stringify({ ...safe, exportedAt: now(), exportedFrom: 'avel-brain-local-edition', includesApiKey: false }, null, 2);
+      downloadBlob(`avel-brain-local-${new Date().toISOString().slice(0, 10)}.json`, payload, 'application/json');
+      toast('Export file downloaded. Your API key is not included.');
+    } catch {
+      toast('Could not export the data.');
+    }
+  }
+  async function importWorkspaceFile(file) {
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!parsed || typeof parsed !== 'object' || !parsed.workspace || typeof parsed.workspace !== 'object') {
+        throw new Error('This file does not look like an AVEL BRAIN export.');
+      }
+      const d = defaultState();
+      const keepKey = (parsed.settings && String(parsed.settings.apiKey || '').trim()) || state.settings.apiKey || '';
+      state = {
+        ...d,
+        ...parsed,
+        workspace: { ...d.workspace, ...(parsed.workspace || {}), onboarded: true },
+        settings: { ...d.settings, ...(parsed.settings || {}), apiKey: keepKey },
+        usage: { ...d.usage, ...(parsed.usage || {}) },
+        ideas: Array.isArray(parsed.ideas) ? parsed.ideas : [],
+        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+        notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+        simulations: Array.isArray(parsed.simulations) ? parsed.simulations : [],
+        activity: Array.isArray(parsed.activity) ? parsed.activity : [],
+        chat: Array.isArray(parsed.chat) ? parsed.chat : [],
+      };
+      logActivity('data.imported', 'Data imported from a JSON backup');
+      save();
+      toast('Data imported');
+      renderShell();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not import this file.');
+    }
+  }
+  function collectPaletteItems() {
+    const items = [];
+    for (const i of state.ideas)
+      items.push({ group: 'Ideas', icon: 'bulb', title: i.name, sub: `Idea · ${statusLabel(i.status)}${i.analysis ? ' · ' + i.analysis.overall_score + '/10' : ''}`, run: () => ideaDetail(i.id, () => renderShell()) });
+    for (const p of state.projects) items.push({ group: 'Projects', icon: 'folder', title: p.name, sub: 'Project', run: () => go('projects') });
+    for (const t of state.tasks) items.push({ group: 'Tasks', icon: 'folder', title: t.title, sub: t.done ? 'Done task' : 'Open task', run: () => go('projects') });
+    for (const n of state.notes) items.push({ group: 'Notes', icon: 'book', title: n.title, sub: 'Note · ' + String(n.content || '').replace(/\s+/g, ' ').slice(0, 60), run: () => noteReader(n.id, () => renderShell()) });
+    for (const s of state.simulations) items.push({ group: 'Simulations', icon: 'chart', title: s.name, sub: 'Saved simulation', run: () => go('simulator') });
+    return items;
+  }
+  function openPalette() {
+    if (!state.workspace.onboarded) return;
+    const actions = [
+      { group: 'Actions', icon: 'plus', title: 'New idea', sub: 'Capture an idea', run: () => ideaForm(null, () => renderShell()) },
+      { group: 'Actions', icon: 'plus', title: 'New project', sub: 'Plan work with tasks', run: () => projectForm(() => renderShell()) },
+      { group: 'Actions', icon: 'plus', title: 'Add note', sub: 'Save knowledge for the Brain', run: () => noteForm(() => renderShell()) },
+      { group: 'Actions', icon: 'brain', title: 'Open Central Brain', sub: 'Chat with your workspace', run: () => go('brain') },
+      { group: 'Actions', icon: 'pulse', title: 'Open Analytics', sub: 'See real workspace numbers', run: () => go('analytics') },
+      { group: 'Actions', icon: 'chart', title: 'Open Simulator', sub: 'Run a business scenario', run: () => go('simulator') },
+      { group: 'Actions', icon: 'gear', title: 'Open Settings', sub: 'AI provider and data', run: () => go('settings') },
+      { group: 'Actions', icon: 'download', title: 'Export workspace JSON', sub: 'Backup without your API key', run: () => exportWorkspace() },
+    ];
+    const data = collectPaletteItems();
+    openModal(
+      `<div class="palette"><div class="palette-search">${svgIcon('search', 18)}<input id="palette-input" placeholder="Search ideas, projects, notes, tasks, simulations…" autocomplete="off" spellcheck="false" aria-label="Search workspace"><kbd>Esc</kbd></div><div class="palette-list" id="palette-list"></div><div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> open search</span></div></div>`
+    );
+    const input = $('#palette-input');
+    const list = $('#palette-list');
+    let results = [];
+    let active = 0;
+    const renderList = () => {
+      const q = input.value.trim().toLowerCase();
+      const pool = data.concat(actions);
+      results = !q ? actions.concat(data.slice(0, 6)) : pool.filter((it) => (it.title + ' ' + (it.sub || '') + ' ' + (it.group || '')).toLowerCase().includes(q)).slice(0, 14);
+      active = 0;
+      if (!results.length) {
+        list.innerHTML = `<div class="palette-empty">No match for “${esc(input.value.trim())}”.</div>`;
+        return;
+      }
+      let html = '';
+      let lastGroup = '';
+      results.forEach((it, idx) => {
+        if (it.group !== lastGroup) {
+          html += `<div class="palette-group">${esc(it.group)}</div>`;
+          lastGroup = it.group;
+        }
+        html += `<button type="button" class="palette-item ${idx === active ? 'active' : ''}" data-idx="${idx}">${svgIcon(it.icon || 'spark', 16)}<span class="pi-main"><span class="pi-title">${esc(it.title)}</span><span class="pi-sub">${esc(it.sub || '')}</span></span></button>`;
+      });
+      list.innerHTML = html;
+    };
+    const setActive = (idx) => {
+      active = idx;
+      $$('.palette-item', list).forEach((el, i) => el.classList.toggle('active', i === active));
+      const cur = list.querySelector('.palette-item.active');
+      if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+    };
+    const runItem = (idx) => {
+      const it = results[idx];
+      if (!it) return;
+      closeModal();
+      it.run();
+    };
+    input.addEventListener('input', renderList);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (results.length) setActive((active + 1) % results.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (results.length) setActive((active - 1 + results.length) % results.length);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        runItem(active);
+      }
+    });
+    list.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-idx]');
+      if (btn) runItem(Number(btn.dataset.idx));
+    });
+    renderList();
+    input.focus();
+  }
   function viewSettings(main) {
     const s = state;
     main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Workspace, AI provider and your local data. Nothing leaves this browser unless you call AI or export it.</p></div></div>
@@ -1551,6 +2390,15 @@
           </form>
           <div class="section-title">AI provider</div>
           <form class="glass card" id="ai-form">
+            <div class="studio-btns" style="margin-bottom:10px" id="ai-presets">
+              <button class="btn btn-sm" type="button" data-preset="openai">OpenAI</button>
+              <button class="btn btn-sm" type="button" data-preset="anthropic">Anthropic</button>
+              <button class="btn btn-sm" type="button" data-preset="gemini">Google Gemini</button>
+              <button class="btn btn-sm" type="button" data-preset="openrouter">OpenRouter</button>
+              <button class="btn btn-sm" type="button" data-preset="groq">Groq</button>
+              <button class="btn btn-sm" type="button" data-preset="ollama">Ollama (local)</button>
+            </div>
+            <p class="hint" style="margin:0 0 12px">Presets fill the provider and base URL. After that, enter the model and your API key.</p>
             <label class="field"><span class="lbl">Provider</span><select class="input" name="provider" id="ai-provider">
               <option value="openai" ${s.settings.provider === 'openai' ? 'selected' : ''}>OpenAI or OpenAI-compatible (OpenRouter, Groq, Ollama…)</option>
               <option value="anthropic" ${s.settings.provider === 'anthropic' ? 'selected' : ''}>Anthropic (Claude)</option>
@@ -1566,7 +2414,7 @@
         <div>
           <div class="section-title">Your data</div>
           <div class="glass card">
-            <p class="hint" style="margin-bottom:12px">Everything lives in localStorage of this browser: ${esc(storageKb())} KB used. Export a JSON file to keep a backup or move to another browser.</p>
+            <p class="hint" style="margin-bottom:12px">Everything lives in localStorage of this browser: ${esc(storageKb())} KB used. Export a JSON file to keep a backup or move to another browser. Exports never include your AI API key.</p>
             <div class="actions"><button class="btn" id="export-btn">${svgIcon('download', 14)} Export JSON</button><button class="btn" id="import-btn">${svgIcon('upload', 14)} Import JSON</button><input type="file" id="import-file" accept="application/json,.json" hidden></div>
             <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
             <button class="btn btn-danger" id="reset-btn">${svgIcon('trash', 14)} Reset all local data</button>
@@ -1598,55 +2446,32 @@
       toast('AI settings saved');
     });
     $('#ai-test', main).addEventListener('click', () => runConnectionTest(aiConfigFromForm(aiForm), $('#ai-test-out', main), $('#ai-test', main)));
+    const presets = {
+      openai: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', placeholder: 'gpt-4o-mini' },
+      anthropic: { provider: 'anthropic', baseUrl: '', placeholder: 'claude-3-5-haiku-latest' },
+      gemini: { provider: 'gemini', baseUrl: '', placeholder: 'gemini-2.0-flash' },
+      openrouter: { provider: 'openai', baseUrl: 'https://openrouter.ai/api/v1', placeholder: 'openai/gpt-4o-mini' },
+      groq: { provider: 'openai', baseUrl: 'https://api.groq.com/openai/v1', placeholder: 'llama-3.1-8b-instant' },
+      ollama: { provider: 'openai', baseUrl: 'http://localhost:11434/v1', placeholder: 'llama3.1' },
+    };
+    $$('#ai-presets [data-preset]', main).forEach((b) =>
+      b.addEventListener('click', () => {
+        const p = presets[b.dataset.preset];
+        if (!p) return;
+        aiForm.querySelector('[name="provider"]').value = p.provider;
+        aiForm.querySelector('[name="baseUrl"]').value = p.baseUrl;
+        const modelEl = aiForm.querySelector('[name="model"]');
+        modelEl.placeholder = 'e.g. ' + p.placeholder;
+        modelEl.focus();
+        toast(`${b.textContent} preset filled. Enter the model and your API key.`);
+      })
+    );
 
-    $('#export-btn', main).addEventListener('click', () => {
-      try {
-        const payload = JSON.stringify({ ...state, exportedAt: now(), exportedFrom: 'avel-brain-local-edition' }, null, 2);
-        const blob = new Blob([payload], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `avel-brain-local-${new Date().toISOString().slice(0, 10)}.json`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
-        toast('Export file downloaded');
-      } catch {
-        toast('Could not export the data.');
-      }
-    });
+    $('#export-btn', main).addEventListener('click', exportWorkspace);
     $('#import-btn', main).addEventListener('click', () => $('#import-file', main).click());
-    $('#import-file', main).addEventListener('change', async (e) => {
+    $('#import-file', main).addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      try {
-        const parsed = JSON.parse(await f.text());
-        if (!parsed || typeof parsed !== 'object' || !parsed.workspace || typeof parsed.workspace !== 'object') {
-          throw new Error('This file does not look like an AVEL BRAIN export.');
-        }
-        const d = defaultState();
-        state = {
-          ...d,
-          ...parsed,
-          workspace: { ...d.workspace, ...(parsed.workspace || {}), onboarded: true },
-          settings: { ...d.settings, ...(parsed.settings || {}) },
-          usage: { ...d.usage, ...(parsed.usage || {}) },
-          ideas: Array.isArray(parsed.ideas) ? parsed.ideas : [],
-          projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-          tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-          notes: Array.isArray(parsed.notes) ? parsed.notes : [],
-          simulations: Array.isArray(parsed.simulations) ? parsed.simulations : [],
-          activity: Array.isArray(parsed.activity) ? parsed.activity : [],
-          chat: Array.isArray(parsed.chat) ? parsed.chat : [],
-        };
-        logActivity('data.imported', 'Data imported from a JSON backup');
-        save();
-        toast('Data imported');
-        renderShell();
-      } catch (err) {
-        toast(err instanceof Error ? err.message : 'Could not import this file.');
-      }
+      if (f) importWorkspaceFile(f);
     });
     $('#reset-btn', main).addEventListener('click', () => {
       confirmModal(
@@ -1686,8 +2511,30 @@
     if (t.matches('[data-backdrop]')) closeModal();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeModal();
+    if (e.key === 'Escape') {
+      if (document.body.classList.contains('nav-open')) document.body.classList.remove('nav-open');
+      closeModal();
+    }
+    if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'k') {
+      e.preventDefault();
+      if ($('#palette-input')) return;
+      if (!state.workspace.onboarded) return;
+      openPalette();
+    }
+  });
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORAGE_KEY) return;
+    state = loadState();
+    if ($('#palette-input')) return;
+    if (state.workspace.onboarded) renderShell();
+    else renderOnboarding();
+    toast('Workspace updated from another tab');
   });
   window.addEventListener('hashchange', renderRoute);
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
   renderRoute();
 })();

@@ -69,13 +69,17 @@ A browser-only edition of AVEL BRAIN runs on GitHub Pages with **no server and n
 
 What works in the local edition:
 
-- Dashboard with real counts, suggested next steps, activity log and a data-driven brain visual.
-- Ideas with create/edit/delete and a real 9-dimension AI analysis (`evidence` / `assumption` / `estimate` basis labels).
-- Projects and tasks with progress tracking.
-- Knowledge notes and text-based files (.txt, .md, .csv, .json, .html; up to 120,000 characters per note).
-- Central Brain chat that answers from your local ideas, projects and notes.
-- Deterministic Business Simulator with base, best and worst scenarios and saved runs.
-- AI providers: any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Ollama…), Anthropic or Google Gemini, using **your own API key** entered in Settings. The key stays in this browser and requests go directly from the browser to the provider.
+- **Dashboard** with real counts, suggested next steps, activity log and a data-driven brain visual.
+- **Central Brain chat** with streaming replies, a Stop button, copy, Markdown formatting, context from your ideas, projects, tasks and notes, and saved conversation history.
+- **Ideas** with create/edit/delete, a 9-dimension AI analysis with visible assessments and `evidence` / `assumption` / `estimate` basis labels, an **Idea studio** (Improve, Alternatives, Red-team, Business models), **Combine two ideas** with AI, and **Convert to project**.
+- **Projects and tasks** with progress tracking and **Plan with AI**: the model proposes tasks and you choose which ones to add.
+- **Knowledge** notes with edit, copy and search. Load one text file into the editor, or choose several files to create one note per file (.txt, .md, .csv, .json, .html; up to 120,000 characters per note).
+- **Analytics** built from real local data: idea pipeline, AI scores, task progress, 14-day activity chart and activity sources.
+- **Simulator**: deterministic model with base, best and worst scenarios, break-even month, lowest cash, profit margin, CSV export, linked ideas and saved runs.
+- **Command palette**: press `Ctrl` / `⌘` + `K` (or click Search) to find ideas, projects, tasks, notes and simulations and run actions.
+- **Works offline**: installable web app (manifest + service worker caches the app shell). Multi-tab sync keeps open tabs up to date.
+- **AI providers**: OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Ollama or any OpenAI-compatible endpoint, using **your own API key** entered in Settings. The key stays in this browser and requests go directly from the browser to the provider. **Exports never include the API key.**
+- **Data safety**: JSON export/import, storage usage indicator, explicit confirmations before deletes, and a full reset.
 
 Not in the static edition (use the full self-hosted app for these): access-code gate, multi-user roles, private items, PDF/Word/spreadsheet extraction, embeddings and semantic search, AI agents and approvals, email invites, web research, 3D scenes, cloud sync.
 
