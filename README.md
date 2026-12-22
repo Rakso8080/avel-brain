@@ -63,6 +63,26 @@ This starts the app and `pgvector/pgvector:pg16`. For HTTPS with automatic certi
 
 ---
 
+## Static local edition (GitHub Pages, no server)
+
+A browser-only edition of AVEL BRAIN runs on GitHub Pages with **no server and no database**. Open it at <https://rakso8080.github.io/avel-brain/>. Everything is saved in your browser's `localStorage`: workspace setup, ideas, projects, tasks, knowledge notes, chat history, saved simulations and activity. Use **Settings → Export JSON** to keep a backup.
+
+What works in the local edition:
+
+- Dashboard with real counts, suggested next steps, activity log and a data-driven brain visual.
+- Ideas with create/edit/delete and a real 9-dimension AI analysis (`evidence` / `assumption` / `estimate` basis labels).
+- Projects and tasks with progress tracking.
+- Knowledge notes and text-based files (.txt, .md, .csv, .json, .html; up to 120,000 characters per note).
+- Central Brain chat that answers from your local ideas, projects and notes.
+- Deterministic Business Simulator with base, best and worst scenarios and saved runs.
+- AI providers: any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, Ollama…), Anthropic or Google Gemini, using **your own API key** entered in Settings. The key stays in this browser and requests go directly from the browser to the provider.
+
+Not in the static edition (use the full self-hosted app for these): access-code gate, multi-user roles, private items, PDF/Word/spreadsheet extraction, embeddings and semantic search, AI agents and approvals, email invites, web research, 3D scenes, cloud sync.
+
+The static files live in `site/` and are published by `.github/workflows/static.yml` (GitHub Pages source: **GitHub Actions**).
+
+---
+
 ## Access code gate (one entry per user)
 
 You can protect an installation with an access code. When `ACCESS_CODE` (or its SHA-256 hash in `ACCESS_CODE_SHA256`) is set:
