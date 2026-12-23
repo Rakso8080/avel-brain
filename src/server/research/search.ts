@@ -31,6 +31,42 @@ export interface SearchResult {
 
 const WEB_KINDS = ['tavily', 'brave', 'serper'] as const;
 const WEB_NAMES: Record<WebSearchKind, string> = { tavily: 'Tavily', brave: 'Brave Search', serper: 'Serper' };
+const WEB_DEFAULT_BASE: Record<WebSearchKind, string> = {
+  tavily: 'https://api.tavily.com',
+  brave: 'https://api.search.brave.com',
+  serper: 'https://google.serper.dev',
+};
+
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+}
+
+/** Validate an optional search API base URL (for example a self-hosted proxy or a local mock provider). */
+export function normalizeSearchBaseUrl(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const value = String(raw).trim();
+  if (!value) return undefined;
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw new ApiError(422, 'Search API base URL must be a valid http(s) URL.', 'invalid_base_url');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new ApiError(422, 'Search API base URL must use http or https.', 'invalid_base_url');
+  }
+  if (u.protocol === 'http:' && !isLoopbackHostname(u.hostname)) {
+    throw new ApiError(422, 'Search API base URL must use https outside loopback addresses.', 'invalid_base_url');
+  }
+  if (u.username || u.password) {
+    throw new ApiError(422, 'Search API base URL must not contain a username or password.', 'invalid_base_url');
+  }
+  if (u.search || u.hash) {
+    throw new ApiError(422, 'Search API base URL must not contain a query or fragment.', 'invalid_base_url');
+  }
+  return u.toString().replace(/\/+$/, '');
+}
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 25_000): Promise<Response> {
   const ctrl = new AbortController();
@@ -57,12 +93,13 @@ function searchError(kind: WebSearchKind, status: number, body: string): ApiErro
   return new ApiError(502, `${name} search failed (HTTP ${status})${detail ? `: ${String(detail).slice(0, 200)}` : ''}`, 'search_failed');
 }
 
-export async function runSearch(kind: WebSearchKind, apiKey: string, query: string, maxResults = 6): Promise<SearchResult[]> {
+export async function runSearch(kind: WebSearchKind, apiKey: string, query: string, maxResults = 6, baseUrl?: string): Promise<SearchResult[]> {
   if (!apiKey) throw new ApiError(422, `Enter the ${WEB_NAMES[kind]} API key first.`, 'missing_key');
   const q = query.slice(0, 380);
+  const base = (baseUrl || WEB_DEFAULT_BASE[kind]).replace(/\/+$/, '');
   try {
     if (kind === 'tavily') {
-      const res = await fetchWithTimeout('https://api.tavily.com/search', {
+      const res = await fetchWithTimeout(`${base}/search`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ api_key: apiKey, query: q, max_results: Math.min(10, maxResults), search_depth: 'basic' }),
@@ -72,14 +109,14 @@ export async function runSearch(kind: WebSearchKind, apiKey: string, query: stri
       return (data.results ?? []).map((r: any) => ({ title: String(r.title ?? ''), url: String(r.url ?? ''), content: String(r.content ?? '') })).filter((r: SearchResult) => r.url);
     }
     if (kind === 'brave') {
-      const res = await fetchWithTimeout(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${Math.min(10, maxResults)}`, {
+      const res = await fetchWithTimeout(`${base}/res/v1/web/search?q=${encodeURIComponent(q)}&count=${Math.min(10, maxResults)}`, {
         headers: { accept: 'application/json', 'x-subscription-token': apiKey },
       });
       if (!res.ok) throw searchError(kind, res.status, await res.text());
       const data: any = await res.json();
       return (data.web?.results ?? []).map((r: any) => ({ title: String(r.title ?? ''), url: String(r.url ?? ''), content: String(r.description ?? '') })).filter((r: SearchResult) => r.url);
     }
-    const res = await fetchWithTimeout('https://google.serper.dev/search', {
+    const res = await fetchWithTimeout(`${base}/search`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
       body: JSON.stringify({ q, num: Math.min(10, maxResults) }),
@@ -95,14 +132,22 @@ export async function runSearch(kind: WebSearchKind, apiKey: string, query: stri
   }
 }
 
-export async function getWebSearchIntegration(workspaceId: string): Promise<{ kind: WebSearchKind; name: string; apiKey: string; status: string } | null> {
+export async function getWebSearchIntegration(workspaceId: string): Promise<{ kind: WebSearchKind; name: string; apiKey: string; status: string; baseUrl?: string } | null> {
   for (const kind of WEB_KINDS) {
     const row = await queryOne<IntegrationRow>(`SELECT * FROM integrations WHERE workspace_id = $1 AND kind = $2`, [workspaceId, kind]);
     if (!row) continue;
     const secret = decryptSecret(row.secret_enc) ?? '';
     try {
       const parsed = JSON.parse(secret);
-      if (parsed.api_key) return { kind, name: WEB_NAMES[kind], apiKey: String(parsed.api_key), status: row.status };
+      if (parsed.api_key) {
+        let baseUrl: string | undefined;
+        try {
+          baseUrl = normalizeSearchBaseUrl(row.config?.base_url);
+        } catch {
+          baseUrl = undefined;
+        }
+        return { kind, name: WEB_NAMES[kind], apiKey: String(parsed.api_key), status: row.status, baseUrl };
+      }
     } catch {
       /* ignore malformed secret */
     }
@@ -119,11 +164,11 @@ export async function webSearch(workspaceId: string, query: string, maxResults =
       'web_search_not_configured'
     );
   }
-  return runSearch(integ.kind, integ.apiKey, query, maxResults);
+  return runSearch(integ.kind, integ.apiKey, query, maxResults, integ.baseUrl);
 }
 
-export async function testWebSearchIntegration(kind: WebSearchKind, apiKey: string): Promise<{ sample: number }> {
-  const results = await runSearch(kind, apiKey, 'small business software trends', 3);
+export async function testWebSearchIntegration(kind: WebSearchKind, apiKey: string, baseUrl?: string): Promise<{ sample: number }> {
+  const results = await runSearch(kind, apiKey, 'small business software trends', 3, baseUrl);
   if (!results.length) throw new ApiError(502, `${WEB_NAMES[kind]} returned no results for a test query. Check your plan and API key.`, 'search_empty');
   return { sample: results.length };
 }
@@ -260,23 +305,71 @@ function htmlToText(html: string): string {
     .trim();
 }
 
+/**
+ * Optional offline research gateway. When RESEARCH_FETCH_GATEWAY is set to a plain http loopback origin,
+ * research page fetches go to that origin (with the original URL in x-avel-target-url) instead of the
+ * internet. The source URL stays unchanged, so official-domain checks still use the real host.
+ * This is for local tests and offline fixtures; leave it unset in normal deployments.
+ */
+let researchGatewayWarned = false;
+
+function researchFetchGateway(): URL | null {
+  const raw = (process.env.RESEARCH_FETCH_GATEWAY || '').trim();
+  if (!raw) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error('RESEARCH_FETCH_GATEWAY is not a valid URL.');
+  }
+  if (u.protocol !== 'http:' || !isLoopbackHostname(u.hostname) || u.username || u.password) {
+    throw new Error('RESEARCH_FETCH_GATEWAY must be a plain http loopback origin (for example http://127.0.0.1:43117).');
+  }
+  if (!researchGatewayWarned) {
+    researchGatewayWarned = true;
+    console.warn(`[research] RESEARCH_FETCH_GATEWAY is set (${u.origin}). Research page fetches use this local gateway instead of the public internet.`);
+  }
+  return new URL(u.origin);
+}
+
 /** Fetch a public web page as plain text. Blocks private network targets (SSRF protection). */
 export async function fetchPageText(rawUrl: string, maxChars = 6000): Promise<string> {
+  const gateway = researchFetchGateway();
   let current = rawUrl;
   for (let hop = 0; hop < 4; hop++) {
-    const u = await assertPublicUrl(current);
+    let target: URL;
+    let requestUrl: URL;
+    if (gateway) {
+      try {
+        target = new URL(current);
+      } catch {
+        throw new Error('Invalid URL');
+      }
+      if (target.protocol !== 'http:' && target.protocol !== 'https:') throw new Error('Only http and https URLs are allowed');
+      // Keep the gateway host and path even when the original path starts with "//".
+      requestUrl = new URL(gateway.origin);
+      requestUrl.pathname = target.pathname;
+      requestUrl.search = target.search;
+    } else {
+      target = await assertPublicUrl(current);
+      requestUrl = target;
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 9000);
     try {
-      const res = await fetch(u.toString(), {
+      const res = await fetch(requestUrl.toString(), {
         redirect: 'manual',
         signal: ctrl.signal,
-        headers: { 'user-agent': 'AVELBRAIN-Research/1.0 (+self-hosted)', accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5' },
+        headers: {
+          'user-agent': 'AVELBRAIN-Research/1.0 (+self-hosted)',
+          accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+          ...(gateway ? { 'x-avel-target-url': current } : {}),
+        },
       });
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
         if (!loc) throw new Error('Redirect without location');
-        current = new URL(loc, u).toString();
+        current = new URL(loc, target).toString();
         continue;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

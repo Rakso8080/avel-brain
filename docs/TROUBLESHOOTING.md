@@ -60,4 +60,4 @@ They need your own Tavily, Brave Search or Serper key in Settings → Integratio
 
 - Server logs: stdout of `npm start` or `docker compose logs -f app`.
 - Health: `GET /api/health`.
-- Smoke test: `npm run test:smoke` on a fresh instance reproduces the full flow with mock AI and SMTP servers (see README).
+- Smoke test: `npm run test:smoke` on a fresh instance reproduces the full flow with mock AI, SMTP and search servers (see README). For the legal research section, start the app with `RESEARCH_FETCH_GATEWAY=http://127.0.0.1:43117` so page fetches reach the mock source pages. If the log says "Source pages are fetched through the local research gateway" failed, the app was started without that variable or the port does not match `SMOKE_SEARCH_PORT`.

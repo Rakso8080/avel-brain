@@ -7,7 +7,7 @@ import { enqueue } from '../jobs';
 import { completeJson, resolveRouteForRole } from '../ai/router';
 import { gatherWebSources, getWebSearchIntegration, fetchPageText, IntegrationMissingError, type GatheredSource } from '../research/search';
 import { countryName, normalizeCountry } from '@/lib/countries';
-import { LEGAL_AREAS, legalAreaLabel, REQUIREMENT_TYPES } from '@/lib/launch';
+import { isValidDateOnly, LEGAL_AREAS, legalAreaLabel, REQUIREMENT_TYPES } from '@/lib/launch';
 import type { LaunchRow } from './service';
 import { looksOfficial, looksOfficialForCountry } from './official';
 
@@ -303,7 +303,8 @@ Map only the requirements supported by these sources. Remember: no invented dead
       const combinedText = cited.map((s) => `${s.snippet} ${s.fetched ? s.page_text : ''}`).join(' ').toLowerCase();
       let deadline: string | null = null;
       const rawDeadline = (item.deadline ?? '').trim();
-      if (/^\\d{4}-\\d{2}-\\d{2}$/.test(rawDeadline) && combinedText.includes(rawDeadline.toLowerCase())) {
+      // Keep a fixed deadline only when it is a real calendar date and appears verbatim in a cited source.
+      if (isValidDateOnly(rawDeadline) && combinedText.includes(rawDeadline.toLowerCase())) {
         deadline = rawDeadline;
       }
       const unresolved = item.unresolved_questions.trim().slice(0, 2000);

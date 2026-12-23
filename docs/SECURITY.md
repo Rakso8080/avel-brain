@@ -27,7 +27,8 @@ AVEL BRAIN is self-hosted. You control the server, the database, the AI keys and
 
 ## Notes and limits
 
-- **Custom provider URLs** can be set by admins to any OpenAI-compatible endpoint. The server makes outbound requests to that URL. Only give admin access to people you trust, and restrict server egress if needed.
+- **Custom provider URLs** can be set by admins to any OpenAI-compatible endpoint. The server makes outbound requests to that URL. Search integrations also accept an optional admin-set API base URL for a self-hosted proxy; plain `http` is accepted only for loopback addresses, otherwise the URL must use `https`. Only give admin access to people you trust, and restrict server egress if needed.
+- **Research page fetching** blocks localhost, private network, loopback and metadata targets, and re-checks redirects. `RESEARCH_FETCH_GATEWAY` (plain `http` loopback origin only) is an explicit operator opt-in for offline tests and local fixtures; leave it unset on normal deployments. `RESEARCH_FETCH_GATEWAY` never accepts an arbitrary private address.
 - **Rate limiting** is in memory and per process. It slows brute force but is not a distributed firewall. Use your reverse proxy for stronger limits.
 - **No public signup.** Accounts exist only through first-run onboarding and invite links (invites expire and can be revoked).
 - **Logs** include activity summaries and error messages, not passwords, session tokens or API keys. Avoid pasting secrets into idea or task text.

@@ -23,7 +23,7 @@ npm run build        # production build
 npm run test:smoke   # end-to-end smoke test on a fresh instance
 ```
 
-The smoke test (`scripts/smoke-test.ts`) runs the real HTTP API. It starts a mock OpenAI-compatible LLM server and a mock SMTP server on localhost, then checks the full workflow. Set `SMOKE_VERBOSE=1` for more detail. It requires a fresh database: start a second server with temporary `DATA_DIR`/`UPLOAD_DIR` as shown in the README.
+The smoke test (`scripts/smoke-test.ts`) runs the real HTTP API. It starts a mock OpenAI-compatible LLM server and a mock SMTP server on random local ports, plus a Tavily-compatible mock search provider with mock source pages on `127.0.0.1:43117`, then checks the full workflow including AVEL Launch legal research end to end (official-source matching, deadlines, rerun deduplication and source rechecks). Set `SMOKE_VERBOSE=1` for more detail. It requires a fresh database: start a second server with temporary `DATA_DIR`/`UPLOAD_DIR` and `RESEARCH_FETCH_GATEWAY=http://127.0.0.1:43117` as shown in the README. Set `SMOKE_SEARCH_PORT` (and the same port in the gateway) if 43117 is busy.
 
 ## Project layout
 

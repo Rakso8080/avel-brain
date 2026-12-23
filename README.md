@@ -149,7 +149,9 @@ Web research (Opportunity Radar, agents, Brain) needs your own Tavily, Brave Sea
 
 ## Smoke test
 
-`npm run test:smoke` drives the real HTTP API on a fresh installation: access gate, onboarding, provider validation, routing, streaming chat with a tool call, memories, ideas and AI studio, project planning, document upload and indexing, briefing, agents with tool call, approval-gated email, emergency stop, team review, simulator, AVEL Launch projects/tasks/compliance/documents/assistant, legal research refusal without a search provider, compliance evidence and official-source guards on create and update, deterministic financial and roadmap documents, Decision Room evaluation, user-only approval, option integrity and date validation, Digital Twin data and viewer permissions (private idea links hidden from shared decisions), invites, role permissions, private items, search, analytics, activity, 3D data feeds and export (version 2). It starts its own local mock OpenAI-compatible server and mock SMTP server, so it needs no real keys and no internet access.
+`npm run test:smoke` drives the real HTTP API on a fresh installation: access gate, onboarding, provider validation, routing, streaming chat with a tool call, memories, ideas and AI studio, project planning, document upload and indexing, briefing, agents with tool call, approval-gated email, emergency stop, team review, simulator, AVEL Launch projects/tasks/compliance/documents/assistant, legal research refusal without a search provider, compliance evidence and official-source guards on create and update, deterministic financial and roadmap documents, Decision Room evaluation, user-only approval, option integrity and date validation, Digital Twin data and viewer permissions (private idea links hidden from shared decisions), invites, role permissions, private items, search, analytics, activity, 3D data feeds and export (version 2). It starts its own local mock OpenAI-compatible server, mock SMTP server and Tavily-compatible mock search provider with mock source pages, so it needs no real keys and no internet access.
+
+The smoke test also runs AVEL Launch legal research end to end against the local mock search provider and mock source pages. It checks country-matched official sources (a Norwegian finding citing a Norwegian official page, a Swedish finding citing a Swedish official page), downgrade of findings that cite a non-official page or an official page from another country, rejection of missing, invalid and out-of-jurisdiction countries, deadline checks (kept only when the real calendar date appears verbatim in the cited source), rerun deduplication (open items updated in place, verified items preserved and marked stale, manual items preserved untouched, absent items marked potentially outdated), exact search query counts for both runs, and source rechecks (first fetch sets a baseline with no false change, unchanged pages report nothing, changed pages report once, refresh the baseline, mark items stale and create one review task per changed item).
 
 Use a fresh data directory; the script refuses to run if the installation already has a user.
 
@@ -157,7 +159,8 @@ Use a fresh data directory; the script refuses to run if the installation alread
 # terminal 1 — production server on a separate port with a fresh database
 DATA_DIR=/tmp/avel-smoke/data UPLOAD_DIR=/tmp/avel-smoke/uploads \
 APP_SECRET=smoke-test-secret-0123456789abcdef COOKIE_SECURE=false \
-ACCESS_CODE=smoke-access-code-12345 PORT=3100 npm start
+ACCESS_CODE=smoke-access-code-12345 RESEARCH_FETCH_GATEWAY=http://127.0.0.1:43117 \
+PORT=3100 npm start
 
 # terminal 2
 SMOKE_BASE_URL=http://127.0.0.1:3100 SMOKE_ACCESS_CODE=smoke-access-code-12345 npm run test:smoke
@@ -165,13 +168,16 @@ SMOKE_BASE_URL=http://127.0.0.1:3100 SMOKE_ACCESS_CODE=smoke-access-code-12345 n
 
 The gate is always on, so `SMOKE_ACCESS_CODE` is required. The `ACCESS_CODE` value on the test server adds a test code; the built-in code stays accepted.
 
+The mock search server listens on `127.0.0.1:43117`. `RESEARCH_FETCH_GATEWAY=http://127.0.0.1:43117` sends research page fetches to the mock source pages while keeping the official source URLs for country checks. This variable is only for local tests and offline fixtures; leave it unset in normal deployments. If port 43117 is busy, run the smoke test with `SMOKE_SEARCH_PORT=<free port>` and start the app with the same port in `RESEARCH_FETCH_GATEWAY`.
+
 ---
 
 ## Verified status
 
 Last checked in the build environment (macOS, Node 26, no Docker):
 
-- **Passed:** `npx tsc --noEmit`; `npm run build`; smoke test **192/192 checks** against the production server (`next start`) with the embedded Postgres database and the access gate enabled (an extra test code came from `ACCESS_CODE`); backup and restore of the embedded database + uploads.
+- **Passed:** `npx tsc --noEmit`; `npm run build`; smoke test **226/226 checks** against the production server (`next start`) with the embedded Postgres database and the access gate enabled (an extra test code came from `ACCESS_CODE`); backup and restore of the embedded database + uploads.
+- **Legal research smoke (Dec 2026):** the end-to-end smoke test ran AVEL Launch legal research against a local mock Tavily-compatible search provider and mock source pages with `RESEARCH_FETCH_GATEWAY` set. It verified all nine planned queries per run, country-matched official sources, cross-country and non-official downgrades, missing/invalid/out-of-jurisdiction country rejection, deadline presence and calendar checks, rerun deduplication with verified and manual items preserved and absent items marked potentially outdated, and source recheck baselines (no false change on first fetch, no repeat change after the baseline refreshes, stale flags and review tasks).
 - **AVEL Launch UI (Dec 2026):** Chromium checks of the production build covered the launch list, launch detail (stage map, roadmap tasks), Compliance Dashboard, Decision Room, the Digital Twin 2D list and 3D WebGL view, and the Voice Command popover. The voice microphone path and live speech recognition were not exercised in the test browser.
 - **Not verified here (needs your configuration):** real OpenAI, Anthropic, Gemini or Ollama endpoints; real Tavily, Brave or Serper web search; a real SMTP provider; the PostgreSQL + pgvector path via `DATABASE_URL` (covered by code and SQL, the smoke run used embedded Postgres).
 - **Not verified here (needs Docker):** `docker build` and `docker compose up`. The Dockerfile, compose file and entrypoint follow the same steps that were run locally, but they were not built in this environment.
@@ -185,7 +191,7 @@ Last checked in the build environment (macOS, Node 26, no Docker):
 - Image extraction depends on the configured document model; PDF scans without a text layer need OCR outside AVEL BRAIN.
 - Web research, the Opportunity Radar and AVEL Launch legal research are off until you add a search API key; legal research also needs an AI provider.
 - AVEL BRAIN is not a law firm or tax adviser. Legal findings are research leads with source links and certainty labels, not guaranteed compliance advice. Only sources on a government/regulator domain that matches the finding's country keep `confirmed` or `conditional`; others are saved as `unverified`. Manual items also need a country-matched official link for those labels, and official status is derived on the server. Critical items need official or professional confirmation.
-- Legal research and source rechecks were not run against a live search provider in this build environment. The refusal path, compliance guards and data model are covered by the smoke test; live extraction, deduplication across reruns and page-change baselines need a real Tavily, Brave or Serper key to verify end to end.
+- Legal research extraction, deduplication across reruns and source recheck baselines are covered end to end by the smoke test with a local mock search provider and mock source pages. They were not run against a live Tavily, Brave or Serper key in this build environment, so real provider responses, rate limits and anti-bot page fetching still need verification with your own key.
 - Regulatory monitoring is an on-demand source recheck with stored snapshots and a review task on change. It is not continuous monitoring of every law or regulator.
 - Domain and trademark availability are not checked automatically unless you use an official registry or a configured service; AVEL Launch gives a strategy and checklist, not an availability guarantee.
 - Voice commands depend on the browser Web Speech API and microphone permission. Chrome and Edge support recognition; Firefox and some privacy browsers do not. Speech recognition may use the browser vendor's online service.

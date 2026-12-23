@@ -1,16 +1,19 @@
 /**
  * AVEL BRAIN — end-to-end smoke test.
  *
- * Runs against a FRESH installation (no users yet). It starts two local mock services on
- * 127.0.0.1 with random ports:
- *   - an OpenAI-compatible mock LLM server (/v1/models, /v1/chat/completions, /v1/embeddings)
- *   - a minimal SMTP server that records outgoing mail
+ * Runs against a FRESH installation (no users yet). It starts three local mock services:
+ *   - an OpenAI-compatible mock LLM server on 127.0.0.1 with a random port (/v1/models, /v1/chat/completions, /v1/embeddings)
+ *   - a minimal SMTP server that records outgoing mail on 127.0.0.1 with a random port
+ *   - a Tavily-compatible mock search provider plus mock source pages on 127.0.0.1:43117
+ *     (override with SMOKE_SEARCH_PORT; start the app with RESEARCH_FETCH_GATEWAY=http://127.0.0.1:43117)
  *
  * Then it drives the real HTTP API the same way the UI does: onboarding, provider validation,
  * model routing, Brain chat (streaming + tool call), memories, ideas + AI analysis + AI studio +
  * combine, project + tasks + AI plan, document upload/indexing with citations data, daily briefing,
  * agent runs (tool call, email approval flow, emergency stop, team review), simulations,
- * invitations + role permissions + private items, analytics, search and activity log.
+ * AVEL Launch legal research end-to-end (country-matched official sources, invalid-country
+ * rejection, deadlines, rerun deduplication and source recheck baselines), invitations + role
+ * permissions + private items, analytics, search and activity log.
  *
  * No real AI provider keys, search keys or external network access are needed.
  *
@@ -21,7 +24,8 @@
  * and the smoke test must receive the same code. For a safe run without touching your normal
  * data directory, start the app with:
  *   DATA_DIR=/tmp/avel-smoke-data UPLOAD_DIR=/tmp/avel-smoke-uploads APP_SECRET=smoke-test-secret-0123456789 \
- *     COOKIE_SECURE=false ACCESS_CODE=smoke-access-code-12345 PORT=3100 npm start
+ *     COOKIE_SECURE=false ACCESS_CODE=smoke-access-code-12345 RESEARCH_FETCH_GATEWAY=http://127.0.0.1:43117 \
+ *     PORT=3100 npm start
  */
 import http from 'node:http';
 import net from 'node:net';
@@ -62,6 +66,397 @@ async function waitFor<T>(label: string, fn: () => Promise<T>, done: (value: T) 
   }
   if (!done(last) && VERBOSE) console.log(`    (waitFor ${label} timed out after ${timeoutMs}ms)`);
   return last;
+}
+
+/* ────────────────────────────── Mock search provider (AVEL Launch legal research) ────────────────────────────── */
+
+const SMOKE_SEARCH_PORT = Number(process.env.SMOKE_SEARCH_PORT || 43117);
+const SMOKE_SEARCH_KEY = 'tvly-smoke-key-123';
+const SMOKE_LEGAL_URLS = {
+  reg: 'https://www.regjeringen.no/no/dokumenter/avel-smoke-registration',
+  tax: 'https://www.skatteetaten.no/bedrift-og-organisasjon/avel-smoke-tax',
+  blog: 'https://www.norway-business-blog.example/avel-smoke-registration',
+  seTax: 'https://www.skatteverket.se/foretag/avel-smoke-se',
+  seAgency: 'https://www.verksamt.se/avel-smoke-se',
+} as const;
+type LegalSourceKey = keyof typeof SMOKE_LEGAL_URLS;
+const SMOKE_LEGAL_PATHS: Record<LegalSourceKey, string> = {
+  reg: '/no/dokumenter/avel-smoke-registration',
+  tax: '/bedrift-og-organisasjon/avel-smoke-tax',
+  blog: '/avel-smoke-registration',
+  seTax: '/foretag/avel-smoke-se',
+  seAgency: '/avel-smoke-se',
+};
+const SMOKE_LEGAL_INITIAL_PAGES: Record<LegalSourceKey, string> = {
+  reg: 'Official guidance for registering a business in Norway. This smoke-test page describes the registration steps for a limited company, the documents a founder must prepare and the official registry where the company is recorded. Companies must submit an annual report each year. The annual report filing deadline is 2027-06-30 for companies with a December year end. The draft schedule also lists 2027-02-30 as a placeholder date that is not a real calendar date. Always confirm current rules and dates with the official registry before you file.',
+  tax: 'Official guidance from the Norwegian tax authority for small businesses. This smoke-test page explains VAT registration, bookkeeping duties and how to submit tax returns through the official portal. Businesses must keep records for the period set by law. The first VAT return for new registrations is due by 2027-02-15. Contact the tax authority to confirm how the rules apply to your company and your reporting period.',
+  blog: 'Independent blog post about starting an online shop in Norway. The author shares personal tips about naming a company, choosing a bank and setting up a website. This page is not an official government source and the author is not a lawyer. It does not state a verified filing date. Always check the rules with the official registry and tax authority before you act.',
+  seTax: 'Official Swedish guidance for foreign online sellers. This smoke-test page covers VAT registration, consumer protection and record keeping for businesses that sell to customers in Sweden. Sellers must show clear prices and follow distance selling rules. There is no fixed filing deadline mentioned on this page. Confirm the current rules with the Swedish authorities.',
+  seAgency: 'Official Swedish business agency guidance for companies selling online. This smoke-test page summarises permits, reporting and consumer rules for small companies. It explains where to register and how to find local advice. Check the agency website for current details before you launch your online store.',
+};
+
+interface MockSearch {
+  port: number;
+  stats: { queries: string[]; fetches: { path: string; target: string | null }[]; badAuth: number };
+  appendPage: (key: LegalSourceKey, text: string) => void;
+  close: () => Promise<void>;
+}
+
+/** Local Tavily-compatible search API plus source pages, served on the port the app's research gateway expects. */
+function startMockSearch(): Promise<MockSearch> {
+  const pages: Record<LegalSourceKey, string> = { ...SMOKE_LEGAL_INITIAL_PAGES };
+  const pathToKey = new Map<string, LegalSourceKey>(
+    (Object.keys(SMOKE_LEGAL_PATHS) as LegalSourceKey[]).map((key) => [SMOKE_LEGAL_PATHS[key], key])
+  );
+  const stats: MockSearch['stats'] = { queries: [], fetches: [], badAuth: 0 };
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const send = (status: number, contentType: string, body: string) => {
+      res.writeHead(status, { 'content-type': contentType });
+      res.end(body);
+    };
+
+    if (req.method === 'POST' && url.pathname === '/tavily/search') {
+      let raw = '';
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        let body: Json = {};
+        try {
+          body = JSON.parse(raw || '{}');
+        } catch {
+          return send(400, 'application/json', JSON.stringify({ detail: 'Invalid JSON body' }));
+        }
+        const auth = String(req.headers.authorization || '');
+        if (auth !== `Bearer ${SMOKE_SEARCH_KEY}` || body.api_key !== SMOKE_SEARCH_KEY) {
+          stats.badAuth += 1;
+          return send(401, 'application/json', JSON.stringify({ detail: 'Invalid API key' }));
+        }
+        const query = String(body.query || '');
+        stats.queries.push(query);
+        const results = /\bsweden\b/i.test(query)
+          ? [
+              {
+                title: 'Swedish Tax Agency guidance for online sellers',
+                url: SMOKE_LEGAL_URLS.seTax,
+                content: 'Official Swedish guidance for foreign online sellers covering VAT, consumer protection and record keeping. Confirm current rules with the Swedish authorities.',
+              },
+              {
+                title: 'Swedish business agency guidance',
+                url: SMOKE_LEGAL_URLS.seAgency,
+                content: 'Official Swedish business agency guidance for companies selling online, covering permits, reporting and consumer rules.',
+              },
+            ]
+          : /\bnorway\b/i.test(query)
+            ? [
+                {
+                  title: 'Register a business in Norway',
+                  url: SMOKE_LEGAL_URLS.reg,
+                  content: 'Official Norwegian guidance for registering a business and filing annual reports. Confirm current rules with the official registry.',
+                },
+                {
+                  title: 'Business tax and VAT in Norway',
+                  url: SMOKE_LEGAL_URLS.tax,
+                  content: 'Official Norwegian tax authority guidance on VAT registration and bookkeeping for small businesses.',
+                },
+                {
+                  title: 'Independent blog about starting an online shop in Norway',
+                  url: SMOKE_LEGAL_URLS.blog,
+                  content: 'An independent blog post with personal tips about starting an online shop in Norway. Not an official source.',
+                },
+              ]
+            : [
+                {
+                  title: 'Small business software trends (mock)',
+                  url: 'https://example.test/mock-search-provider-test',
+                  content: 'Mock result for the search provider connection test only.',
+                },
+              ];
+        const max = Math.max(1, Math.min(10, Number(body.max_results) || 5));
+        return send(200, 'application/json', JSON.stringify({ results: results.slice(0, max) }));
+      });
+      return;
+    }
+
+    if (req.method === 'GET') {
+      const targetHeader = req.headers['x-avel-target-url'];
+      stats.fetches.push({ path: url.pathname, target: typeof targetHeader === 'string' ? targetHeader : null });
+      const key = pathToKey.get(url.pathname);
+      if (key) return send(200, 'text/plain; charset=utf-8', pages[key]);
+      return send(404, 'text/plain; charset=utf-8', 'Not found');
+    }
+    return send(404, 'application/json', JSON.stringify({ detail: 'Not found' }));
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      reject(
+        new Error(
+          err.code === 'EADDRINUSE'
+            ? `Mock search port ${SMOKE_SEARCH_PORT} is in use. Start the app with RESEARCH_FETCH_GATEWAY=http://127.0.0.1:<port> and run the smoke test with SMOKE_SEARCH_PORT=<the same free port>.`
+            : `Mock search server failed to start: ${err.message}`
+        )
+      );
+    });
+    server.listen(SMOKE_SEARCH_PORT, '127.0.0.1', () => {
+      resolve({
+        port: SMOKE_SEARCH_PORT,
+        stats,
+        appendPage: (key, text) => {
+          pages[key] = `${pages[key]} ${text}`;
+        },
+        close: () => new Promise<void>((r) => server.close(() => r())),
+      });
+    });
+  });
+}
+
+/** Legal research extraction used by the mock LLM. Phase 2 is the rerun scenario. */
+function mockLegalResearch(lastUser: string, phase: number): Json {
+  const sourceIndex = new Map<string, number>();
+  for (const match of lastUser.matchAll(/\[S(\d+)\] [^\n]*? — (https?:\/\/[^\s\\]+)/g)) {
+    sourceIndex.set(match[2], Number(match[1]));
+  }
+  const requirements: Json[] = [];
+  const add = (r: Json, keys: LegalSourceKey[]) => {
+    const indices = keys.map((k) => sourceIndex.get(SMOKE_LEGAL_URLS[k])).filter((n): n is number => typeof n === 'number');
+    if (!indices.length) return;
+    requirements.push({
+      summary: 'Smoke test mapping grounded in the cited source.',
+      applies_reason: 'This may apply to the launch because of its country and business type.',
+      action: 'Confirm the rule with the official authority before relying on it.',
+      deadline: null,
+      confidence: 'low',
+      unresolved_questions: '',
+      requirement_type: 'unverified',
+      ...r,
+      source_indices: indices,
+    });
+  };
+  if (phase === 1) {
+    add(
+      {
+        country: 'NO',
+        area: 'company_registration',
+        title: 'Register a business in Norway',
+        summary: 'A company must be registered in the official registry before it starts trading.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: '2027-06-30',
+      },
+      ['reg']
+    );
+    // Same title, country and area again in one run must not create a second row.
+    add(
+      {
+        country: 'NO',
+        area: 'company_registration',
+        title: ' register a business in norway ',
+        summary: 'Duplicate finding from the same run that must be ignored.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'tax_accounting',
+        title: 'Report business tax and VAT',
+        summary: 'Businesses above the VAT threshold must register and keep accounting records.',
+        requirement_type: 'conditional',
+        confidence: 'medium',
+        deadline: '2027-02-15',
+        unresolved_questions: 'Check whether taxable turnover passes the VAT registration threshold.',
+      },
+      ['tax']
+    );
+    add(
+      {
+        country: 'SE',
+        area: 'consumer_protection',
+        title: 'Swedish consumer protection for online sales',
+        summary: 'Distance selling rules may apply to consumers in Sweden.',
+        requirement_type: 'conditional',
+        confidence: 'high',
+        deadline: '2028-01-01',
+        unresolved_questions: 'Confirm whether business buyers are excluded from the distance selling rules.',
+      },
+      ['seTax', 'seAgency']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'marketing_sales',
+        title: 'Marketing rules with a foreign official source',
+        summary: 'A Swedish official source does not confirm a Norwegian marketing rule.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['seTax']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'privacy_data',
+        title: 'Privacy notice from a blog',
+        summary: 'A blog post is not an official source for privacy obligations.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['blog']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'employment',
+        title: 'Employment registration guidance',
+        summary: 'Hiring duties may apply when the company takes on staff.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: '2027-02-15',
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'intellectual_property',
+        title: 'Trademark renewal date check',
+        summary: 'The registry page is checked for trademark guidance.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: '2027-02-30',
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: 'Atlantis',
+        area: 'company_registration',
+        title: 'Invalid-country finding must be dropped',
+        summary: 'Country code does not exist.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: 'US',
+        area: 'company_registration',
+        title: 'Out-of-jurisdiction finding must be dropped',
+        summary: 'The United States is not a jurisdiction for this launch.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: '',
+        area: 'tax_accounting',
+        title: 'Missing-country finding must be dropped',
+        summary: 'No country was supplied for this finding.',
+        requirement_type: 'unverified',
+        confidence: 'low',
+        deadline: null,
+      },
+      ['tax']
+    );
+  } else if (phase === 2) {
+    add(
+      {
+        country: 'NO',
+        area: 'company_registration',
+        title: 'Register a business in Norway',
+        summary: 'Updated: the registry still requires registration before trading starts.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: '2027-06-30',
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'tax_accounting',
+        title: 'Report business tax and VAT',
+        summary: 'Updated: VAT returns and bookkeeping duties apply to taxable businesses.',
+        requirement_type: 'conditional',
+        confidence: 'medium',
+        deadline: '2027-02-15',
+        unresolved_questions: 'Check whether taxable turnover passes the VAT registration threshold.',
+      },
+      ['tax']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'marketing_sales',
+        title: 'Marketing rules with a foreign official source',
+        summary: 'A Swedish official source does not confirm a Norwegian marketing rule.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['seTax']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'privacy_data',
+        title: 'Privacy notice from a blog',
+        summary: 'A blog post is not an official source for privacy obligations.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['blog']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'employment',
+        title: 'Employment registration guidance',
+        summary: 'Hiring duties may apply when the company takes on staff.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: '2027-02-15',
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'intellectual_property',
+        title: 'Trademark renewal date check',
+        summary: 'The registry page is checked for trademark guidance.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: '2027-02-30',
+      },
+      ['reg']
+    );
+    add(
+      {
+        country: 'NO',
+        area: 'payments_finance',
+        title: 'Payment provider record keeping',
+        summary: 'A payment provider must keep records of transactions for the business.',
+        requirement_type: 'confirmed',
+        confidence: 'high',
+        deadline: null,
+      },
+      ['tax']
+    );
+  }
+  return { summary: 'Mock legal research summary grounded only in supplied sources.', requirements };
 }
 
 /* ────────────────────────────── Mock LLM (OpenAI-compatible) ────────────────────────────── */
@@ -116,11 +511,13 @@ function embedText(text: string): number[] {
 interface MockLlm {
   port: number;
   stats: { chat: number; embeddings: number; models: number };
+  state: { legalPhase: number };
   close: () => Promise<void>;
 }
 
 function startMockLlm(): Promise<MockLlm> {
   const stats = { chat: 0, embeddings: 0, models: 0 };
+  const state = { legalPhase: 1 };
 
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -352,24 +749,7 @@ function startMockLlm(): Promise<MockLlm> {
           limitations: 'Mock evaluation for the smoke test; not a guarantee.',
         });
       } else if (sys.includes('You are the Legal Research Agent of AVEL BRAIN')) {
-        text = JSON.stringify({
-          summary: 'Mock legal research summary grounded only in supplied sources.',
-          requirements: lastUser.includes('[S1]')
-            ? [{
-                country: 'NO',
-                area: 'company_registration',
-                title: 'Register the business',
-                summary: 'Mock mapping from source S1 only.',
-                applies_reason: 'A business is being established.',
-                requirement_type: 'unverified',
-                action: 'Check the official registry.',
-                deadline: null,
-                confidence: 'low',
-                unresolved_questions: 'Confirm the entity type.',
-                source_indices: [1],
-              }]
-            : [],
-        });
+        text = JSON.stringify(mockLegalResearch(lastUser, state.legalPhase));
       } else if (sys.includes('You write practical, clearly labelled documents for AVEL BRAIN')) {
         const docTitle = (lastUser.match(/Document requested: (.+)/) || [])[1] || 'Document';
         text = `# ${docTitle.trim()}\n\n## Mock draft\n\nThis mock document is for **Smoke Launch** and uses only supplied launch data.\n\n- Assumption: demand must be validated.\n- The owner must review every claim before use.\n`;
@@ -449,6 +829,7 @@ function startMockLlm(): Promise<MockLlm> {
       resolve({
         port: addr.port,
         stats,
+        state,
         close: () => new Promise<void>((r) => server.close(() => r())),
       });
     });
@@ -713,7 +1094,8 @@ async function main(): Promise<void> {
   }
   const llm = await startMockLlm();
   const smtp = await startMockSmtp();
-  console.log(`Mock LLM on http://127.0.0.1:${llm.port}/v1 · Mock SMTP on 127.0.0.1:${smtp.port}`);
+  const searchMock = await startMockSearch();
+  console.log(`Mock LLM on http://127.0.0.1:${llm.port}/v1 · Mock SMTP on 127.0.0.1:${smtp.port} · Mock search on http://127.0.0.1:${searchMock.port} (app server needs RESEARCH_FETCH_GATEWAY=http://127.0.0.1:${searchMock.port})`);
 
   const owner = new Client();
   const viewer = new Client();
@@ -1429,6 +1811,247 @@ async function main(): Promise<void> {
     const viewerExport = await viewer.request('/api/workspace/export', { rawText: true });
     check('Viewer export omits the owner private idea', viewerExport.status === 200 && !viewerExport.text.includes('Owner Secret Concept'), `status ${viewerExport.status}`);
 
+    /* 11b ─ AVEL Launch legal research end-to-end with the local mock search provider ─ */
+    section('AVEL Launch legal research: mock search provider, official sources, deadlines, reruns and rechecks');
+    const searchPut = await owner.put('/api/integrations/tavily', { api_key: SMOKE_SEARCH_KEY, base_url: `http://127.0.0.1:${searchMock.port}/tavily` });
+    const searchQueriesAfterConnect = searchMock.stats.queries.length;
+    check(
+      'Search provider is verified through the local mock API and saved',
+      searchPut.status === 200 && searchPut.json?.ok === true && searchQueriesAfterConnect === 1 && searchMock.stats.queries[0] === 'small business software trends' && searchMock.stats.badAuth === 0,
+      `status ${searchPut.status} ${searchPut.text.slice(0, 160)} queries=${searchQueriesAfterConnect} badAuth=${searchMock.stats.badAuth}`
+    );
+    const complianceReady = await owner.get('/api/compliance');
+    check('Compliance dashboard reports web search as configured after connecting the provider', complianceReady.status === 200 && complianceReady.json?.readiness?.search_configured === true, `status ${complianceReady.status}`);
+
+    const researchLaunchRes = await owner.post('/api/launch', {
+      name: 'Legal Research Launch',
+      concept: 'An online shop that sells workwear to small businesses in Norway and Sweden.',
+      business_type: 'ecommerce',
+      legal_structure: 'limited_company',
+      founder_country: 'NO',
+      registration_country: 'NO',
+      sales_countries: ['SE'],
+      operating_countries: [],
+      sells_worldwide: false,
+      remote: true,
+      budget: 15000,
+      currency: 'USD',
+    });
+    const researchLaunchId: string | undefined = researchLaunchRes.json?.launch?.id;
+    check('Dedicated launch for legal research is created', researchLaunchRes.status === 201 && !!researchLaunchId, `status ${researchLaunchRes.status} ${researchLaunchRes.text.slice(0, 160)}`);
+
+    const startResearch1 = await owner.post(`/api/launch/${researchLaunchId}/research`, {});
+    check(
+      'Legal research starts with the configured mock search provider',
+      startResearch1.status === 202 && startResearch1.json?.run?.provider === 'Tavily' && Array.isArray(startResearch1.json?.run?.queries) && startResearch1.json.run.queries.length === 9,
+      `status ${startResearch1.status} ${startResearch1.text.slice(0, 160)}`
+    );
+    const researchDone1 = await waitFor(
+      'legal research run 1',
+      () => owner.get(`/api/launch/${researchLaunchId}`),
+      (r) => ['completed', 'failed'].includes(r.json?.launch?.legal_research_status),
+      45_000,
+      700
+    );
+    const lr1 = researchDone1.json || {};
+    const reqs1: Json[] = lr1.requirements || [];
+    const byTitle = (list: Json[], title: string) => list.find((r) => r.title === title);
+    check(
+      'Legal research job completes and records the run sources',
+      lr1.launch?.legal_research_status === 'completed' && lr1.launch?.legal_research_error == null && (lr1.research_runs || []).length === 1 && lr1.research_runs[0].status === 'completed' && lr1.research_runs[0].sources_count === 5 && lr1.research_runs[0].requirements_count === 7,
+      `status=${lr1.launch?.legal_research_status} error=${lr1.launch?.legal_research_error} runs=${JSON.stringify((lr1.research_runs || []).map((x: Json) => ({ s: x.status, sc: x.sources_count, rc: x.requirements_count, e: x.error })))}`
+    );
+    const run1QueryCount = searchMock.stats.queries.length - searchQueriesAfterConnect;
+    check(
+      'Every planned search query was sent to the local mock provider in run 1',
+      run1QueryCount === 9 && searchMock.stats.queries.some((q) => q.includes('Norway official government business registration')) && searchMock.stats.queries.some((q) => q.includes('Sweden official rules foreign online seller')) && searchMock.stats.badAuth === 0,
+      `queries=${run1QueryCount} badAuth=${searchMock.stats.badAuth}`
+    );
+    check(
+      'Source pages are fetched through the local research gateway',
+      searchMock.stats.fetches.some((f) => f.target === SMOKE_LEGAL_URLS.reg) && searchMock.stats.fetches.some((f) => f.target === SMOKE_LEGAL_URLS.tax),
+      `fetches=${searchMock.stats.fetches.length} hint=start the app with RESEARCH_FETCH_GATEWAY=http://127.0.0.1:${searchMock.port}`
+    );
+    check('Mock LLM extracted seven unique findings and skipped duplicates', reqs1.length === 7, `count=${reqs1.length} titles=${reqs1.map((r) => r.title).join(' | ')}`);
+
+    const lrReg = byTitle(reqs1, 'Register a business in Norway');
+    const lrTax = byTitle(reqs1, 'Report business tax and VAT');
+    const lrSe = byTitle(reqs1, 'Swedish consumer protection for online sales');
+    const lrForeign = byTitle(reqs1, 'Marketing rules with a foreign official source');
+    const lrBlog = byTitle(reqs1, 'Privacy notice from a blog');
+    const lrEmp = byTitle(reqs1, 'Employment registration guidance');
+    const lrIp = byTitle(reqs1, 'Trademark renewal date check');
+    const dayOnly = (v: Json) => (v == null ? null : typeof v === 'string' ? v.slice(0, 10) : new Date(v).toISOString().slice(0, 10));
+    check(
+      'Country-matched Norwegian official source keeps confirmed label and its sourced deadline',
+      lrReg?.requirement_type === 'confirmed' && lrReg?.source_official === true && lrReg?.source_url === SMOKE_LEGAL_URLS.reg && lrReg?.status === 'action_required' && lrReg?.confidence === 'high' && dayOnly(lrReg?.deadline) === '2027-06-30',
+      JSON.stringify({ type: lrReg?.requirement_type, official: lrReg?.source_official, url: lrReg?.source_url, status: lrReg?.status, deadline: lrReg?.deadline })
+    );
+    check(
+      'Country-matched Swedish official source keeps conditional label; deadline missing from the cited source is dropped',
+      lrSe?.requirement_type === 'conditional' && lrSe?.source_official === true && lrSe?.source_url === SMOKE_LEGAL_URLS.seTax && lrSe?.status === 'action_required' && lrSe?.deadline == null,
+      JSON.stringify({ type: lrSe?.requirement_type, official: lrSe?.source_official, deadline: lrSe?.deadline })
+    );
+    check(
+      'Official source from another country cannot confirm a finding',
+      lrForeign?.requirement_type === 'unverified' && lrForeign?.source_official === false && lrForeign?.confidence === 'low' && lrForeign?.status === 'awaiting_professional_review' && lrForeign?.source_url === SMOKE_LEGAL_URLS.seTax,
+      JSON.stringify({ type: lrForeign?.requirement_type, official: lrForeign?.source_official, confidence: lrForeign?.confidence })
+    );
+    check(
+      'Non-official source cannot confirm a finding',
+      lrBlog?.requirement_type === 'unverified' && lrBlog?.source_official === false && lrBlog?.confidence === 'low' && lrBlog?.status === 'awaiting_professional_review' && lrBlog?.content_hash == null,
+      JSON.stringify({ type: lrBlog?.requirement_type, official: lrBlog?.source_official, hash: lrBlog?.content_hash })
+    );
+    check(
+      'Deadline is kept only when the exact date appears in the cited source',
+      lrTax?.requirement_type === 'conditional' && lrTax?.source_official === true && dayOnly(lrTax?.deadline) === '2027-02-15' && lrEmp?.requirement_type === 'confirmed' && lrEmp?.deadline == null,
+      JSON.stringify({ taxDeadline: lrTax?.deadline, empDeadline: lrEmp?.deadline })
+    );
+    check(
+      'Impossible calendar deadline is rejected even when the date text appears in the cited source',
+      lrIp?.requirement_type === 'confirmed' && lrIp?.source_official === true && lrIp?.deadline == null,
+      `deadline=${JSON.stringify(lrIp?.deadline)}`
+    );
+    check(
+      'Missing, invalid and out-of-jurisdiction country findings are skipped',
+      !byTitle(reqs1, 'Invalid-country finding must be dropped') && !byTitle(reqs1, 'Missing-country finding must be dropped') && !byTitle(reqs1, 'Out-of-jurisdiction finding must be dropped') && reqs1.every((r) => ['NO', 'SE'].includes(String(r.country))),
+      JSON.stringify(reqs1.map((r) => r.country))
+    );
+
+    const verifyResearch = await owner.patch(`/api/launch/${researchLaunchId}/compliance`, {
+      requirement_id: lrReg?.id,
+      status: 'verified_by_user',
+      evidence: 'Confirmed on the official registry page (smoke test evidence).',
+      responsible: 'Founder',
+    });
+    check('User can verify a researched compliance item with evidence before a rerun', verifyResearch.status === 200 && verifyResearch.json?.requirement?.status === 'verified_by_user', `status ${verifyResearch.status}`);
+
+    const manualResearchAdd = await owner.post(`/api/launch/${researchLaunchId}/compliance`, {
+      title: 'Ask a local accountant about bookkeeping practice',
+      country: 'NO',
+      area: 'tax_accounting',
+      requirement_type: 'unverified',
+      summary: 'Manual item that must survive legal research reruns untouched.',
+      applies_reason: 'The founder wants local advice.',
+      action: 'Book a call with an accountant.',
+      unresolved_questions: 'Which accounting software fits?',
+      confidence: 'low',
+      status: 'not_investigated',
+    });
+    const manualResearchId: string | undefined = manualResearchAdd.json?.requirement?.id;
+    check('Manual compliance item can be added alongside researched findings', manualResearchAdd.status === 201 && !!manualResearchId && manualResearchAdd.json?.requirement?.origin === 'manual', `status ${manualResearchAdd.status}`);
+
+    const searchQueriesBeforeRun2 = searchMock.stats.queries.length;
+    llm.state.legalPhase = 2;
+    const startResearch2 = await owner.post(`/api/launch/${researchLaunchId}/research`, {});
+    check('Second legal research run can be started after the first completes', startResearch2.status === 202 && !!startResearch2.json?.run?.id, `status ${startResearch2.status}`);
+    const researchDone2 = await waitFor(
+      'legal research run 2',
+      () => owner.get(`/api/launch/${researchLaunchId}`),
+      (r) => ['completed', 'failed'].includes(r.json?.launch?.legal_research_status),
+      45_000,
+      700
+    );
+    const lr2 = researchDone2.json || {};
+    const reqs2: Json[] = lr2.requirements || [];
+    const rr2 = (title: string) => byTitle(reqs2, title);
+    check(
+      'Second research run sent all nine planned queries to the provider',
+      searchMock.stats.queries.length - searchQueriesBeforeRun2 === 9 && searchMock.stats.queries.length === 19 && searchMock.stats.badAuth === 0,
+      `run2Queries=${searchMock.stats.queries.length - searchQueriesBeforeRun2} total=${searchMock.stats.queries.length} badAuth=${searchMock.stats.badAuth}`
+    );
+    check(
+      'Rerun completes and records reconciled counts',
+      lr2.launch?.legal_research_status === 'completed' && (lr2.research_runs || []).length === 2 && lr2.research_runs[0].status === 'completed' && lr2.research_runs[0].requirements_count === 6 && lr2.research_runs[0].sources_count === 5,
+      `status=${lr2.launch?.legal_research_status} runs=${JSON.stringify((lr2.research_runs || []).map((x: Json) => ({ s: x.status, rc: x.requirements_count, sc: x.sources_count, e: x.error })))}`
+    );
+    check(
+      'Rerun updates matching open findings in place and adds a new finding without duplicates',
+      reqs2.length === 9 && new Set(reqs2.map((r) => `${String(r.title).trim().toLowerCase()}|${r.country}|${r.area}`)).size === 9 && rr2('Report business tax and VAT')?.id === lrTax?.id && String(rr2('Report business tax and VAT')?.summary).includes('Updated: VAT returns') && !!rr2('Payment provider record keeping')?.id && rr2('Payment provider record keeping')?.requirement_type === 'confirmed' && rr2('Payment provider record keeping')?.source_official === true && rr2('Payment provider record keeping')?.source_url === SMOKE_LEGAL_URLS.tax,
+      `count=${reqs2.length} unique=${new Set(reqs2.map((r) => `${String(r.title).trim().toLowerCase()}|${r.country}|${r.area}`)).size} sameId=${rr2('Report business tax and VAT')?.id === lrTax?.id} summary=${String(rr2('Report business tax and VAT')?.summary).slice(0, 80)}`
+    );
+    const verifiedAfterRerun = rr2('Register a business in Norway');
+    check(
+      'Verified findings survive a rerun and are marked stale when the mapping changes',
+      verifiedAfterRerun?.id === lrReg?.id && verifiedAfterRerun?.status === 'verified_by_user' && verifiedAfterRerun?.stale === true && String(verifiedAfterRerun?.summary).includes('must be registered in the official registry') && String(verifiedAfterRerun?.evidence || '').includes('smoke test evidence'),
+      JSON.stringify({ sameId: verifiedAfterRerun?.id === lrReg?.id, status: verifiedAfterRerun?.status, stale: verifiedAfterRerun?.stale, summary: String(verifiedAfterRerun?.summary).slice(0, 80) })
+    );
+    check(
+      'Findings absent from a rerun become potentially outdated',
+      rr2('Swedish consumer protection for online sales')?.id === lrSe?.id && rr2('Swedish consumer protection for online sales')?.status === 'potentially_outdated' && rr2('Swedish consumer protection for online sales')?.stale === true,
+      JSON.stringify({ status: rr2('Swedish consumer protection for online sales')?.status, stale: rr2('Swedish consumer protection for online sales')?.stale })
+    );
+    const manualAfterRerun = rr2('Ask a local accountant about bookkeeping practice');
+    check(
+      'Manual compliance items are preserved untouched by a research rerun',
+      manualAfterRerun?.id === manualResearchId && manualAfterRerun?.status === 'not_investigated' && manualAfterRerun?.stale === false && manualAfterRerun?.summary === 'Manual item that must survive legal research reruns untouched.',
+      JSON.stringify({ sameId: manualAfterRerun?.id === manualResearchId, status: manualAfterRerun?.status, stale: manualAfterRerun?.stale })
+    );
+
+    const recheck1 = await owner.put(`/api/launch/${researchLaunchId}/compliance`, {});
+    check(
+      'First source recheck sets a baseline for a page without a fetched-text hash and reports no change',
+      recheck1.status === 200 && recheck1.json?.checked === 8 && recheck1.json?.changed === 0 && recheck1.json?.baseline === 1 && recheck1.json?.failed === 0,
+      `status ${recheck1.status} ${recheck1.text.slice(0, 200)}`
+    );
+    const afterRecheck1: Json = (await owner.get(`/api/launch/${researchLaunchId}`)).json || {};
+    const blogAfter1 = byTitle(afterRecheck1.requirements || [], 'Privacy notice from a blog');
+    check(
+      'Baseline recheck stores a real content hash for the fetched page',
+      !!blogAfter1?.content_hash && blogAfter1?.stale === false && blogAfter1?.last_checked_at != null,
+      JSON.stringify({ hash: !!blogAfter1?.content_hash, stale: blogAfter1?.stale })
+    );
+    check('Source recheck states that it is on-demand and not continuous monitoring', typeof recheck1.json?.note === 'string' && recheck1.json.note.includes('does not run continuous legal monitoring'), String(recheck1.json?.note).slice(0, 100));
+
+    const recheck2 = await owner.put(`/api/launch/${researchLaunchId}/compliance`, {});
+    check(
+      'Unchanged second recheck reports no changes and no new baselines',
+      recheck2.status === 200 && recheck2.json?.checked === 8 && recheck2.json?.changed === 0 && recheck2.json?.baseline === 0 && recheck2.json?.failed === 0,
+      `status ${recheck2.status} ${recheck2.text.slice(0, 160)}`
+    );
+
+    searchMock.appendPage('tax', 'Update: new record-keeping guidance applies from 2027.');
+    searchMock.appendPage('reg', 'Update: registration processing times changed.');
+    const recheck3 = await owner.put(`/api/launch/${researchLaunchId}/compliance`, {});
+    check(
+      'A changed source page reports each affected requirement once',
+      recheck3.status === 200 && recheck3.json?.checked === 8 && recheck3.json?.changed === 5 && recheck3.json?.baseline === 0 && recheck3.json?.failed === 0,
+      `status ${recheck3.status} ${recheck3.text.slice(0, 200)}`
+    );
+    const afterRecheck3: Json = (await owner.get(`/api/launch/${researchLaunchId}`)).json || {};
+    const reqs3: Json[] = afterRecheck3.requirements || [];
+    const changedOpenTitles = ['Report business tax and VAT', 'Employment registration guidance', 'Trademark renewal date check', 'Payment provider record keeping'];
+    check(
+      'Changed open findings become potentially outdated and stale',
+      changedOpenTitles.every((t) => {
+        const r = byTitle(reqs3, t);
+        return r?.status === 'potentially_outdated' && r?.stale === true;
+      }),
+      JSON.stringify(changedOpenTitles.map((t) => { const r = byTitle(reqs3, t); return { t, s: r?.status, stale: r?.stale }; }))
+    );
+    const verifiedAfter3 = byTitle(reqs3, 'Register a business in Norway');
+    check(
+      'Changed verified finding keeps its verified status, is marked stale and is not overwritten',
+      verifiedAfter3?.status === 'verified_by_user' && verifiedAfter3?.stale === true && String(verifiedAfter3?.summary).includes('must be registered in the official registry'),
+      JSON.stringify({ status: verifiedAfter3?.status, stale: verifiedAfter3?.stale })
+    );
+    const reviewTasks = (afterRecheck3.tasks || []).filter((t: Json) => String(t.title).startsWith('Review source change ('));
+    check(
+      'Each changed source creates one review task and unchanged sources do not',
+      reviewTasks.length === 5 && byTitle(reqs3, 'Marketing rules with a foreign official source')?.stale === false && byTitle(reqs3, 'Privacy notice from a blog')?.stale === false,
+      `tasks=${reviewTasks.length} titles=${reviewTasks.map((t: Json) => t.title).join(' | ').slice(0, 200)}`
+    );
+    check('Source recheck totals stale items and refreshes stored hashes', afterRecheck3.compliance_summary?.stale === 6, `stale=${afterRecheck3.compliance_summary?.stale}`);
+
+    const recheck4 = await owner.put(`/api/launch/${researchLaunchId}/compliance`, {});
+    const afterRecheck4: Json = (await owner.get(`/api/launch/${researchLaunchId}`)).json || {};
+    const reviewTasks4 = (afterRecheck4.tasks || []).filter((t: Json) => String(t.title).startsWith('Review source change ('));
+    check(
+      'Recheck after a change refreshes the baseline and does not repeat the same change',
+      recheck4.status === 200 && recheck4.json?.checked === 8 && recheck4.json?.changed === 0 && recheck4.json?.baseline === 0 && recheck4.json?.failed === 0 && reviewTasks4.length === 5 && afterRecheck4.compliance_summary?.stale === 6,
+      `changed=${recheck4.json?.changed} tasks=${reviewTasks4.length} stale=${afterRecheck4.compliance_summary?.stale}`
+    );
+
     /* 12 ─ Settings updates ─ */
     section('Settings: spending limit, workspace, AI connections');
     const limit = await owner.put('/api/ai/settings', { spending_limit_usd: 25 });
@@ -1454,6 +2077,7 @@ async function main(): Promise<void> {
   } finally {
     await llm.close().catch(() => undefined);
     await smtp.close().catch(() => undefined);
+    await searchMock.close().catch(() => undefined);
   }
 }
 
