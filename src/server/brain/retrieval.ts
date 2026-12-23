@@ -132,8 +132,12 @@ export async function retrieveContext(args: {
   query: string;
   limits?: { memories?: number; chunks?: number; ideas?: number; projects?: number };
   includeProjects?: boolean;
+  /** When true, only workspace-visible rows are returned, even if the caller owns private rows. Use this for shared artifacts such as decisions and launch documents. */
+  workspaceOnly?: boolean;
 }): Promise<ContextPackage> {
-  const { workspaceId, userId } = args;
+  const { workspaceId } = args;
+  // A valid nil UUID matches no real owner, so every "workspace OR owner_id = $n" filter becomes workspace-only.
+  const userId = args.workspaceOnly ? '00000000-0000-0000-0000-000000000000' : args.userId;
   const lim = { memories: 7, chunks: 6, ideas: 5, projects: 6, ...(args.limits ?? {}) };
   const q = (args.query || '').trim();
   const tsq = buildTsQuery(q);

@@ -50,9 +50,15 @@ export const GET = authed(async (_req, auth) => {
   );
   const members = await query(`SELECT u.name, u.email, m.role, m.created_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1`, [wsId]);
   const ws = await queryOne(`SELECT name, kind, language, timezone, currency, created_at FROM workspaces WHERE id = $1`, [wsId]);
+  const launchProjects = await query(`SELECT * FROM launch_projects WHERE workspace_id = $1 ORDER BY created_at`, [wsId]);
+  const launchTasks = await query(`SELECT * FROM launch_tasks WHERE workspace_id = $1 ORDER BY created_at`, [wsId]);
+  const launchResearchRuns = await query(`SELECT * FROM launch_research_runs WHERE workspace_id = $1 ORDER BY created_at`, [wsId]);
+  const launchDocuments = await query(`SELECT * FROM launch_documents WHERE workspace_id = $1 ORDER BY created_at`, [wsId]);
+  const complianceRequirements = await query(`SELECT * FROM compliance_requirements WHERE workspace_id = $1 ORDER BY created_at`, [wsId]);
+  const decisions = await query(`SELECT * FROM decisions WHERE workspace_id = $1 ORDER BY created_at`, [wsId]);
 
   const data = {
-    export_version: 1,
+    export_version: 2,
     exported_at: new Date().toISOString(),
     exported_by: { name: auth.user.name, email: auth.user.email },
     note: 'This export contains workspace-shared content and your own private items. Private items of other members are excluded. Uploaded files themselves are stored in the uploads directory on your server; this file lists their metadata, extracted summaries and extracted text chunks are not included.',
@@ -71,6 +77,12 @@ export const GET = authed(async (_req, auth) => {
     simulations,
     opportunities,
     research_topics: researchTopics,
+    launch_projects: launchProjects,
+    launch_tasks: launchTasks,
+    launch_research_runs: launchResearchRuns,
+    launch_documents: launchDocuments,
+    compliance_requirements: complianceRequirements,
+    decisions,
     agents,
     agent_runs: agentRuns,
     approvals,

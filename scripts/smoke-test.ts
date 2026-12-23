@@ -331,6 +331,50 @@ function startMockLlm(): Promise<MockLlm> {
       } else if (sys.includes('leading a cross-functional team review inside AVEL BRAIN')) {
         text =
           '## Executive summary\n- The team sees a workable but unvalidated opportunity.\n- A small paid pilot is the agreed next step.\n\n## Key findings\n- Research (Research Agent): demand signals need first-hand verification.\n- Finance (Finance Agent): the recurring revenue model looks sound with labelled assumptions.\n- Critical (Critical Agent): willingness to pay is the main risk.\n\n## Risks and open questions\n- Will customers pay before seeing results?\n\n## Recommended decisions\n1. Approve a small paid pilot with five interviews.\n\n## Next steps\n- Interview five target customers and ask for a pre-order.';
+      } else if (sys.includes('You are the Decision Intelligence analyst inside AVEL BRAIN')) {
+        const opts = Array.from(lastUser.matchAll(/^\d+\.\s+(.+?)\s+—/gm)).map((m) => m[1].trim());
+        const labels = opts.length >= 2 ? opts : ['Option A', 'Option B'];
+        text = JSON.stringify({
+          situation: 'Mock situation grounded in the supplied decision context.',
+          options: labels.map((label) => ({
+            label,
+            benefits: ['Clear next step'],
+            disadvantages: ['Requires follow-through'],
+            costs_and_consequences: 'Qualitative mock consequence; run the Simulator for numbers.',
+            risks: ['Execution risk'],
+            evidence: ['Supplied decision context'],
+          })),
+          key_risks: [{ risk: 'Execution risk', likelihood: 'medium', impact: 'medium', mitigation: 'Review progress in 30 days' }],
+          recommendation: { option: labels[0], rationale: 'Best fit for the stated constraints in the mock evaluation.', conditions: ['Validate demand first'], confidence: 'medium' },
+          supporting_evidence: ['Decision context provided by the user'],
+          open_questions: ['What is the cash runway?'],
+          assumptions: ['Demand exists'],
+          limitations: 'Mock evaluation for the smoke test; not a guarantee.',
+        });
+      } else if (sys.includes('You are the Legal Research Agent of AVEL BRAIN')) {
+        text = JSON.stringify({
+          summary: 'Mock legal research summary grounded only in supplied sources.',
+          requirements: lastUser.includes('[S1]')
+            ? [{
+                country: 'NO',
+                area: 'company_registration',
+                title: 'Register the business',
+                summary: 'Mock mapping from source S1 only.',
+                applies_reason: 'A business is being established.',
+                requirement_type: 'unverified',
+                action: 'Check the official registry.',
+                deadline: null,
+                confidence: 'low',
+                unresolved_questions: 'Confirm the entity type.',
+                source_indices: [1],
+              }]
+            : [],
+        });
+      } else if (sys.includes('You write practical, clearly labelled documents for AVEL BRAIN')) {
+        const docTitle = (lastUser.match(/Document requested: (.+)/) || [])[1] || 'Document';
+        text = `# ${docTitle.trim()}\n\n## Mock draft\n\nThis mock document is for **Smoke Launch** and uses only supplied launch data.\n\n- Assumption: demand must be validated.\n- The owner must review every claim before use.\n`;
+      } else if (sys.includes('You are the AVEL Launch Business Builder inside AVEL BRAIN')) {
+        text = 'Mock Launch Builder answer for **Smoke Launch**: finish the open validation tasks and verify each legal item from its official source. This is general guidance, not legal advice.';
       } else if (sys.includes('inside AVEL BRAIN, the AI business operating system of')) {
         // ── Agent runner ──
         const task = firstUser;
@@ -1030,6 +1074,219 @@ async function main(): Promise<void> {
     const simList = await owner.get('/api/simulations');
     check('Saved simulation is listed with base totals', (simList.json?.simulations || []).some((s: Json) => s.id === simId && typeof s.base_totals?.profit === 'number'));
 
+    /* 9b ─ AVEL Launch, compliance, decision room and digital twin ─ */
+    section('AVEL Launch: jurisdiction setup, roadmap, compliance safety and documents');
+    const launchCreate = await owner.post('/api/launch', {
+      name: 'Smoke Launch',
+      concept: 'An online workwear shop selling to small business owners in Europe.',
+      idea_id: idea1.id,
+      business_type: 'ecommerce',
+      legal_structure: 'limited_company',
+      founder_country: 'NO',
+      registration_country: 'NO',
+      sales_countries: ['SE', 'DK'],
+      operating_countries: ['NO'],
+      sells_worldwide: false,
+      remote: true,
+      budget: 25000,
+      currency: 'USD',
+      customer_type: 'Small business owners',
+      experience: 'First business',
+      industry: 'Fashion',
+    });
+    const launch = launchCreate.json?.launch;
+    const launchId: string | undefined = launch?.id;
+    check(
+      'Launch project is created with separated founder, establishment and sales jurisdictions',
+      launchCreate.status === 201 && !!launchId && launch.founder_country === 'NO' && launch.registration_country === 'NO' && Array.isArray(launch.sales_countries) && launch.sales_countries.join(',') === 'SE,DK',
+      `status ${launchCreate.status} ${launchCreate.text.slice(0, 180)}`
+    );
+    const launchTasksInit: Json[] = launchCreate.json?.tasks || [];
+    check(
+      'Tailored 10-stage roadmap is generated with country and market context',
+      Array.isArray(launchCreate.json?.stage_progress) && launchCreate.json.stage_progress.length === 10 && launchTasksInit.length >= 25 && launchTasksInit.some((t) => String(t.detail).includes('Norway')) && launchTasksInit.some((t) => String(t.detail).includes('Sweden')),
+      `tasks=${launchTasksInit.length} stages=${launchCreate.json?.stage_progress?.length}`
+    );
+    check(
+      'Cross-border market context appears in the tailored plan',
+      launchTasksInit.some((t) => String(t.detail).includes('Denmark') && /cross-border|tax, consumer, privacy/i.test(String(t.title + ' ' + t.detail))),
+      JSON.stringify(launchTasksInit.filter((t) => String(t.detail).includes('Denmark')).map((t) => t.title))
+    );
+    const firstTask = launchTasksInit[0];
+    const taskDoneRes = await owner.patch(`/api/launch/${launchId}/tasks`, { task_id: firstTask.id, status: 'done' });
+    check('Launch task can be completed by the user', taskDoneRes.status === 200 && taskDoneRes.json?.task?.status === 'done' && !!taskDoneRes.json?.task?.completed_at, `status ${taskDoneRes.status}`);
+    const customTaskRes = await owner.post(`/api/launch/${launchId}/tasks`, { stage: 4, title: 'Ask an accountant about VAT registration', required: true });
+    const customTaskId: string | undefined = customTaskRes.json?.task?.id;
+    check('Custom launch task can be added', customTaskRes.status === 201 && !!customTaskId, `status ${customTaskRes.status}`);
+    const taskDelRes = await owner.del(`/api/launch/${launchId}/tasks`, { task_id: customTaskId });
+    check('Custom launch task can be deleted', taskDelRes.status === 200 && taskDelRes.json?.ok === true, `status ${taskDelRes.status}`);
+
+    const reqAdd = await owner.post(`/api/launch/${launchId}/compliance`, {
+      title: 'Check business registration with the official registry',
+      country: 'NO',
+      area: 'company_registration',
+      requirement_type: 'unverified',
+      summary: 'Confirm the registration steps and documents directly with the registry.',
+      applies_reason: 'A limited company is being registered in Norway.',
+      action: 'Open the official registry and confirm the checklist.',
+      unresolved_questions: 'Which entity form applies?',
+      source_title: 'Official registry (test link)',
+      source_url: 'https://example.test/registry',
+      source_official: false,
+      confidence: 'low',
+      status: 'awaiting_professional_review',
+    });
+    const req1 = reqAdd.json?.requirement;
+    const reqId: string | undefined = req1?.id;
+    check('Manual compliance item is stored with source and certainty label', reqAdd.status === 201 && !!reqId && req1.requirement_type === 'unverified' && req1.source_url === 'https://example.test/registry', `status ${reqAdd.status}`);
+    const reqCreateCompleted = await owner.post(`/api/launch/${launchId}/compliance`, {
+      title: 'Must not be created completed',
+      country: 'NO',
+      requirement_type: 'unverified',
+      source_url: 'https://example.test/completed',
+      status: 'completed',
+    });
+    check('Compliance item cannot be created already verified or completed without evidence', reqCreateCompleted.status === 422 && reqCreateCompleted.json?.code === 'evidence_required', `status ${reqCreateCompleted.status} code=${reqCreateCompleted.json?.code}`);
+    const reqCreateFakeOfficial = await owner.post(`/api/launch/${launchId}/compliance`, {
+      title: 'Self-attested confirmed item',
+      country: 'NO',
+      requirement_type: 'confirmed',
+      source_url: 'https://example.test/blog',
+      source_title: 'Blog post',
+      source_official: true,
+      status: 'action_required',
+    });
+    check('Confirmed label cannot be self-attested with a non-official URL', reqCreateFakeOfficial.status === 422 && reqCreateFakeOfficial.json?.code === 'official_source_required', `status ${reqCreateFakeOfficial.status} code=${reqCreateFakeOfficial.json?.code}`);
+    const reqCreateOfficial = await owner.post(`/api/launch/${launchId}/compliance`, {
+      title: 'Official registration test item',
+      country: 'NO',
+      area: 'company_registration',
+      requirement_type: 'confirmed',
+      source_url: 'https://www.regjeringen.no/no/dokumenter/id123/',
+      source_title: 'Regjeringen (test link)',
+      source_official: false,
+      status: 'action_required',
+    });
+    const officialReq = reqCreateOfficial.json?.requirement;
+    check('Official source status is derived on the server (client flag ignored)', reqCreateOfficial.status === 201 && officialReq?.source_official === true && officialReq?.requirement_type === 'confirmed', `status ${reqCreateOfficial.status} ${reqCreateOfficial.text.slice(0, 140)}`);
+    const officialDel = await owner.del(`/api/launch/${launchId}/compliance`, { requirement_id: officialReq?.id });
+    check('Official test compliance item can be deleted', officialDel.status === 200 && officialDel.json?.ok === true, `status ${officialDel.status}`);
+    const verifyNoEvidence = await owner.patch(`/api/launch/${launchId}/compliance`, { requirement_id: reqId, status: 'verified_by_user' });
+    check('Compliance item cannot be marked verified without user evidence', verifyNoEvidence.status === 422, `status ${verifyNoEvidence.status} ${verifyNoEvidence.text.slice(0, 120)}`);
+    const verifyOk = await owner.patch(`/api/launch/${launchId}/compliance`, { requirement_id: reqId, status: 'verified_by_user', evidence: 'Confirmed with the registry portal on 2026-12-20; reference REG-SMOKE-1.', responsible: 'Founder' });
+    check('User can verify a compliance item with evidence', verifyOk.status === 200 && verifyOk.json?.requirement?.status === 'verified_by_user' && !!verifyOk.json?.requirement?.verified_at && verifyOk.json?.requirement?.responsible === 'Founder', `status ${verifyOk.status}`);
+    const completeOk = await owner.patch(`/api/launch/${launchId}/compliance`, { requirement_id: reqId, status: 'completed' });
+    check('Verified item can be completed with its stored evidence', completeOk.status === 200 && completeOk.json?.requirement?.status === 'completed' && !!completeOk.json?.requirement?.completed_at, `status ${completeOk.status}`);
+    const reqAdd2 = await owner.post(`/api/launch/${launchId}/compliance`, {
+      title: 'Confirm consumer withdrawal rules for online sales in Sweden',
+      country: 'SE',
+      area: 'consumer_protection',
+      requirement_type: 'unverified',
+      summary: 'Distance-selling rules may apply to consumers in Sweden.',
+      applies_reason: 'Selling online to Swedish customers.',
+      action: 'Check the official consumer authority guidance.',
+      unresolved_questions: 'Are customers consumers or businesses?',
+      source_title: 'Consumer authority (test link)',
+      source_url: 'https://example.test/consumer',
+      source_official: false,
+      confidence: 'low',
+      status: 'action_required',
+    });
+    check('Second compliance item can be added', reqAdd2.status === 201 && !!reqAdd2.json?.requirement?.id, `status ${reqAdd2.status}`);
+    const escalateType = await owner.patch(`/api/launch/${launchId}/compliance`, { requirement_id: reqAdd2.json?.requirement?.id, requirement_type: 'confirmed' });
+    check('Item cannot be upgraded to confirmed or conditional without a matching official source', escalateType.status === 422 && escalateType.json?.code === 'official_source_required', `status ${escalateType.status} code=${escalateType.json?.code}`);
+
+    const researchNoSearch = await owner.post(`/api/launch/${launchId}/research`, {});
+    check('Legal research refuses to run without a configured web search provider', researchNoSearch.status === 412 && researchNoSearch.json?.code === 'web_search_not_configured', `status ${researchNoSearch.status} code=${researchNoSearch.json?.code}`);
+    const launchAfterResearchFail = await owner.get(`/api/launch/${launchId}`);
+    check(
+      'No fake legal findings or research state are created when search is missing',
+      launchAfterResearchFail.json?.launch?.legal_research_status === 'not_started' && (launchAfterResearchFail.json?.requirements || []).length === 2,
+      `status=${launchAfterResearchFail.json?.launch?.legal_research_status} reqs=${launchAfterResearchFail.json?.requirements?.length}`
+    );
+
+    const docFinMissing = await owner.post(`/api/launch/${launchId}/documents`, { kind: 'financial_plan' });
+    check('Financial plan needs saved assumptions and does not invent numbers', docFinMissing.status === 422 && docFinMissing.json?.code === 'finance_missing', `status ${docFinMissing.status} code=${docFinMissing.json?.code}`);
+    const saveFin = await owner.patch(`/api/launch/${launchId}`, { answers: { finance: simInputs } });
+    check('Financial assumptions can be saved on the launch', saveFin.status === 200 && saveFin.json?.launch?.answers?.finance?.monthly_price === 49, `status ${saveFin.status}`);
+    const docFin = await owner.post(`/api/launch/${launchId}/documents`, { kind: 'financial_plan' });
+    const finDoc = docFin.json?.document;
+    check(
+      'Financial plan is generated deterministically from saved assumptions',
+      docFin.status === 201 && finDoc?.model === 'deterministic' && String(finDoc?.content).includes('Base case (realistic)') && String(finDoc?.content).includes('USD 10000'),
+      `status ${docFin.status} ${docFin.text.slice(0, 160)}`
+    );
+    const docCompliance = await owner.post(`/api/launch/${launchId}/documents`, { kind: 'compliance_action_plan' });
+    const complianceDoc = docCompliance.json?.document;
+    check(
+      'Compliance action plan summarises only tracked items and keeps disclaimers',
+      docCompliance.status === 201 && String(complianceDoc?.content).includes('not legal advice') && String(complianceDoc?.content).includes('Check business registration with the official registry') && String(complianceDoc?.content).includes('Confirm consumer withdrawal rules') && String(complianceDoc?.content).includes('Unverified issues'),
+      `status ${docCompliance.status}`
+    );
+    const docRoadmap = await owner.post(`/api/launch/${launchId}/documents`, { kind: 'project_roadmap' });
+    check('Roadmap document is generated from real tasks and progress', docRoadmap.status === 201 && String(docRoadmap.json?.document?.content).includes(firstTask.title) && String(docRoadmap.json?.document?.content).includes('Idea validation'), `status ${docRoadmap.status}`);
+    const docAi = await owner.post(`/api/launch/${launchId}/documents`, { kind: 'business_model_canvas' });
+    const aiDoc = docAi.json?.document;
+    check('AI document generation is saved as a draft with its model', docAi.status === 201 && aiDoc?.status === 'draft' && aiDoc?.model === 'mock-brain' && String(aiDoc?.content).includes('Mock draft'), `status ${docAi.status} ${docAi.text.slice(0, 160)}`);
+    const docPatch = await owner.patch(`/api/launch/${launchId}/documents`, { document_id: aiDoc.id, status: 'final', title: 'Reviewed business model canvas' });
+    check('Generated document can be edited and marked final by the user', docPatch.status === 200 && docPatch.json?.document?.status === 'final' && docPatch.json?.document?.title === 'Reviewed business model canvas', `status ${docPatch.status}`);
+    const assistant = await owner.post(`/api/launch/${launchId}/assistant`, { message: 'What should I do next?', history: [], stage: 4 });
+    check('Launch AI Business Builder answers with launch context', assistant.status === 200 && String(assistant.json?.reply).includes('Smoke Launch') && assistant.json?.model === 'mock-brain', `status ${assistant.status} ${assistant.text.slice(0, 140)}`);
+
+    section('Decision Room: AI analysis, user approval and outcome tracking');
+    const dupDecision = await owner.post('/api/decisions', { title: 'Duplicate options check', options: [{ label: 'Proceed' }, { label: ' proceed ' }] });
+    check('Duplicate decision option labels are rejected', dupDecision.status === 422 && dupDecision.json?.code === 'duplicate_option', `status ${dupDecision.status} code=${dupDecision.json?.code}`);
+    const decCreate = await owner.post('/api/decisions', {
+      title: 'Use a contractor or hire an employee for launch?',
+      context: 'We need help with marketing for the first six months and have limited cash.',
+      options: [
+        { label: 'Start with a contractor', description: 'Flexible, lower commitment.' },
+        { label: 'Hire an employee', description: 'More control, higher fixed cost.' },
+      ],
+      linked_launch_id: launchId,
+      linked_project_id: project.id,
+    });
+    const decision = decCreate.json?.decision;
+    const decisionId: string | undefined = decision?.id;
+    check('Decision is created with options and linked records', decCreate.status === 201 && !!decisionId && decision.options.length === 2 && decision.status === 'open' && decision.linked_launch_id === launchId, `status ${decCreate.status}`);
+    const evalRes = await owner.post(`/api/decisions/${decisionId}/evaluate`, {});
+    const evalDec = evalRes.json?.decision;
+    check(
+      'AI evaluation returns option analysis, risks and a recommendation',
+      evalRes.status === 200 && Array.isArray(evalDec?.analysis?.options) && evalDec.analysis.options.length === 2 && evalDec.analysis.recommendation?.option === 'Start with a contractor' && Array.isArray(evalDec.analysis.key_risks) && evalDec.analysis.key_risks.length > 0,
+      `status ${evalRes.status} ${evalRes.text.slice(0, 180)}`
+    );
+    check('AI evaluation never records the decision for the user', evalDec?.status === 'open' && !evalDec?.chosen_option && !evalDec?.decided_at, `status=${evalDec?.status} chosen=${evalDec?.chosen_option}`);
+    const outcomeTooEarly = await owner.patch(`/api/decisions/${decisionId}`, { outcome_status: 'positive' });
+    check('Decision outcome cannot be tracked while the decision is still open', outcomeTooEarly.status === 422 && outcomeTooEarly.json?.code === 'decision_open', `status ${outcomeTooEarly.status} code=${outcomeTooEarly.json?.code}`);
+    const decideNoNote = await owner.patch(`/api/decisions/${decisionId}`, { status: 'decided', chosen_option: 'Start with a contractor' });
+    check('Decision cannot be recorded without a user note', decideNoNote.status === 422, `status ${decideNoNote.status}`);
+    const decideRes = await owner.patch(`/api/decisions/${decisionId}`, { status: 'decided', chosen_option: 'Start with a contractor', decision_note: 'A six-month pilot keeps fixed costs low while we validate demand.' });
+    check('User can record the chosen option and reasoning', decideRes.status === 200 && decideRes.json?.decision?.status === 'decided' && decideRes.json?.decision?.chosen_option === 'Start with a contractor' && !!decideRes.json?.decision?.decided_at && !!decideRes.json?.decision?.decided_by, `status ${decideRes.status}`);
+    const optionsLocked = await owner.patch(`/api/decisions/${decisionId}`, { options: [{ label: 'Option X' }, { label: 'Option Y' }] });
+    check('Decided decision options cannot be edited until reopened', optionsLocked.status === 422 && optionsLocked.json?.code === 'decision_decided', `status ${optionsLocked.status} code=${optionsLocked.json?.code}`);
+    const badReviewDate = await owner.patch(`/api/decisions/${decisionId}`, { outcome_review_at: '2026-02-30' });
+    check('Impossible outcome review date is rejected', badReviewDate.status === 422 && badReviewDate.json?.code === 'invalid_date', `status ${badReviewDate.status} code=${badReviewDate.json?.code}`);
+    const outcomeRes = await owner.patch(`/api/decisions/${decisionId}`, { outcome_status: 'positive', outcome_notes: 'Contractor delivered the first campaign on time.', outcome_review_at: '2027-03-01' });
+    check('Decision outcome can be tracked later', outcomeRes.status === 200 && outcomeRes.json?.decision?.outcome_status === 'positive' && String(outcomeRes.json?.decision?.outcome_notes).includes('Contractor delivered'), `status ${outcomeRes.status}`);
+
+    section('Business Digital Twin and Compliance Dashboard');
+    const twin = await owner.get('/api/twin');
+    const twinNodes: Json[] = twin.json?.nodes || [];
+    const twinLinks: Json[] = twin.json?.links || [];
+    check(
+      'Digital Twin returns real workspace nodes and saved relationships',
+      twin.status === 200 && twinNodes.some((n) => n.type === 'launch' && n.label === 'Smoke Launch') && twinNodes.some((n) => n.type === 'decision') && twinNodes.some((n) => n.type === 'project' && n.label === 'Smoke Project') && twinLinks.some((l) => l.relation === 'task of') && twinLinks.some((l) => l.relation === 'applies to') && twinLinks.some((l) => l.relation === 'decides on launch'),
+      `status ${twin.status} nodes=${twinNodes.length} links=${twinLinks.length}`
+    );
+    check('Digital Twin node ids are unique', new Set(twinNodes.map((n) => n.id)).size === twinNodes.length);
+    const complianceDash = await owner.get('/api/compliance');
+    check(
+      'Compliance dashboard aggregates tracked items with certainty and status counts',
+      complianceDash.status === 200 && complianceDash.json?.summary?.total === 2 && complianceDash.json?.summary?.by_type?.unverified === 2 && complianceDash.json?.summary?.by_type?.conditional === 0 && (complianceDash.json?.requirements || []).some((r: Json) => r.launch_name === 'Smoke Launch') && complianceDash.json?.readiness?.search_configured === false,
+      `status ${complianceDash.status} summary=${JSON.stringify(complianceDash.json?.summary)}`
+    );
+
     /* 10 ─ Collaboration, roles and privacy ─ */
     section('Collaboration: invite, roles, private items');
     const privateIdeaRes = await owner.post('/api/ideas', { name: 'Owner Secret Concept', description: 'Private concept visible only to the owner.', visibility: 'private' });
@@ -1037,6 +1294,17 @@ async function main(): Promise<void> {
     check('Owner can create a private idea', privateIdeaRes.status === 201 && !!privateIdeaId);
     const privateMem = await owner.post('/api/memories', { category: 'business', title: 'Owner private note', content: 'Confidential pricing floor is 32 USD per machine per month.', visibility: 'private' });
     check('Owner can create a private memory', privateMem.status === 201 && !!privateMem.json?.memory?.id);
+    const privDecision = await owner.post('/api/decisions', {
+      title: 'Private concept investment decision',
+      options: [{ label: 'Proceed' }, { label: 'Wait' }],
+      linked_idea_id: privateIdeaId,
+    });
+    const privDecisionId: string | undefined = privDecision.json?.decision?.id;
+    check(
+      'Owner can link a decision to a private idea',
+      privDecision.status === 201 && !!privDecisionId && privDecision.json?.decision?.idea_name === 'Owner Secret Concept' && privDecision.json?.decision?.linked_idea_id === privateIdeaId,
+      `status ${privDecision.status} ${privDecision.text.slice(0, 140)}`
+    );
 
     const inv = await owner.post('/api/invites', { email: VIEWER_EMAIL, role: 'viewer' });
     const inviteUrl: string = inv.json?.invite_url || '';
@@ -1062,6 +1330,29 @@ async function main(): Promise<void> {
 
     const viewerCreate = await viewer.post('/api/ideas', { name: 'Viewer should not create', description: 'This must be rejected by the server.' });
     check('Viewer cannot create ideas (403)', viewerCreate.status === 403, `status ${viewerCreate.status}`);
+    const viewerLaunchCreate = await viewer.post('/api/launch', { name: 'Viewer launch', concept: 'Must be rejected.' });
+    check('Viewer cannot create launch projects (403)', viewerLaunchCreate.status === 403, `status ${viewerLaunchCreate.status}`);
+    const viewerCompChange = await viewer.patch(`/api/launch/${launchId}/compliance`, { requirement_id: reqId, status: 'potentially_outdated' });
+    check('Viewer cannot change compliance items (403)', viewerCompChange.status === 403, `status ${viewerCompChange.status}`);
+    const viewerDecisionCreate = await viewer.post('/api/decisions', { title: 'Viewer decision', options: [{ label: 'A' }, { label: 'B' }] });
+    check('Viewer cannot open decisions (403)', viewerDecisionCreate.status === 403, `status ${viewerDecisionCreate.status}`);
+    const viewerComplianceDash = await viewer.get('/api/compliance');
+    check('Viewer can read the Compliance Dashboard', viewerComplianceDash.status === 200 && viewerComplianceDash.json?.summary?.total === 2, `status ${viewerComplianceDash.status}`);
+    const viewerTwin = await viewer.get('/api/twin');
+    check('Viewer Digital Twin is permission-aware (no owner private idea)', viewerTwin.status === 200 && Array.isArray(viewerTwin.json?.nodes) && !JSON.stringify(viewerTwin.json?.nodes || []).includes('Owner Secret Concept'), `status ${viewerTwin.status}`);
+    const viewerDecisions = await viewer.get('/api/decisions');
+    const viewerPrivDec = (viewerDecisions.json?.decisions || []).find((d: Json) => d.id === privDecisionId);
+    check(
+      'Shared decision hides a linked private idea name and id from viewers',
+      viewerDecisions.status === 200 && !!viewerPrivDec && viewerPrivDec.idea_name === null && viewerPrivDec.linked_idea_id === null,
+      `status ${viewerDecisions.status} ${JSON.stringify(viewerPrivDec || {}).slice(0, 160)}`
+    );
+    const viewerPrivDecGet = await viewer.get(`/api/decisions/${privDecisionId}`);
+    check(
+      'Viewer decision detail also hides the private idea link',
+      viewerPrivDecGet.status === 200 && viewerPrivDecGet.json?.decision?.idea_name === null && viewerPrivDecGet.json?.decision?.linked_idea_id === null,
+      `status ${viewerPrivDecGet.status} ${viewerPrivDecGet.text.slice(0, 140)}`
+    );
     const viewerMemCreate = await viewer.post('/api/memories', { category: 'business', title: 'Viewer memory', content: 'This must be rejected.' });
     check('Viewer cannot create memories (403)', viewerMemCreate.status === 403, `status ${viewerMemCreate.status}`);
     const viewerAgents = await viewer.get('/api/approvals');
@@ -1131,7 +1422,8 @@ async function main(): Promise<void> {
     } catch {
       exportJson = null;
     }
-    check('Workspace export returns a complete JSON download', exportRes.status === 200 && exportJson?.export_version === 1 && Array.isArray(exportJson?.ideas) && Array.isArray(exportJson?.memories) && Array.isArray(exportJson?.agent_runs), `status ${exportRes.status}`);
+    check('Workspace export returns a complete JSON download', exportRes.status === 200 && exportJson?.export_version === 2 && Array.isArray(exportJson?.ideas) && Array.isArray(exportJson?.memories) && Array.isArray(exportJson?.agent_runs), `status ${exportRes.status}`);
+    check('Workspace export includes launch, compliance and decision records', Array.isArray(exportJson?.launch_projects) && exportJson.launch_projects.some((l: Json) => l.name === 'Smoke Launch') && Array.isArray(exportJson?.compliance_requirements) && exportJson.compliance_requirements.length === 2 && Array.isArray(exportJson?.decisions) && exportJson.decisions.some((d: Json) => d.title.includes('contractor')), `launch=${exportJson?.launch_projects?.length} compliance=${exportJson?.compliance_requirements?.length} decisions=${exportJson?.decisions?.length}`);
     check('Workspace export never contains provider API keys', !exportRes.text.includes('sk-mock-secret-key-123') && !exportRes.text.includes('enc:v1'));
     check('Export is permission-aware (owner gets private ideas)', (exportJson?.ideas || []).some((i: Json) => i.name === 'Owner Secret Concept'));
     const viewerExport = await viewer.request('/api/workspace/export', { rawText: true });

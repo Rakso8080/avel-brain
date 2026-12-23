@@ -10,6 +10,7 @@ import {
   ArrowRight,
   BookOpen,
   Bot,
+  Boxes,
   BrainCircuit,
   Building2,
   Check,
@@ -20,6 +21,7 @@ import {
   FileText,
   FlaskConical,
   FolderKanban,
+  Landmark,
   LayoutDashboard,
   Lightbulb,
   ListTodo,
@@ -30,6 +32,8 @@ import {
   Plug,
   Plus,
   Radar,
+  Rocket,
+  Scale,
   Search,
   Settings,
   ShieldCheck,
@@ -46,6 +50,7 @@ import { AvelMark, Brand } from '@/components/Brand';
 import { AuthProvider, useAuth, type Me } from '@/components/AuthProvider';
 import { ChatPanel } from '@/components/ChatPanel';
 import { Button, Field, InfoNote, Input, Modal, ToastProvider, useToast } from '@/components/ui';
+import { VoiceControl } from '@/components/VoiceControl';
 
 interface NavItem {
   href: string;
@@ -63,14 +68,23 @@ const NAV: NavGroup[] = [
     items: [
       { href: '/command', label: 'Command Center', icon: LayoutDashboard },
       { href: '/brain', label: 'AI Brain', icon: BrainCircuit },
+      { href: '/twin', label: 'Business Digital Twin', icon: Boxes },
+    ],
+  },
+  {
+    label: 'Build',
+    items: [
+      { href: '/launch', label: 'AVEL Launch', icon: Rocket },
+      { href: '/compliance', label: 'Compliance', icon: Landmark },
+      { href: '/decisions', label: 'Decision Room', icon: Scale },
     ],
   },
   {
     label: 'Intelligence',
     items: [
       { href: '/ideas', label: 'Ideas', icon: Lightbulb },
-      { href: '/ideas/atlas', label: 'Idea Tree', icon: Network },
-      { href: '/discover', label: 'Discover', icon: Radar },
+      { href: '/ideas/atlas', label: 'Idea Universe', icon: Network },
+      { href: '/discover', label: 'Opportunity Radar', icon: Radar },
       { href: '/knowledge', label: 'Knowledge Center', icon: BookOpen },
     ],
   },
@@ -319,6 +333,7 @@ function Shell({ children }: { children: ReactNode }) {
             <button onClick={() => setPaletteOpen(true)} className="rounded-lg p-2 text-mist-300 transition hover:bg-white/8 md:hidden" aria-label="Search">
               <Search size={17} />
             </button>
+            <VoiceControl />
             <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-9">
               Ask Brain
             </Button>

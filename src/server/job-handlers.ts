@@ -3,6 +3,7 @@ import { processResearchRun } from './research/radar';
 import { executeAgentRun, resumeAgentRun } from './agents/runner';
 import { synthesizeWorkflow } from './agents/orchestrator';
 import { extractConversationMemories } from './brain/extract-memory';
+import { processLegalResearch } from './launch/legal';
 
 export type JobHandler = (payload: Record<string, any>) => Promise<void>;
 
@@ -24,5 +25,8 @@ export const JOB_HANDLERS: Record<string, JobHandler> = {
   },
   'memory.extract': async (p) => {
     await extractConversationMemories(String(p.conversationId ?? ''), p.userId ? String(p.userId) : null);
+  },
+  'launch.legal_research': async (p) => {
+    await processLegalResearch(String(p.runId ?? ''));
   },
 };
