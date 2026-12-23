@@ -9,14 +9,14 @@
 ## I cannot sign in / cookies do not stick
 
 - Behind HTTPS the cookie is `Secure`. On plain HTTP (for example `http://192.168.1.20:3000`) set `COOKIE_SECURE=false`, otherwise the browser drops the session cookie.
-- After a restore with a different `APP_SECRET`, all sessions and access-gate cookies are invalid. Sign in again (and re-enter the access code if enabled).
-- Forgot the access code? Change `ACCESS_CODE` / `ACCESS_CODE_SHA256` in the environment and restart. Old cookies stop working and the new code is accepted. If you do not control the environment, you cannot bypass the gate from the browser.
+- After a restore with a different `APP_SECRET`, all sessions and access-gate cookies are invalid. Sign in again and re-enter the access code.
+- The built-in code cannot be read from the repository; only its SHA-256 hash is stored. To add a code you can rotate, set `ACCESS_CODE` / `ACCESS_CODE_SHA256` in the environment and restart. That adds an accepted code and signs every visitor out once (old cookies stop working). If you do not control the server, you cannot bypass the gate from the browser.
 
 ## Access gate
 
-- `401 access_required` on API calls or redirects to `/access` mean the gate is on. Enter the code once in that browser.
-- `That access code is not correct.` — check for extra spaces. Codes are compared case-sensitively. After 10 wrong tries per minute wait one minute.
-- The gate turns off when both `ACCESS_CODE` and `ACCESS_CODE_SHA256` are empty. Check that your secret store really passes the variable to the app container.
+- The gate is always on. `401 access_required` on API calls or redirects to `/access` mean this browser has not entered the code yet. Enter the code once in that browser.
+- `That access code is not correct.` — enter the exact code. Codes are compared case-sensitively; leading and trailing spaces are ignored. After 10 wrong tries per minute, wait one minute.
+- The gate never turns off. `ACCESS_CODE` and `ACCESS_CODE_SHA256` only add an extra accepted code; the built-in hashes in `src/server/access.ts` are always active. If an environment code is rejected, check that the variable is passed to the app container and has no typos.
 
 ## Embedded database issues
 

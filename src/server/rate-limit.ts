@@ -8,8 +8,7 @@ function store() {
   return g.__avelRate;
 }
 
-export function rateLimit(req: Request, bucket: string, limit: number, windowSec: number): void {
-  const key = `${bucket}:${clientIp(req)}`;
+export function rateLimitKey(key: string, limit: number, windowSec: number): void {
   const now = Date.now();
   const m = store();
   const cur = m.get(key);
@@ -25,4 +24,8 @@ export function rateLimit(req: Request, bucket: string, limit: number, windowSec
     const secs = Math.ceil((cur.resetAt - now) / 1000);
     throw new ApiError(429, `Too many requests. Try again in ${secs} seconds.`, 'rate_limited');
   }
+}
+
+export function rateLimit(req: Request, bucket: string, limit: number, windowSec: number): void {
+  rateLimitKey(`${bucket}:${clientIp(req)}`, limit, windowSec);
 }

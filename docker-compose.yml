@@ -1,6 +1,7 @@
 # AVEL BRAIN — self-hosted deployment.
 # 1. cp .env.example .env
-# 2. Set APP_SECRET (openssl rand -base64 48) and POSTGRES_PASSWORD, plus ACCESS_CODE if you want a gate.
+# 2. Set APP_SECRET (openssl rand -base64 48) and POSTGRES_PASSWORD. The access gate is always on;
+#    set ACCESS_CODE only to add an extra accepted code.
 # 3. docker compose up -d --build
 # For HTTPS with automatic certificates: set APP_DOMAIN and run `docker compose --profile https up -d`.
 

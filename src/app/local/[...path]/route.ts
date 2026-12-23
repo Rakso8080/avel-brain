@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { NextResponse, type NextRequest } from 'next/server';
+import { ACCESS_COOKIE, hasAccessCookie } from '@/server/access';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -19,6 +21,8 @@ const TYPES: Record<string, string> = {
   '.webp': 'image/webp',
 };
 
+const PUBLIC_LOCAL_FILES = new Set(['icon.svg', 'manifest.webmanifest']);
+
 function notFound() {
   return new Response('Not found.', {
     status: 404,
@@ -26,7 +30,7 @@ function notFound() {
   });
 }
 
-export async function GET(_req: Request, ctx: { params: Promise<{ path?: string[] }> }) {
+export async function GET(req: NextRequest, ctx: { params: Promise<{ path?: string[] }> }) {
   const { path: parts = [] } = await ctx.params;
   if (!parts.length) return notFound();
   for (const part of parts) {
@@ -41,6 +45,11 @@ export async function GET(_req: Request, ctx: { params: Promise<{ path?: string[
       return notFound();
     }
   }
+  const isPublicFile = parts.length === 1 && PUBLIC_LOCAL_FILES.has(parts[0]);
+  if (!isPublicFile && !hasAccessCookie(req.cookies.get(ACCESS_COOKIE)?.value)) {
+    const next = req.nextUrl.pathname + req.nextUrl.search;
+    return NextResponse.redirect(new URL('/access?next=' + encodeURIComponent(next), req.url));
+  }
   const root = path.join(process.cwd(), 'site');
   const file = path.resolve(root, ...parts);
   if (file !== root && !file.startsWith(root + path.sep)) return notFound();
@@ -51,12 +60,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ path?: string[
     const ext = path.extname(file).toLowerCase();
     const isHtml = ext === '.html';
     const isServiceWorker = parts.length === 1 && parts[0] === 'sw.js';
-    const isPublicStatic =
-      parts.length === 1 && (parts[0] === 'icon.svg' || parts[0] === 'manifest.webmanifest');
     const cacheControl =
       isHtml || isServiceWorker
         ? 'no-store'
-        : isPublicStatic
+        : isPublicFile
           ? 'public, max-age=0, must-revalidate'
           : 'private, no-cache';
     return new Response(data, {
@@ -64,7 +71,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ path?: string[
         'content-type': TYPES[ext] || 'application/octet-stream',
         'cache-control': cacheControl,
         'x-content-type-options': 'nosniff',
-        ...(isPublicStatic ? {} : { vary: 'Cookie' }),
+        ...(isPublicFile ? {} : { vary: 'Cookie' }),
         ...(isServiceWorker ? { 'service-worker-allowed': '/local' } : {}),
       },
     });

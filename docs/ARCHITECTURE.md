@@ -12,13 +12,13 @@ AVEL BRAIN is a single full-stack Next.js 15 App Router application (React 19, T
 | Background jobs | `src/server/jobs.ts`, worker in `src/server/worker.ts` | `jobs` table in the database, processed in-process (started by `ensureWorker()` on API calls). Job types: document ingest, agent run/resume, workflow synthesis, research run, memory extraction, briefing, etc. |
 | AI router | `src/server/ai/*` | Provider adapters (OpenAI, Anthropic, Gemini, Ollama, OpenAI-compatible), role routes with fallbacks, usage and cost logging, spending limit. |
 | Auth | `src/server/auth.ts` | Server-side sessions (`sessions` table, hashed tokens), http-only `avel_session` cookie, roles owner/admin/editor/viewer. |
-| Access gate | `src/server/access.ts`, `src/middleware.ts` | Optional installation code, signed `avel_access` cookie for one year. Also protects the local edition. |
+| Access gate | `src/server/access.ts`, `src/middleware.ts` | Always-on installation code (SHA-256 hashes only in the repository, optional extra code from the environment), signed `avel_access` cookie for one year. Also protects the local edition. |
 | Local edition | `site/`, `src/app/local/` | Browser workspace (`localStorage`) served by the Next.js server at `/local` behind the access gate. |
 | SSE | `src/server/route.ts` (`sseResponse`) | Server-sent events for streaming Brain chat. |
 
 ## Request flow
 
-1. `src/middleware.ts` (Node.js runtime) checks the access gate when it is enabled. Public exceptions: `/access`, `/api/access`, `/api/access/lock`, `/api/health` and static files. `/local` and its scripts and styles are protected like every other page.
+1. `src/middleware.ts` (Node.js runtime) always enforces the access gate. Public exceptions: `/access`, `/api/access`, `/api/access/lock`, `/api/health`, Next.js build assets, and the local-edition icon and manifest. `/local` and its scripts and styles are protected like every other page.
 2. API handlers use `route()` (public, e.g. login, invite accept, health) or `authed()` (session required, optional minimum role) from `src/server/route.ts`. Both run the same-origin check for mutations, start the worker once per process and convert errors into consistent JSON `{ error, code, details? }`.
 3. Data access uses parameterised SQL through `query`, `queryOne`, `tx` in `src/server/db.ts`. IDs are validated as UUIDs before they reach the database.
 4. Business logic lives in `src/server/*` modules (ideas, projects, knowledge, brain, agents, research, integrations, workspace). Route files stay thin.

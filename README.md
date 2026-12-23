@@ -55,7 +55,7 @@ In production `APP_SECRET` is required (at least 16 characters). For plain HTTP 
 
 ```bash
 cp .env.example .env
-# Set APP_SECRET, POSTGRES_PASSWORD, APP_URL, and optionally ACCESS_CODE
+# Set APP_SECRET, POSTGRES_PASSWORD and APP_URL (ACCESS_CODE is optional; the gate is already on)
 docker compose up -d --build
 ```
 
@@ -69,7 +69,7 @@ The browser-only edition of AVEL BRAIN runs on the same server as the full app, 
 
 What works in the local edition:
 
-- **Access code (server-checked)**: when the gate is on, `/local` requires the access code. The server checks the code at `/access` and sets a signed, http-only cookie for one year, so each visitor types the code only one time per browser. The check cannot be skipped from the browser console. Use **Settings → Lock this browser** to clear the cookie on a shared computer. The repository holds no plaintext code; configure `ACCESS_CODE` or its SHA-256 hash in `ACCESS_CODE_SHA256`. Without a reachable server, the local edition shows a “server required” screen.
+- **Access code (server-checked)**: `/local` always requires the access code. The server checks the code at `/access` and sets a signed, http-only cookie for one year, so each visitor types the code only one time per browser. The check cannot be skipped from the browser console. Use **Settings → Lock this browser** to clear the cookie on a shared computer. The repository holds only SHA-256 hashes of the built-in code (in `src/server/access.ts`), never the plain code. `ACCESS_CODE` or `ACCESS_CODE_SHA256` can add one more accepted code from the environment, but cannot turn the gate off. Without a reachable server, the local edition shows a “server required” screen.
 - **2030 design system**: deep black and graphite glass surfaces, layered translucent panels, electric blue and cyan highlights, Space Grotesk display type with Inter body text, cinematic page transitions, staggered panel reveals and soft hover motion. The brand line is **THINK. BUILD. EXECUTE.** Motion turns off with `prefers-reduced-motion`.
 - **AI Auto-Pilot, no setup**: AI works right away. With no key, the app uses a built-in free AI service (Pollinations, no sign-up) as the automatic connection. Free AI is shared and limited to about one reply per 45 seconds and 100 replies a day per network, and it receives your prompts and workspace context. Add your own key to make it faster. AI failovers and errors are written to the activity log so they show up in AI Activity.
 - **One-paste key connect**: In Settings or onboarding, paste a key and press Connect. The app reads the key prefix, detects the provider (OpenAI `sk-`, Claude `sk-ant-`, Gemini `AIza`, OpenRouter `sk-or-`, Groq `gsk_`), tests that provider's default models in order and saves the first one that works. **Advanced setup** keeps the manual provider, model, base URL, Ollama and test controls.
@@ -99,22 +99,22 @@ The local edition files live in `site/` and are served by the Next.js server at 
 
 ## Access code gate (one entry per user)
 
-You can protect an installation with an access code. When `ACCESS_CODE` (or its SHA-256 hash in `ACCESS_CODE_SHA256`) is set:
+The access gate is always on. It cannot be turned off from the browser, the environment or the database:
 
-- Every visitor must enter the code before they can open a page or call an API, including the local edition at `/local` and its app scripts and styles.
+- Every visitor must enter an accepted code before they can open a page or call an API, including the local edition at `/local` and its app scripts and styles. Only `/access`, `/api/access`, `/api/access/lock`, `/api/health`, `/local/icon.svg` and `/local/manifest.webmanifest` stay public.
 - A correct entry stores a signed, http-only cookie for one year. Each user types the code **only one time** in that browser.
 - API calls without the code get `401 access_required`; pages and `/local` redirect to `/access`.
 - The local edition checks `/api/access` on load and when the tab becomes visible again. **Settings → Lock this browser** calls `POST /api/access/lock`, which clears the cookie.
-- Changing the code invalidates all old cookies. `/api/health` stays public for monitoring.
+- `/api/health` stays public for monitoring. Wrong codes are rate limited (10 tries per minute per IP, plus an overall cap of 30 per minute).
 
-Set it in the environment (or in your hosting secrets), never in the repository:
+The repository stores only SHA-256 hashes of the built-in code in `src/server/access.ts`; the plain code is never committed. To add an extra accepted code on a self-hosted installation, set one environment variable (it cannot disable the gate or remove the built-in code):
 
 ```bash
-ACCESS_CODE='your-long-code'               # or:
-ACCESS_CODE_SHA256="$(printf '%s' 'your-long-code' | sha256sum | cut -d' ' -f1)"
+ACCESS_CODE='your-extra-code'               # or:
+ACCESS_CODE_SHA256="$(printf '%s' 'your-extra-code' | sha256sum | cut -d' ' -f1)"
 ```
 
-Without these variables the gate is off. Wrong codes are rate limited (10 tries per minute per IP).
+Adding, changing or removing that value invalidates all old access cookies (each person enters an accepted code one time again).
 
 ---
 
@@ -158,18 +158,18 @@ ACCESS_CODE=smoke-access-code-12345 PORT=3100 npm start
 SMOKE_BASE_URL=http://127.0.0.1:3100 SMOKE_ACCESS_CODE=smoke-access-code-12345 npm run test:smoke
 ```
 
-Leave out `ACCESS_CODE` and `SMOKE_ACCESS_CODE` to test with the gate off.
+The gate is always on, so `SMOKE_ACCESS_CODE` is required. The `ACCESS_CODE` value on the test server adds a test code; the built-in code stays accepted.
 
 ---
 
 ## Verified status
 
-Last checked in the build environment (Linux, Node 24, no Docker):
+Last checked in the build environment (macOS, Node 26, no Docker):
 
-- **Passed:** `npx tsc --noEmit`; `npm run build`; smoke test **140/140 checks** against the production server (`next start`) with the embedded Postgres database and the access gate enabled; backup and restore of the embedded database + uploads.
+- **Passed:** `npx tsc --noEmit`; `npm run build`; smoke test **144/144 checks** against the production server (`next start`) with the embedded Postgres database and the access gate enabled (an extra test code came from `ACCESS_CODE`); backup and restore of the embedded database + uploads.
 - **Not verified here (needs your configuration):** real OpenAI, Anthropic, Gemini or Ollama endpoints; real Tavily, Brave or Serper web search; a real SMTP provider; the PostgreSQL + pgvector path via `DATABASE_URL` (covered by code and SQL, the smoke run used embedded Postgres).
 - **Not verified here (needs Docker):** `docker build` and `docker compose up`. The Dockerfile, compose file and entrypoint follow the same steps that were run locally, but they were not built in this environment.
-- **Local edition (Dec 2026):** checked in Chromium against the Next.js server with the gate enabled: `/local`, its app script and its styles redirect to `/access` without the cookie (`/local/icon.svg` and `/local/manifest.webmanifest` stay public like other static images); a wrong code shows an error; the correct code opens `/local`; reload and a second visit keep the browser unlocked; a fresh browser context asks for the code again; onboarding has no access-code field; **Settings → Lock this browser** clears the cookie and returns to `/access`; a static copy of `site/` on a plain file server shows the “server required” screen; the service worker cache holds only static assets; the 390 px gate and server-required layouts do not overflow. API checks with curl covered wrong code (401), cross-site POST (403), correct code (signed `HttpOnly` cookie for one year), forged cookie rejection, `/local` asset delivery, path traversal rejection, lock, and rate limiting (11th wrong try returns 429). Earlier browser checks covered the 2030 visuals, Idea Universe, AI Activity, knowledge map, Business tracking, daily briefing and AI failover with mocked provider responses. Real paid provider keys and a live Railway deployment were not checked.
+- **Local edition (Dec 2026):** server checks with no `ACCESS_CODE` or `ACCESS_CODE_SHA256` set confirmed the built-in gate is always on: `/api/access` returned `{enabled:true, unlocked:false}`, `/local` and its scripts redirected to `/access`, API calls returned `401 access_required`, and a forged cookie stayed locked. Extension-suffixed paths (`/ideas/x.png`, `/invite/x.png`, `/api/ideas/x.png`) redirect or return `401` before unlocking; `/api/access` sends `Cache-Control: no-store` and `Vary: Cookie`; rotating forwarding headers still reaches the overall wrong-code cap (`429`). Checked in Chromium against the Next.js server: `/local`, its app script and its styles redirect to `/access` without the cookie (`/local/icon.svg` and `/local/manifest.webmanifest` stay public like other static images); a wrong code shows an error; the correct code opens `/local`; reload and a second visit keep the browser unlocked; a fresh browser context asks for the code again; onboarding has no access-code field; **Settings → Lock this browser** clears the cookie and returns to `/access`; a static copy of `site/` on a plain file server shows the “server required” screen; the service worker cache (`avel-brain-v14`) holds only static assets; the 390 px gate and server-required layouts do not overflow. API checks with curl covered wrong code (401), cross-site POST (403), correct code (signed `HttpOnly` cookie for one year), forged cookie rejection, `/local` asset delivery, path traversal rejection, lock, per-IP rate limiting (11th wrong try returns 429) and the overall wrong-code cap. Earlier browser checks covered the 2030 visuals, Idea Universe, AI Activity, knowledge map, Business tracking, daily briefing and AI failover with mocked provider responses. Real paid provider keys and a live Railway deployment were not checked.
 
 ## Known limitations
 

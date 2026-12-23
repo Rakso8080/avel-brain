@@ -15,11 +15,13 @@
  * No real AI provider keys, search keys or external network access are needed.
  *
  * Usage:
- *   SMOKE_BASE_URL=http://127.0.0.1:3100 npm run test:smoke
+ *   SMOKE_BASE_URL=http://127.0.0.1:3100 SMOKE_ACCESS_CODE=<test code> npm run test:smoke
  *
- * For a safe run without touching your normal data directory, start the app with:
+ * The access gate is always on, so the server needs an extra test code from the environment
+ * and the smoke test must receive the same code. For a safe run without touching your normal
+ * data directory, start the app with:
  *   DATA_DIR=/tmp/avel-smoke-data UPLOAD_DIR=/tmp/avel-smoke-uploads APP_SECRET=smoke-test-secret-0123456789 \
- *     COOKIE_SECURE=false PORT=3100 npm start
+ *     COOKIE_SECURE=false ACCESS_CODE=smoke-access-code-12345 PORT=3100 npm start
  */
 import http from 'node:http';
 import net from 'node:net';
@@ -659,6 +661,12 @@ const VIEWER_PASSWORD = 'ViewerPass!12345';
 
 async function main(): Promise<void> {
   console.log(`AVEL BRAIN smoke test against ${BASE}`);
+  const smokeAccessCode = (process.env.SMOKE_ACCESS_CODE || '').trim();
+  if (!smokeAccessCode) {
+    throw new Error(
+      'SMOKE_ACCESS_CODE is required because the access gate is always on. Start the app with ACCESS_CODE=<test code> and run the smoke test with SMOKE_ACCESS_CODE=<the same code>.'
+    );
+  }
   const llm = await startMockLlm();
   const smtp = await startMockSmtp();
   console.log(`Mock LLM on http://127.0.0.1:${llm.port}/v1 · Mock SMTP on 127.0.0.1:${smtp.port}`);
@@ -672,35 +680,36 @@ async function main(): Promise<void> {
     const health = await owner.get('/api/health');
     check('GET /api/health responds ok', health.status === 200 && health.json?.status === 'ok', `status ${health.status}`);
     check('Database and background worker are reported healthy', health.json?.worker === true && !!health.json?.db, JSON.stringify(health.json));
-    const smokeAccessCode = process.env.SMOKE_ACCESS_CODE || '';
-    if (smokeAccessCode) {
-      section('Installation access gate (one code entry per user)');
-      const anon = new Client();
-      const blockedSetup = await anon.get('/api/setup');
-      check('API is blocked before the access code is entered', blockedSetup.status === 401 && blockedSetup.json?.code === 'access_required', `status ${blockedSetup.status}`);
-      const page = await anon.request('/onboarding', { rawText: true });
-      check('Pages redirect to /access before the code is entered', [307, 308, 302, 303].includes(page.status) && (page.headers.get('location') || '').includes('/access'), `status ${page.status} location=${page.headers.get('location')}`);
-      const accessPage = await anon.request('/access', { rawText: true });
-      check('Access page is public', accessPage.status === 200 && accessPage.text.includes('Enter the access code'), `status ${accessPage.status}`);
-      const info = await anon.get('/api/access');
-      check('Access endpoint reports the gate as enabled and locked', info.status === 200 && info.json?.enabled === true && info.json?.unlocked === false, JSON.stringify(info.json));
-      const wrong = await anon.post('/api/access', { code: 'definitely-wrong-code' });
-      check('Wrong access code is rejected', wrong.status === 401 && wrong.json?.code === 'invalid_access_code', `status ${wrong.status}`);
-      const stillBlocked = await anon.get('/api/setup');
-      check('Wrong code does not unlock access', stillBlocked.status === 401 && stillBlocked.json?.code === 'access_required');
-      const okAccess = await anon.post('/api/access', { code: smokeAccessCode });
-      check('Correct access code is accepted and stored in a cookie', okAccess.status === 200 && okAccess.json?.ok === true && !!anon.cookies.avel_access, `status ${okAccess.status}`);
-      const opened = await anon.get('/api/setup');
-      check('Access cookie unlocks API calls without entering the code again', opened.status === 200 && opened.json?.setup_complete === false, `status ${opened.status}`);
-      const again = await anon.request('/access', { rawText: true });
-      check('Unlocked visitor is sent past the access page', [307, 308, 302, 303].includes(again.status) && !(again.headers.get('location') || '').includes('/access'), `status ${again.status} location=${again.headers.get('location')}`);
-      const healthOpen = await new Client().get('/api/health');
-      check('Health endpoint stays public for monitoring', healthOpen.status === 200);
-      owner.cookies = { ...anon.cookies };
-    } else {
-      const info = await owner.get('/api/access');
-      check('Access gate is off when no ACCESS_CODE is configured', info.status === 200 && info.json?.enabled === false && info.json?.unlocked === true);
-    }
+    section('Installation access gate (one code entry per user)');
+    const anon = new Client();
+    const blockedSetup = await anon.get('/api/setup');
+    check('API is blocked before the access code is entered', blockedSetup.status === 401 && blockedSetup.json?.code === 'access_required', `status ${blockedSetup.status}`);
+    const page = await anon.request('/onboarding', { rawText: true });
+    check('Pages redirect to /access before the code is entered', [307, 308, 302, 303].includes(page.status) && (page.headers.get('location') || '').includes('/access'), `status ${page.status} location=${page.headers.get('location')}`);
+    const accessPage = await anon.request('/access', { rawText: true });
+    check('Access page is public', accessPage.status === 200 && accessPage.text.includes('Enter the access code'), `status ${accessPage.status}`);
+    const info = await anon.get('/api/access');
+    check('Access endpoint reports the gate as enabled and locked', info.status === 200 && info.json?.enabled === true && info.json?.unlocked === false, JSON.stringify(info.json));
+    check('Access status is not cacheable and varies by cookie', (info.headers.get('cache-control') || '').includes('no-store') && (info.headers.get('vary') || '').toLowerCase().includes('cookie'), `cache-control=${info.headers.get('cache-control')} vary=${info.headers.get('vary')}`);
+    const extPage = await anon.request('/ideas/x.png', { rawText: true });
+    check('Extension-suffixed page paths redirect to /access', [307, 308, 302, 303].includes(extPage.status) && (extPage.headers.get('location') || '').includes('/access'), `status ${extPage.status} location=${extPage.headers.get('location')}`);
+    const extInvite = await anon.request('/invite/x.png', { rawText: true });
+    check('Extension-suffixed invite pages redirect to /access', [307, 308, 302, 303].includes(extInvite.status) && (extInvite.headers.get('location') || '').includes('/access'), `status ${extInvite.status} location=${extInvite.headers.get('location')}`);
+    const extApi = await anon.get('/api/ideas/x.png');
+    check('Extension-suffixed API paths are blocked before the access code is entered', extApi.status === 401 && extApi.json?.code === 'access_required', `status ${extApi.status}`);
+    const wrong = await anon.post('/api/access', { code: 'definitely-wrong-code' });
+    check('Wrong access code is rejected', wrong.status === 401 && wrong.json?.code === 'invalid_access_code', `status ${wrong.status}`);
+    const stillBlocked = await anon.get('/api/setup');
+    check('Wrong code does not unlock access', stillBlocked.status === 401 && stillBlocked.json?.code === 'access_required');
+    const okAccess = await anon.post('/api/access', { code: smokeAccessCode });
+    check('Correct access code is accepted and stored in a cookie', okAccess.status === 200 && okAccess.json?.ok === true && !!anon.cookies.avel_access, `status ${okAccess.status}`);
+    const opened = await anon.get('/api/setup');
+    check('Access cookie unlocks API calls without entering the code again', opened.status === 200 && opened.json?.setup_complete === false, `status ${opened.status}`);
+    const again = await anon.request('/access', { rawText: true });
+    check('Unlocked visitor is sent past the access page', [307, 308, 302, 303].includes(again.status) && !(again.headers.get('location') || '').includes('/access'), `status ${again.status} location=${again.headers.get('location')}`);
+    const healthOpen = await new Client().get('/api/health');
+    check('Health endpoint stays public for monitoring', healthOpen.status === 200);
+    owner.cookies = { ...anon.cookies };
     const setup = await owner.get('/api/setup');
     if (!check('Installation is fresh (setup_complete = false)', setup.status === 200 && setup.json?.setup_complete === false, 'Point SMOKE_BASE_URL at a fresh installation with a new DATA_DIR.')) {
       throw new Error('Smoke test needs a fresh installation. Create a new DATA_DIR and restart the app.');

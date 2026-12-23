@@ -72,7 +72,6 @@
   const ACCESS_CHECKING_HTML =
     '<div class="onboard"><div class="onboard-card glass"><span class="eyebrow">Private access</span><p class="lead" style="margin-bottom:0">Checking access…</p></div></div>';
   let accessReady = false;
-  let accessEnabled = false;
   let accessCheck = null;
   function serverAccessReturnPath() {
     return location.pathname.startsWith('/local') ? '/local' : '/';
@@ -119,7 +118,6 @@
         location.replace(accessGateUrl());
         return;
       }
-      accessEnabled = status.enabled;
       accessReady = true;
       renderRoute();
     })();
@@ -148,11 +146,6 @@
         body: '{}',
       });
       if (!res.ok) throw new Error('lock failed');
-      const data = await res.json().catch(() => ({}));
-      if (data && data.enabled === false) {
-        toast('The access code gate is off on this server.');
-        return;
-      }
       showLockedSurface();
       location.assign(accessGateUrl());
     } catch {
@@ -1924,7 +1917,7 @@
     if (!vizLoad) {
       vizLoad = new Promise((resolve) => {
         const s = document.createElement('script');
-        s.src = '/local/visuals.js?v=13';
+        s.src = '/local/visuals.js?v=14';
         s.async = true;
         s.onload = () => resolve(window.AvelViz || null);
         s.onerror = () => {
@@ -5140,7 +5133,7 @@
             <p class="hint" style="margin-bottom:12px">Everything lives in localStorage of this browser: ${esc(storageKb())} KB used. Export a JSON file to keep a backup or move to another browser. Exports never include your AI API keys.</p>
             <div class="actions"><button class="btn" id="export-btn">${svgIcon('download', 14)} Export JSON</button><button class="btn" id="import-btn">${svgIcon('upload', 14)} Import JSON</button><input type="file" id="import-file" accept="application/json,.json" hidden></div>
             <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
-            <div class="actions">${accessEnabled ? `<button class="btn" id="lock-btn">${svgIcon('lock', 14)} Lock this browser</button>` : ''}<button class="btn btn-danger" id="reset-btn">${svgIcon('trash', 14)} Reset all local data</button></div>
+            <div class="actions"><button class="btn" id="lock-btn">${svgIcon('lock', 14)} Lock this browser</button><button class="btn btn-danger" id="reset-btn">${svgIcon('trash', 14)} Reset all local data</button></div>
           </div>
           <div class="section-title">About this edition</div>
           <div class="glass card"><p class="hint">This is the local edition of AVEL BRAIN: a 2030-styled AI business workspace in your browser with a Command Center, a voxel Dreaming Brain, the Idea Universe, AI Activity and a knowledge map. The server checks the access code before the app opens, and each browser enters the code only one time. Ideas, projects, tasks, notes, chat, revenue and expenses, decisions and simulations are real and stored in localStorage. AI answers come from AI Auto-Pilot: your own key when you add one, with free AI as the automatic fallback. Free AI is a shared public service and receives your prompts when it is used. There are no background agents: every AI action starts from your click. Cloud sync, multi-user roles, PDF/Word uploads and email are not part of this edition; the full self-hosted version adds them.</p></div>

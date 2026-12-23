@@ -4,27 +4,36 @@ import { appSecret } from './config';
 /**
  * Installation access code gate.
  *
- * When ACCESS_CODE (plain) or ACCESS_CODE_SHA256 (hex) is set in the environment, every visitor
- * must enter the code one time. The server stores a signed, http-only cookie for one year, so a
- * user never types the code again in the same browser. When neither variable is set, the gate is
- * off and AVEL BRAIN behaves as a normal installation.
+ * The gate is always on. The repository stores only SHA-256 hashes of the built-in access code;
+ * the plain code is never stored here. Visitors enter the code one time. The server stores a
+ * signed, http-only cookie for one year, so a user never types the code again in the same browser.
+ *
+ * ACCESS_CODE or ACCESS_CODE_SHA256 may add one more accepted code from the environment. They
+ * cannot turn the gate off or remove the built-in code.
  */
 export const ACCESS_COOKIE = 'avel_access';
 const ACCESS_DAYS = 365;
 
-/** Hex SHA-256 of the configured access code, or null when the gate is disabled. */
-export function accessCodeHash(): string | null {
-  const direct = (process.env.ACCESS_CODE_SHA256 || '').trim().toLowerCase();
-  if (/^[0-9a-f]{64}$/.test(direct)) return direct;
-  const plain = process.env.ACCESS_CODE;
-  if (typeof plain === 'string' && plain.length > 0) {
-    return crypto.createHash('sha256').update(plain, 'utf8').digest('hex');
-  }
-  return null;
+const BUILT_IN_ACCESS_HASHES = [
+  '8e1b081748bf1759546c3e735b9ae40e918b1aa5580655e0c85dc67553614d16',
+  'ae93631a3b923316c3e55a42cf59ff50c9046ec771cd3879c2c1320574548e70',
+];
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-export function accessGateEnabled(): boolean {
-  return accessCodeHash() !== null;
+/** Accepted code hashes: the built-in code plus an optional code from the environment. */
+export function accessCodeHashes(): string[] {
+  const hashes = new Set<string>(BUILT_IN_ACCESS_HASHES);
+  const direct = (process.env.ACCESS_CODE_SHA256 || '').trim().toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(direct)) {
+    hashes.add(direct);
+  } else {
+    const plain = (process.env.ACCESS_CODE || '').trim();
+    if (plain.length > 0) hashes.add(sha256Hex(plain));
+  }
+  return Array.from(hashes).sort();
 }
 
 function safeEqualHex(a: string, b: string): boolean {
@@ -34,11 +43,10 @@ function safeEqualHex(a: string, b: string): boolean {
   return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 
-/** Signed cookie value: HMAC of the code hash, so changing the code invalidates old cookies. */
-export function accessCookieValue(): string | null {
-  const hash = accessCodeHash();
-  if (!hash) return null;
-  return crypto.createHmac('sha256', appSecret()).update(`avel-access:v1:${hash}`).digest('hex');
+/** Signed cookie value: HMAC of the accepted code hashes, so a code change invalidates old cookies. */
+export function accessCookieValue(): string {
+  const gate = sha256Hex(accessCodeHashes().join(':'));
+  return crypto.createHmac('sha256', appSecret()).update(`avel-access:v2:${gate}`).digest('hex');
 }
 
 export function accessCookieMaxAge(): number {
@@ -55,17 +63,19 @@ export function accessCookieFlags(req: Request) {
 
 /** Check a submitted access code without leaking timing information. */
 export function verifyAccessCode(input: unknown): boolean {
-  const hash = accessCodeHash();
-  if (!hash) return true;
-  if (typeof input !== 'string' || input.length === 0 || input.length > 500) return false;
-  const given = crypto.createHash('sha256').update(input, 'utf8').digest('hex');
-  return safeEqualHex(given, hash);
+  if (typeof input !== 'string') return false;
+  const candidate = input.trim();
+  if (candidate.length === 0 || candidate.length > 500) return false;
+  const given = sha256Hex(candidate);
+  let matched = false;
+  for (const hash of accessCodeHashes()) {
+    if (safeEqualHex(given, hash)) matched = true;
+  }
+  return matched;
 }
 
-/** True when the visitor already entered the code, or when the gate is disabled. */
+/** True when the visitor already entered an accepted code. */
 export function hasAccessCookie(value: string | undefined | null): boolean {
-  const expected = accessCookieValue();
-  if (!expected) return true;
   if (!value) return false;
-  return safeEqualHex(value, expected);
+  return safeEqualHex(value, accessCookieValue());
 }

@@ -21,13 +21,12 @@ APP_SECRET=PUT_A_LONG_RANDOM_SECRET_HERE
 DATA_DIR=/app/storage/data
 UPLOAD_DIR=/app/storage/uploads
 PORT=3000
-ACCESS_CODE=PUT_YOUR_ACCESS_CODE_HERE
 APP_URL=https://YOUR_DOMAIN_UP_RAILWAY_APP
 ```
 
 - `APP_SECRET`: at least 32 random characters. On your computer run `openssl rand -base64 48` and paste the result. Keep a copy in a password manager; stored AI keys are encrypted with it.
 - `RAILWAY_RUN_UID=0`: Railway volumes are owned by root. Without this value the non-root container cannot write to the volume.
-- `ACCESS_CODE`: your access code for the one-time gate. Every user types it once per browser. Leave it out to turn the gate off.
+- The access gate is always on; the built-in code works without extra variables. Optionally add `ACCESS_CODE` or `ACCESS_CODE_SHA256` to accept one extra code. These values cannot turn the gate off or remove the built-in code.
 - `APP_URL`: set this after step 4, when you know the generated domain.
 
 ## 3. Add the volume
@@ -49,7 +48,7 @@ The free plan gives 0.5 GB. The embedded Postgres database lives in `/app/storag
 
 ## 5. Check
 
-1. Open the domain. You should see **Enter the access code** (if `ACCESS_CODE` is set). Enter the code one time.
+1. Open the domain. You should see **Enter the access code**. Enter the code one time; the browser remembers it for one year.
 2. Finish the onboarding wizard: owner account, workspace, AI provider and model routes.
 3. Check `https://YOUR_DOMAIN/api/health` → `{"status":"ok","db":"embedded-postgres","worker":true,...}`.
 
@@ -64,5 +63,5 @@ The free plan gives 0.5 GB. The embedded Postgres database lives in `/app/storag
   - Build fails: open the deploy logs. The same build passes locally with `npm run build` on Node 22.
   - 502 "Application failed to respond": make sure `PORT=3000` is set and the public domain target port is `3000`.
   - "Permission denied" or database errors on start: check `RAILWAY_RUN_UID=0` and that the volume is mounted at `/app/storage`.
-  - Forgot the access code: change `ACCESS_CODE` in Variables. Old cookies stop working; enter the new code once.
+  - Forgot an extra access code: the built-in code always works. Adding or changing `ACCESS_CODE` / `ACCESS_CODE_SHA256` in Variables signs everyone out once; enter an accepted code again.
   - Want a custom domain: Settings → Networking → Custom Domain, then update `APP_URL` to `https://your-domain`.

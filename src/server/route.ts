@@ -1,19 +1,29 @@
 import { NextRequest } from 'next/server';
 import { getAuth, requireMinRole, type AuthContext } from './auth';
 import { ApiError, assertSameOrigin, errorResponse, unauthorized } from './http';
+import { ACCESS_COOKIE, hasAccessCookie } from './access';
 import type { Role } from '@/lib/types';
 import { ensureWorker } from './ensure-worker';
 
 type RouteCtx<P> = { params: Promise<P> };
 
-/** Public route wrapper: same-origin check for mutations and consistent error JSON. */
+/** Defence in depth: the middleware also checks the access cookie before requests reach here. */
+function assertAccess(req: NextRequest): void {
+  if (!hasAccessCookie(req.cookies.get(ACCESS_COOKIE)?.value)) {
+    throw new ApiError(401, 'Enter the access code to use this installation.', 'access_required');
+  }
+}
+
+/** Public route wrapper: same-origin check for mutations, access gate and consistent error JSON. */
 export function route<P = Record<string, string>>(
-  handler: (req: NextRequest, params: P) => Promise<Response>
+  handler: (req: NextRequest, params: P) => Promise<Response>,
+  opts: { publicAccess?: boolean } = {}
 ): (req: NextRequest, ctx: RouteCtx<P>) => Promise<Response> {
   return async (req, ctx) => {
     try {
-      ensureWorker();
+      if (!opts.publicAccess) assertAccess(req);
       assertSameOrigin(req);
+      ensureWorker();
       const params = ctx?.params ? await ctx.params : ({} as P);
       return await handler(req, params);
     } catch (err) {
@@ -22,15 +32,16 @@ export function route<P = Record<string, string>>(
   };
 }
 
-/** Authenticated route wrapper. Enforces session, optional minimum role and same-origin. */
+/** Authenticated route wrapper. Enforces session, access gate, optional minimum role and same-origin. */
 export function authed<P = Record<string, string>>(
   handler: (req: NextRequest, auth: AuthContext, params: P) => Promise<Response>,
   opts: { role?: Role } = {}
 ): (req: NextRequest, ctx: RouteCtx<P>) => Promise<Response> {
   return async (req, ctx) => {
     try {
-      ensureWorker();
+      assertAccess(req);
       assertSameOrigin(req);
+      ensureWorker();
       const auth = await getAuth();
       if (!auth) throw unauthorized();
       if (opts.role) requireMinRole(auth, opts.role);

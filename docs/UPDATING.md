@@ -32,4 +32,4 @@ The entrypoint runs `scripts/migrate.ts` before starting the server. If the new 
 - Never change `APP_SECRET` during an upgrade. Stored provider and integration keys are encrypted with it.
 - The embedded database lives in `DATA_DIR/pgdata`; it is upgraded by the application on start. Take a backup before upgrading.
 - Check `GET /api/health` after the restart. `version` shows the running release.
-- If you use `ACCESS_CODE`, changing its value logs every visitor out of the gate once (each person enters the new code one time).
+- The access gate is always on. Adding, changing or removing `ACCESS_CODE` / `ACCESS_CODE_SHA256` logs every visitor out of the gate once (each person enters an accepted code one time). Changing the built-in hashes in `src/server/access.ts` does the same.

@@ -97,11 +97,16 @@ export function errorResponse(err: unknown): NextResponse {
 
 export function clientIp(req: Request): string {
   const h = req.headers;
-  return (
-    h.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    h.get('x-real-ip') ||
-    'local'
-  );
+  // Trust the proxy-set single-value header first, then the last forwarded hop. Client-supplied
+  // leading values in X-Forwarded-For must not let one visitor pick a new rate-limit bucket.
+  const real = (h.get('x-real-ip') || '').trim();
+  if (real) return real.slice(0, 64);
+  const forwarded = h.get('x-forwarded-for');
+  if (forwarded) {
+    const hops = forwarded.split(',').map((part) => part.trim()).filter(Boolean);
+    if (hops.length) return hops[hops.length - 1].slice(0, 64);
+  }
+  return 'local';
 }
 
 /** Basic same-origin check for mutating requests (defence in depth on top of SameSite cookies). */

@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { Brand } from '@/components/Brand';
-import { ACCESS_COOKIE, accessGateEnabled, hasAccessCookie } from '@/server/access';
+import { ACCESS_COOKIE, hasAccessCookie } from '@/server/access';
 import { AccessForm } from './AccessForm';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +25,6 @@ export default async function AccessPage({
 }) {
   const sp = await searchParams;
   const nextPath = safeNext(sp.next);
-  if (!accessGateEnabled()) redirect(nextPath);
   const jar = await cookies();
   if (hasAccessCookie(jar.get(ACCESS_COOKIE)?.value)) redirect(nextPath);
 
