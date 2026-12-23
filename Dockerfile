@@ -35,6 +35,7 @@ COPY --from=builder /app/tsconfig.json ./tsconfig.json
 COPY --from=builder /app/migrations ./migrations
 COPY --from=builder /app/scripts/migrate.ts ./scripts/migrate.ts
 COPY --from=builder /app/src ./src
+COPY --from=builder /app/site ./site
 COPY docker/entrypoint.sh /usr/local/bin/avel-entrypoint
 
 RUN chmod +x /usr/local/bin/avel-entrypoint \

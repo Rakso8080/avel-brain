@@ -14,6 +14,7 @@ export const metadata = {
 function safeNext(value: string | string[] | undefined): string {
   const raw = Array.isArray(value) ? value[0] : value;
   if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/access')) return '/';
+  if (/[\\\u0000-\u001f\u007f]/.test(raw)) return '/';
   return raw;
 }
 

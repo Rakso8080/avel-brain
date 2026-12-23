@@ -1,15 +1,15 @@
 {
   "name": "AVEL BRAIN — Local Edition",
   "short_name": "AVEL BRAIN",
-  "description": "A private AI business workspace in your browser: ideas, projects, notes, chat, analytics and simulations. No server and no database.",
-  "start_url": "./",
-  "scope": "./",
+  "description": "A private AI business workspace in your browser, protected by a server-side access code: ideas, projects, notes, chat, analytics and simulations. Data stays in your browser.",
+  "start_url": "/local",
+  "scope": "/local",
   "display": "standalone",
   "background_color": "#05070b",
   "theme_color": "#05070b",
   "icons": [
     {
-      "src": "icon.svg",
+      "src": "/local/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"

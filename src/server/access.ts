@@ -45,6 +45,14 @@ export function accessCookieMaxAge(): number {
   return ACCESS_DAYS * 24 * 3600;
 }
 
+/** Cookie flags shared by the access set and clear endpoints. */
+export function accessCookieFlags(req: Request) {
+  const appUrl = process.env.APP_URL || '';
+  const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const secure = process.env.COOKIE_SECURE === 'false' ? false : appUrl.startsWith('https://') || proto === 'https';
+  return { httpOnly: true, sameSite: 'lax' as const, secure, path: '/' };
+}
+
 /** Check a submitted access code without leaking timing information. */
 export function verifyAccessCode(input: unknown): boolean {
   const hash = accessCodeHash();

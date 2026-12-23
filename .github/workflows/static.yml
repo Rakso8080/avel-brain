@@ -1,5 +1,7 @@
-# Simple workflow for deploying static content to GitHub Pages
-name: Deploy static content to Pages
+# Publishes only the notice page (and old service-worker cleanup) to GitHub Pages.
+# The local edition app itself is served by the Next.js server at /local behind
+# the access-code gate.
+name: Publish Pages notice
 
 on:
   # Runs on pushes targeting the default branch
@@ -36,8 +38,9 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload the static local edition (browser-only app, no server)
-          path: './site'
+          # Publish only a notice page. The app lives in ./site and is served by
+          # the Next.js server at /local behind the server-side access gate.
+          path: './github-pages'
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

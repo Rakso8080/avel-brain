@@ -8,7 +8,12 @@ import { ACCESS_COOKIE, accessGateEnabled, hasAccessCookie } from '@/server/acce
 export function middleware(req: NextRequest) {
   if (!accessGateEnabled()) return NextResponse.next();
   const { pathname, search } = req.nextUrl;
-  if (pathname === '/access' || pathname === '/api/access' || pathname === '/api/health') {
+  if (
+    pathname === '/access' ||
+    pathname === '/api/access' ||
+    pathname === '/api/access/lock' ||
+    pathname === '/api/health'
+  ) {
     return NextResponse.next();
   }
   if (hasAccessCookie(req.cookies.get(ACCESS_COOKIE)?.value)) {

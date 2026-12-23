@@ -18,7 +18,7 @@ npm run build
 npm start
 ```
 
-Open `APP_URL`, finish the onboarding wizard, then invite your team from Settings → Permissions.
+Open `APP_URL`, finish the onboarding wizard, then invite your team from Settings → Permissions. The browser-only local edition is at `/local` on the same server, behind the access gate when the gate is on.
 
 Data locations: `.data/pgdata` (database, including `dev-secret` when `APP_SECRET` is absent in dev) and `uploads/` (documents). Back both up.
 
@@ -69,7 +69,7 @@ For your own reverse proxy (Nginx, Traefik), forward to the app port and pass `H
 ## First run
 
 1. Open the app → **Welcome to your new Business Brain.** Create the owner account (password ≥ 10 characters) and workspace.
-2. If the access gate is on, enter the access code first; you do that one time per browser.
+2. If the access gate is on, enter the access code first; you do that one time per browser. The same entry covers the local edition at `/local`.
 3. Connect at least one AI provider. The wizard tests the connection for real before saving it, then lists the models.
 4. Pick a model for each role (brain, reasoning, research, fast, documents, agents). Add embeddings if you want semantic search.
 5. Finish onboarding. Invite people from Settings → Permissions and connect SMTP / search keys in Settings → Integrations when needed.

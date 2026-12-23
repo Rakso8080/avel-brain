@@ -1,18 +1,17 @@
 /* AVEL BRAIN — Local Edition service worker.
- * Caches the app shell so the workspace can open without a network.
- * AI provider requests and other cross-origin calls are never cached.
+ * The access code is checked by the server before any page loads, so this
+ * worker never handles pages, API calls or the access gate. It caches static
+ * app files after an authorised load to make the app faster.
  * When site files change, bump CACHE and the ?v= entries in CORE together
  * with the asset links in index.html.
  */
-const CACHE = 'avel-brain-v12';
+const CACHE = 'avel-brain-v13';
 const CORE = [
-  './',
-  './index.html',
-  './styles.css?v=12',
-  './visuals.js?v=12',
-  './app.js?v=12',
-  './manifest.webmanifest',
-  './icon.svg',
+  '/local/styles.css?v=13',
+  '/local/visuals.js?v=13',
+  '/local/app.js?v=13',
+  '/local/manifest.webmanifest',
+  '/local/icon.svg',
 ];
 
 self.addEventListener('install', (event) => {
@@ -38,26 +37,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req, { cache: 'no-store' })
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches
-              .open(CACHE)
-              .then((cache) => cache.put('./index.html', copy))
-              .catch(() => {});
-          }
-          return res;
-        })
-        .catch(() =>
-          caches.match('./index.html').then((hit) => hit || new Response('Offline', { status: 503, headers: { 'content-type': 'text/plain' } }))
-        )
-    );
-    return;
-  }
+  // Pages, API calls and the gate always go to the server.
+  if (req.mode === 'navigate' || url.pathname.startsWith('/api/') || url.pathname === '/access') return;
 
   event.respondWith(
     caches.match(req).then((hit) => {

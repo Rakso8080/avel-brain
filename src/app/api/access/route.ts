@@ -5,6 +5,7 @@ import { ok, parseBody, ApiError } from '@/server/http';
 import { rateLimit } from '@/server/rate-limit';
 import {
   ACCESS_COOKIE,
+  accessCookieFlags,
   accessCookieMaxAge,
   accessCookieValue,
   accessGateEnabled,
@@ -32,15 +33,6 @@ export const POST = route(async (req) => {
   const value = accessCookieValue();
   if (!value) return ok({ ok: true, enabled: false });
   const jar = await cookies();
-  const appUrl = process.env.APP_URL || '';
-  const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
-  const secure = process.env.COOKIE_SECURE === 'false' ? false : appUrl.startsWith('https://') || proto === 'https';
-  jar.set(ACCESS_COOKIE, value, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure,
-    path: '/',
-    maxAge: accessCookieMaxAge(),
-  });
+  jar.set(ACCESS_COOKIE, value, { ...accessCookieFlags(req), maxAge: accessCookieMaxAge() });
   return ok({ ok: true, enabled: true });
 });
