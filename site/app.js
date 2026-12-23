@@ -383,10 +383,10 @@
       return '0';
     }
   }
-  function logActivity(action, summary) {
+  function logActivity(action, summary, ref) {
     state.activity.unshift({ id: uid(), action, summary, at: now() });
     state.activity = state.activity.slice(0, 200);
-    if (window.AvelViz) window.AvelViz.emit({ action, summary });
+    if (window.AvelViz) window.AvelViz.emit({ action, summary, ref: ref ? String(ref) : '' });
   }
 
   const locale = () => (state.workspace.language === 'nb' ? 'nb-NO' : 'en-US');
@@ -1636,6 +1636,24 @@
     if (window.AvelViz) return window.AvelViz.kindColor(kind);
     return ({ idea: '#8fd6ff', project: '#96a9ff', note: '#67f0d0', concept: '#ffce7a', worker: '#7fb6ff', provider: '#9fe9c9', hub: '#ffffff' })[kind] || '#8fd6ff';
   }
+  let vizLoad = null;
+  function loadViz() {
+    if (window.AvelViz) return Promise.resolve(window.AvelViz);
+    if (!vizLoad) {
+      vizLoad = new Promise((resolve) => {
+        const s = document.createElement('script');
+        s.src = 'visuals.js?v=8';
+        s.async = true;
+        s.onload = () => resolve(window.AvelViz || null);
+        s.onerror = () => {
+          vizLoad = null;
+          resolve(null);
+        };
+        document.head.appendChild(s);
+      });
+    }
+    return vizLoad;
+  }
 
   function commandState() {
     const s = state;
@@ -1828,7 +1846,7 @@
       <section class="kpi-strip" aria-label="Business overview">
         <div class="glass metric"><div class="ring" style="${ringStyle(ideaPct)}"><b>${ideaPct}%</b></div><div class="metric-body"><div class="k">Ideas</div><div class="v">${s.ideas.length}</div><div class="s">${cs.analyzed.length} analyzed · ${ideaPct}% coverage</div></div></div>
         <div class="glass metric"><div class="ring" style="${ringStyle(ts.pct, '#8fd2ff')}"><b>${ts.total ? ts.pct + '%' : '—'}</b></div><div class="metric-body"><div class="k">Execution</div><div class="v">${ts.total ? ts.pct + '%' : '—'}</div><div class="s">${ts.done}/${ts.total} tasks done · ${ts.open} open</div></div></div>
-        <div class="glass metric"><div class="ring" style="${ringStyle(notePct, '#67f0d0')}"><b>${notePct}%</b></div><div class="metric-body"><div class="k">Knowledge</div><div class="v">${s.notes.length}</div><div class="s">${linkedNotes} of ${s.notes.length} notes share words with ideas</div></div></div>
+        <div class="glass metric"><div class="ring" style="${ringStyle(notePct, '#67f0d0')}"><b>${notePct}%</b></div><div class="metric-body"><div class="k">Knowledge</div><div class="v">${s.notes.length}</div><div class="s">${linkedNotes} of ${s.notes.length} notes share words with ideas or projects</div></div></div>
         <div class="glass metric"><div class="metric-orb" aria-hidden="true">${svgIcon('spark', 18)}</div><div class="metric-body"><div class="k">AI requests</div><div class="v">${num(s.usage.requests)}</div><div class="s">${num(tokens)} tokens · ${esc(aiStatusLabel())}</div></div></div>
       </section>
       <div class="cmd-grid">
@@ -1849,7 +1867,7 @@
           <div class="section-title">Recent knowledge</div>
           <div class="glass card" style="margin-bottom:14px">${recentNotes.length ? recentNotes.map((n) => `<button type="button" class="insp-link" data-open-note="${esc(n.id)}" style="margin-bottom:7px"><span style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${esc(n.title)}</span><span>${esc(relTime(n.updatedAt || n.createdAt))}</span></button>`).join('') : `<div class="hint">No notes yet. Save customer notes, market facts or decisions so the Brain can use them as context. <a href="#/knowledge" class="link-btn">Add note →</a></div>`}</div>
           <div class="section-title">Quick actions</div>
-          <div class="glass card"><div class="quick-actions"><a class="btn btn-sm" href="#/ideas">${svgIcon('plus', 14)} New idea</a><a class="btn btn-sm" href="#/projects">${svgIcon('folder', 14)} Projects</a><a class="btn btn-sm" href="#/knowledge">${svgIcon('book', 14)} Add note</a><a class="btn btn-sm" href="#/analytics">${svgIcon('pulse', 14)} Analytics</a></div><p class="tip-line">Tip: press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> to search ideas, projects, notes and actions from anywhere.</p></div>
+          <div class="glass card"><div class="quick-actions"><a class="btn btn-sm" href="#/ideas">${svgIcon('plus', 14)} New idea</a><a class="btn btn-sm" href="#/projects">${svgIcon('folder', 14)} Projects</a><a class="btn btn-sm" href="#/knowledge">${svgIcon('book', 14)} Add note</a><a class="btn btn-sm" href="#/analytics">${svgIcon('pulse', 14)} Analytics</a></div><p class="tip-line">Tip: press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> to search ideas, projects, notes and actions from anywhere.</p><p class="tip-line">Scope: this local edition stores ideas, projects, tasks, notes, AI analyses and chat. It does not track revenue, expenses, live market research or formal decisions. Use the Simulator for financial scenarios and keep decisions as notes.</p></div>
         </div>
       </div>`;
 
@@ -1901,7 +1919,14 @@
       }
       inspEl.innerHTML = `<span class="insp-kicker">${esc(kicker)}</span><div class="insp-title">${esc(title)}</div><div class="insp-meta">${meta}</div><p class="insp-sub">${esc(text)}</p>${rel.length ? `<div class="insp-sep"></div><span class="insp-kicker">Connected by shared words</span><div class="insp-list">${rel.map((r) => `<button type="button" class="insp-link" data-brain-node="${esc(r.id)}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.label)}</span><span>${esc(r.kind)}</span></button>`).join('')}</div>` : ''}<div class="insp-actions">${action}</div>`;
     }
-    const brain = window.AvelViz ? window.AvelViz.mountBrain($('#dream-brain', main), { nodes: brainSnap.nodes, links: brainSnap.links, onSelect: (node) => drawInspector(node) }) : null;
+    let brain = null;
+    const startBrain = () => {
+      const el = $('#dream-brain', main);
+      if (!el || brain || !window.AvelViz || !document.body.contains(main)) return;
+      brain = window.AvelViz.mountBrain(el, { nodes: brainSnap.nodes, links: brainSnap.links, onSelect: (node) => drawInspector(node) });
+    };
+    if (window.AvelViz) startBrain();
+    else loadViz().then(startBrain);
     function selectBrainNode(id, face) {
       const n = nodeById(id);
       if (!n) return;
@@ -2042,7 +2067,7 @@
       target.studio.unshift({ id: uid(), kind, content: res.text, model: res.model, at: now() });
       target.studio = target.studio.slice(0, 12);
       target.updatedAt = now();
-      logActivity('idea.studio', `${meta.label} result saved for idea: ${target.name}`);
+      logActivity('idea.studio', `${meta.label} result saved for idea: ${target.name}`, ideaId);
       if (!save(snap)) {
         refresh();
         if (openHere()) rerender();
@@ -2081,17 +2106,18 @@
       return;
     }
     const snap = JSON.stringify(state);
-    state.projects.unshift({
+    const newProject = {
       id: uid(),
       name: target.name.slice(0, 150),
       description: [target.description, target.solution ? 'Solution: ' + target.solution : ''].filter(Boolean).join('\n\n').slice(0, 3900),
       targetDate: '',
       ideaId: target.id,
       createdAt: now(),
-    });
+    };
+    state.projects.unshift(newProject);
     if (['seed', 'exploring', 'validated'].includes(target.status || 'seed')) target.status = 'building';
     target.updatedAt = now();
-    logActivity('project.created', `Project created from idea: ${target.name}`);
+    logActivity('project.created', `Project created from idea: ${target.name}`, newProject.id);
     if (!save(snap)) return;
     closeModal();
     go('projects');
@@ -2144,7 +2170,7 @@
         $('#combine-save').addEventListener('click', () => {
           if (!combined) return;
           const snap = JSON.stringify(state);
-          state.ideas.unshift({
+          const createdIdea = {
             id: uid(),
             name: `${combined.a.name} × ${combined.b.name}`.slice(0, 150),
             category: 'Combined',
@@ -2159,8 +2185,9 @@
             combinedFrom: [combined.a.id, combined.b.id],
             createdAt: now(),
             updatedAt: now(),
-          });
-          logActivity('idea.combined', `Ideas combined: ${combined.a.name} + ${combined.b.name}`);
+          };
+          state.ideas.unshift(createdIdea);
+          logActivity('idea.combined', `Ideas combined: ${combined.a.name} + ${combined.b.name}`, createdIdea.id);
           if (!save(snap)) {
             done();
             return;
@@ -2433,6 +2460,10 @@
     };
     function syncUniverse() {
       refreshCatOptions();
+      if (!state.ideas.length && !state.projects.length && !state.notes.length) {
+        mountUniverse();
+        return;
+      }
       if (!graph) {
         updateCount();
         return;
@@ -2470,18 +2501,29 @@
         <aside class="universe-side"><div id="universe-inspect" aria-live="polite"></div><div class="side-sep"></div><span class="insp-kicker">All nodes</span><div id="universe-nodes" class="universe-nodes"></div></aside>
       </div>`;
       snap = universeData();
-      graph = window.AvelViz
-        ? window.AvelViz.mountGraph($('#idea-graph', root), {
-            data: snap,
-            ariaLabel: 'Idea Universe: 3D map of ideas, projects and notes',
-            zoom: 1.28,
-            onSelect: (n) => {
-              selectedId = n ? n.id : '';
-              drawUniverseSide(n || null);
-            },
-            onOpen: (n) => openNode(n),
-          })
-        : null;
+      const startGraph = () => {
+        const el = $('#idea-graph', root);
+        if (!el || graph || !window.AvelViz || !document.body.contains(root)) return;
+        snap = universeData();
+        graph = window.AvelViz.mountGraph(el, {
+          data: snap,
+          ariaLabel: 'Idea Universe: 3D map of ideas, projects and notes',
+          zoom: 1.28,
+          onSelect: (n) => {
+            selectedId = n ? n.id : '';
+            drawUniverseSide(n || null);
+          },
+          onOpen: (n) => openNode(n),
+        });
+        if (selectedId && !snap.nodes.some((n) => n.id === selectedId)) selectedId = '';
+        graph.select(selectedId);
+        drawUniverseSide(selectedId ? snap.nodes.find((n) => n.id === selectedId) || null : null);
+        updateNodesList();
+      };
+      if (window.AvelViz) startGraph();
+      else loadViz().then(() => {
+        if (ideasView === 'universe' && document.body.contains(root)) startGraph();
+      });
       $$('[data-idea-zoom]', root).forEach((b) =>
         b.addEventListener('click', () => {
           if (!graph) return;
@@ -2637,10 +2679,11 @@
       const snap = JSON.stringify(state);
       if (cur) {
         Object.assign(cur, data, { updatedAt: now() });
-        logActivity('idea.updated', `Idea updated: ${name}`);
+        logActivity('idea.updated', `Idea updated: ${name}`, cur.id);
       } else {
-        state.ideas.unshift({ id: uid(), ...data, analysis: null, createdAt: now(), updatedAt: now() });
-        logActivity('idea.created', `Idea created: ${name}`);
+        const created = { id: uid(), ...data, analysis: null, createdAt: now(), updatedAt: now() };
+        state.ideas.unshift(created);
+        logActivity('idea.created', `Idea created: ${name}`, created.id);
       }
       if (!save(snap)) return;
       closeModal();
@@ -2690,7 +2733,7 @@
           const snap = JSON.stringify(state);
           cur.studio = (cur.studio || []).filter((o) => o.id !== b.dataset.studioDel);
           cur.updatedAt = now();
-          logActivity('idea.studio', `Studio result removed for idea: ${cur.name}`);
+          logActivity('idea.studio', `Studio result removed for idea: ${cur.name}`, cur.id);
           if (!save(snap)) {
             refresh();
             if ($('#modal-root').dataset.ideaId === id) render();
@@ -2718,7 +2761,7 @@
         confirmModal('Delete this idea?', `“${cur.name}” will be removed from this browser.`, () => {
           const snap = JSON.stringify(state);
           state.ideas = state.ideas.filter((i) => i.id !== id);
-          logActivity('idea.deleted', `Idea deleted: ${cur.name}`);
+          logActivity('idea.deleted', `Idea deleted: ${cur.name}`, cur.id);
           if (!save(snap)) {
             closeModal();
             refresh();
@@ -2793,7 +2836,7 @@
             analyzed_at: now(),
           };
           target.updatedAt = now();
-          logActivity('idea.analyzed', `Idea analyzed: ${target.name} (${overall}/10)`);
+          logActivity('idea.analyzed', `Idea analyzed: ${target.name} (${overall}/10)`, target.id);
           if (!save(snap)) {
             refresh();
             if ($('#modal-root').dataset.ideaId === id) render();
@@ -2863,7 +2906,7 @@
       if (!title) return;
       const snap = JSON.stringify(state);
       state.tasks.push({ id: uid(), projectId: f.dataset.addTask, title, done: false, createdAt: now() });
-      logActivity('task.created', `Task added: ${title}`);
+      logActivity('task.created', `Task added: ${title}`, f.dataset.addTask);
       if (!save(snap)) {
         draw();
         return;
@@ -2877,7 +2920,7 @@
       if (!t) return;
       const snap = JSON.stringify(state);
       t.done = cb.checked;
-      logActivity('task.updated', `Task ${cb.checked ? 'completed' : 'reopened'}: ${t.title}`);
+      logActivity('task.updated', `Task ${cb.checked ? 'completed' : 'reopened'}: ${t.title}`, t.projectId);
       if (!save(snap)) {
         draw();
         return;
@@ -2895,7 +2938,7 @@
         const t = state.tasks.find((x) => x.id === delT.dataset.delTask);
         const snap = JSON.stringify(state);
         state.tasks = state.tasks.filter((x) => x.id !== delT.dataset.delTask);
-        if (t) logActivity('task.deleted', `Task deleted: ${t.title}`);
+        if (t) logActivity('task.deleted', `Task deleted: ${t.title}`, t.projectId);
         if (!save(snap)) {
           draw();
           return;
@@ -2911,7 +2954,7 @@
           const snap = JSON.stringify(state);
           state.projects = state.projects.filter((x) => x.id !== p.id);
           state.tasks = state.tasks.filter((x) => x.projectId !== p.id);
-          logActivity('project.deleted', `Project deleted: ${p.name}`);
+          logActivity('project.deleted', `Project deleted: ${p.name}`, p.id);
           if (!save(snap)) {
             closeModal();
             draw();
@@ -2943,14 +2986,9 @@
       const name = String(fd.get('name') || '').trim();
       if (!name) return;
       const snap = JSON.stringify(state);
-      state.projects.unshift({
-        id: uid(),
-        name,
-        description: String(fd.get('description') || '').trim(),
-        targetDate: String(fd.get('targetDate') || ''),
-        createdAt: now(),
-      });
-      logActivity('project.created', `Project created: ${name}`);
+      const newProject = { id: uid(), name, description: String(fd.get('description') || '').trim(), targetDate: String(fd.get('targetDate') || ''), createdAt: now() };
+      state.projects.unshift(newProject);
+      logActivity('project.created', `Project created: ${name}`, newProject.id);
       if (!save(snap)) return;
       closeModal();
       toast('Project created');
@@ -3015,7 +3053,7 @@
         }
         const snap = JSON.stringify(state);
         for (const t of chosen) state.tasks.push({ id: uid(), projectId: project.id, title: t.title, done: false, createdAt: now() });
-        logActivity('project.planned', `${chosen.length} AI-planned task${chosen.length === 1 ? '' : 's'} added to ${project.name}`);
+        logActivity('project.planned', `${chosen.length} AI-planned task${chosen.length === 1 ? '' : 's'} added to ${project.name}`, project.id);
         if (!save(snap)) {
           done();
           return;
@@ -3095,7 +3133,7 @@
           <div id="knowledge-graph" class="kg-graph"></div>
           <div class="kg-hint">Drag to rotate · Click, then scroll to zoom · Double-click to open · Links = shared words or project links</div>
         </div>
-        <aside class="kg-side"><div id="kg-inspect" aria-live="polite"></div></aside>
+        <aside class="kg-side"><div id="kg-inspect" aria-live="polite"></div><div class="side-sep"></div><span class="insp-kicker">Nodes</span><div id="kg-nodes" class="universe-nodes"></div></aside>
       </div>
       <div class="toolbar"><input class="input" id="notes-search" placeholder="Search notes…" value="${esc(notesQuery)}" aria-label="Search notes"><span class="chip" id="notes-count-chip">${state.notes.length} note${state.notes.length === 1 ? '' : 's'}</span><span class="chip amber">Storage used ${esc(storageKb())} KB</span><button class="btn btn-sm" id="kg-toggle" type="button" aria-pressed="${kgOpen}">${svgIcon('orbit', 13)} <span>${kgOpen ? 'Hide map' : 'Show map'}</span></button></div>
       <div id="notes-list"></div>`;
@@ -3117,6 +3155,7 @@
     const drawKg = (node) => {
       const box = $('#kg-inspect', main);
       if (!box || !kgSnap) return;
+      updateKgList();
       if (!node) {
         const linked = notesLinkedCount();
         box.innerHTML = `<span class="insp-kicker">Knowledge network</span><div class="insp-title">How your knowledge connects</div><p class="insp-sub">Each note, idea and project is a node. Links show project links and shared words (2 or more) between notes and ideas or projects. Select a node to inspect it, or double-click to open it.</p><div class="insp-meta"><span class="chip cyan">${state.notes.length} notes</span><span class="chip blue">${state.ideas.length} ideas</span><span class="chip violet">${state.projects.length} projects</span></div><div class="hint" style="margin-top:10px">${state.notes.length ? `${linked} of ${state.notes.length} notes share words with an idea or project.` : 'Add notes so the Brain can use your business knowledge as context.'}</div>`;
@@ -3137,6 +3176,21 @@
       const action = `<button type="button" class="btn btn-primary btn-sm" data-kg-open="${esc(node.id)}">Open ${node.kind === 'note' ? 'note' : node.kind === 'idea' ? 'idea' : 'project'}</button>`;
       box.innerHTML = `<span class="insp-kicker">${esc(kicker)}</span><div class="insp-title">${esc(title)}</div><p class="insp-sub">${esc(snippet)}</p>${rel.length ? `<div class="insp-sep"></div><span class="insp-kicker">Connections (${rel.length})</span><div class="insp-list">${rel.slice(0, 6).map((n) => `<button type="button" class="insp-link" data-kg-node="${esc(n.id)}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${esc(n.title)}</span><span>${esc(n.kind)}</span></button>`).join('')}</div>` : ''}<div class="insp-actions">${action}</div>`;
     };
+    const updateKgList = () => {
+      const el = $('#kg-nodes', main);
+      if (!el) return;
+      if (!kgSnap) {
+        el.innerHTML = '';
+        return;
+      }
+      const order = { idea: 0, project: 1, note: 2, hub: 3 };
+      const list = kgSnap.nodes.slice().sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9));
+      el.innerHTML =
+        list
+          .slice(0, 40)
+          .map((n) => `<button type="button" class="un-node ${selectedId === n.id ? 'active' : ''}" data-kg-node="${esc(n.id)}"><i style="background:${esc(n.color || vizColor(n.kind))}"></i><span>${esc(n.title || n.refId || n.id)}</span><em>${esc(n.kind)}</em></button>`)
+          .join('') + (list.length > 40 ? `<div class="hint">+ ${list.length - 40} more nodes in the map.</div>` : '');
+    };
     const mountKg = () => {
       const map = $('#knowledge-map', main);
       if (!map) return;
@@ -3148,25 +3202,37 @@
           graph = null;
         }
         kgSnap = null;
+        updateKgList();
         return;
       }
       if (graph && $('#knowledge-graph', main)) return;
       kgSnap = knowledgeData();
-      graph = window.AvelViz
-        ? window.AvelViz.mountGraph($('#knowledge-graph', main), {
-            data: kgSnap,
-            ariaLabel: 'Knowledge network: map of notes, ideas and projects',
-            yaw: -0.3,
-            pitch: 0.34,
-            zoom: 1.28,
-            onSelect: (n) => {
-              selectedId = n ? n.id : '';
-              drawKg(n || null);
-            },
-            onOpen: (n) => openKgNode(n),
-          })
-        : null;
+      const startKg = () => {
+        const el = $('#knowledge-graph', main);
+        if (!el || graph || !window.AvelViz || !document.body.contains(main)) return;
+        if (!kgOpen || !hasData()) return;
+        kgSnap = knowledgeData();
+        graph = window.AvelViz.mountGraph(el, {
+          data: kgSnap,
+          ariaLabel: 'Knowledge network: map of notes, ideas and projects',
+          yaw: -0.3,
+          pitch: 0.34,
+          zoom: 1.28,
+          onSelect: (n) => {
+            selectedId = n ? n.id : '';
+            drawKg(n || null);
+          },
+          onOpen: (n) => openKgNode(n),
+        });
+        if (selectedId && !kgSnap.nodes.some((n) => n.id === selectedId)) selectedId = '';
+        graph.select(selectedId);
+        drawKg(selectedId ? kgSnap.nodes.find((n) => n.id === selectedId) || null : null);
+      };
       drawKg(selectedId ? kgSnap.nodes.find((n) => n.id === selectedId) || null : null);
+      if (window.AvelViz) startKg();
+      else loadViz().then(() => {
+        if (document.body.contains(main)) syncKg();
+      });
     };
     const syncKg = () => {
       const map = $('#knowledge-map', main);
@@ -3304,6 +3370,7 @@
       const snap = JSON.stringify(state);
       let added = 0;
       let skipped = 0;
+      let lastNoteId = '';
       for (const f of batch) {
         if (f.size > 400 * 1024) {
           skipped += 1;
@@ -3316,14 +3383,16 @@
             continue;
           }
           const title = f.name.replace(/\.[^.]+$/, '').slice(0, 120) || 'Untitled note';
-          state.notes.unshift({ id: uid(), title, content: text.slice(0, MAX_NOTE_CHARS), createdAt: now(), updatedAt: now() });
+          const noteId = uid();
+          state.notes.unshift({ id: noteId, title, content: text.slice(0, MAX_NOTE_CHARS), createdAt: now(), updatedAt: now() });
+          lastNoteId = noteId;
           added += 1;
         } catch {
           skipped += 1;
         }
       }
       if (added) {
-        logActivity('note.created', `${added} note${added === 1 ? '' : 's'} added from files`);
+        logActivity('note.created', `${added} note${added === 1 ? '' : 's'} added from files`, lastNoteId);
         if (!save(snap)) {
           done();
           e.target.value = '';
@@ -3354,10 +3423,11 @@
         cur.title = title;
         cur.content = content;
         cur.updatedAt = now();
-        logActivity('note.updated', `Note updated: ${title}`);
+        logActivity('note.updated', `Note updated: ${title}`, cur.id);
       } else {
-        state.notes.unshift({ id: uid(), title, content, createdAt: now(), updatedAt: now() });
-        logActivity('note.created', `Note added: ${title}`);
+        const newNote = { id: uid(), title, content, createdAt: now(), updatedAt: now() };
+        state.notes.unshift(newNote);
+        logActivity('note.created', `Note added: ${title}`, newNote.id);
       }
       if (!save(snap)) return;
       closeModal();
@@ -3385,7 +3455,7 @@
       confirmModal('Delete this note?', `“${n.title}” will be removed from this browser.`, () => {
         const snap = JSON.stringify(state);
         state.notes = state.notes.filter((x) => x.id !== id);
-        logActivity('note.deleted', `Note deleted: ${n.title}`);
+        logActivity('note.deleted', `Note deleted: ${n.title}`, n.id);
         if (!save(snap)) {
           closeModal();
           refresh();
@@ -3709,18 +3779,25 @@
       </div>`;
 
     const insp = $('#activity-inspect', main);
-    const graph = window.AvelViz
-      ? window.AvelViz.mountGraph($('#activity-graph', main), {
-          data: snap,
-          ariaLabel: 'AI Activity Universe: 3D map of workers and their real objects',
-          live: true,
-          yaw: -0.32,
-          pitch: 0.34,
-          zoom: 1.24,
-          onSelect: (n) => drawInsp(n),
-          onOpen: (n) => openInsp(n),
-        })
-      : null;
+    let graph = null;
+    const startActivityGraph = () => {
+      const el = $('#activity-graph', main);
+      if (!el || graph || !window.AvelViz || !document.body.contains(main)) return;
+      graph = window.AvelViz.mountGraph(el, {
+        data: snap,
+        ariaLabel: 'AI Activity Universe: 3D map of workers and their real objects',
+        live: true,
+        yaw: -0.32,
+        pitch: 0.34,
+        zoom: 1.24,
+        onSelect: (n) => drawInsp(n),
+        onOpen: (n) => openInsp(n),
+      });
+    };
+    if (window.AvelViz) startActivityGraph();
+    else loadViz().then(() => {
+      if (document.body.contains(main)) startActivityGraph();
+    });
     const openInsp = (node) => {
       if (!node) return;
       const refresh = () => {
@@ -4089,8 +4166,9 @@
       if (!simResult) return;
       promptModal('Save simulation', 'Name', 'e.g. Base plan 2027', `Simulation ${state.simulations.length + 1}`, (name) => {
         const snap = JSON.stringify(state);
-        state.simulations.unshift({ id: uid(), name, inputs: { ...simInputs }, ideaId: simInputs.ideaId || '', results: simResult, at: now() });
-        logActivity('simulation.saved', `Simulation saved: ${name}`);
+        const newSim = { id: uid(), name, inputs: { ...simInputs }, ideaId: simInputs.ideaId || '', results: simResult, at: now() };
+        state.simulations.unshift(newSim);
+        logActivity('simulation.saved', `Simulation saved: ${name}`, newSim.id);
         if (!save(snap)) {
           closeModal();
           drawSaved();
@@ -4120,7 +4198,7 @@
         confirmModal('Delete this simulation?', `“${s.name}” will be removed from this browser.`, () => {
           const snap = JSON.stringify(state);
           state.simulations = state.simulations.filter((x) => x.id !== s.id);
-          logActivity('simulation.deleted', `Simulation deleted: ${s.name}`);
+          logActivity('simulation.deleted', `Simulation deleted: ${s.name}`, s.id);
           if (!save(snap)) {
             closeModal();
             drawSaved();

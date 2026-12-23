@@ -12,10 +12,24 @@
   const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const force2D = () => /(?:\?|&)nogl=1\b/.test(location.search);
   const controllers = [];
+  let lastEvent = null;
   const FONT = '"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
   function register(c) {
     controllers.push(c);
+    // A view may remount right after a real event (for example the dashboard after a briefing).
+    // Replay that one fresh event so the reaction stays visible instead of dying with the old controller.
+    if (lastEvent && performance.now() - lastEvent.at < 3000 && typeof c.pulse === 'function') {
+      const evt = lastEvent.evt;
+      setTimeout(() => {
+        if (!c.alive) return;
+        try {
+          c.pulse(evt);
+        } catch {
+          /* ignore */
+        }
+      }, 160);
+    }
     return c;
   }
   function unregister(c) {
@@ -33,6 +47,7 @@
   }
   function emit(evt) {
     if (!evt) return;
+    lastEvent = { evt, at: performance.now() };
     for (const c of controllers) {
       if (c.alive && typeof c.pulse === 'function') {
         try {
@@ -688,11 +703,6 @@
       return d;
     }
 
-    function projectNode(id) {
-      const m = C.markers[id];
-      if (!m) return null;
-      return makeProjector(currentVP(), C.w, C.h)(m.pos[0], m.pos[1], m.pos[2]);
-    }
     function pick(x, y) {
       const project = makeProjector(currentVP(), C.w, C.h);
       let best = null;
@@ -727,17 +737,22 @@
     function pulse(evt) {
       if (!C.alive) return;
       const nowSec = (performance.now() - C.t0) / 1000;
-      let nodeId = evt.nodeId && C.markers[evt.nodeId] ? evt.nodeId : '';
-      const action = String(evt.action || '');
-      if (!nodeId) {
-        const pref = action.startsWith('idea')
-          ? 'idea'
+      let nodeId = evt && evt.nodeId && C.markers[evt.nodeId] ? evt.nodeId : '';
+      const action = String((evt && evt.action) || '');
+      const ref = evt && evt.ref ? String(evt.ref) : '';
+      if (!nodeId && ref) {
+        const cands = action.startsWith('idea')
+          ? ['idea:' + ref, 'note:' + ref]
           : action.startsWith('project') || action.startsWith('task')
-            ? 'project'
+            ? ['project:' + ref, 'idea:' + ref]
             : action.startsWith('note')
-              ? 'note'
-              : '';
-        const hit = C.nodes.find((n) => n.kind === pref) || C.nodes[0];
+              ? ['note:' + ref]
+              : ['idea:' + ref, 'project:' + ref, 'note:' + ref];
+        nodeId = cands.find((id) => C.markers[id]) || '';
+      }
+      if (!nodeId) {
+        const pref = action.startsWith('idea') ? 'idea' : action.startsWith('project') || action.startsWith('task') ? 'project' : action.startsWith('note') ? 'note' : '';
+        const hit = pref ? C.nodes.find((n) => n.kind === pref) : null;
         nodeId = hit ? hit.id : '';
       }
       const m = nodeId ? C.markers[nodeId] : null;
@@ -1492,9 +1507,15 @@
     };
     G.pulse = (evt) => {
       if (!G.alive || !G.data.nodes.length) return;
-      let id = evt && evt.nodeId && G.data.nodes.some((n) => n.id === evt.nodeId) ? evt.nodeId : '';
+      const has = (x) => G.data.nodes.some((n) => n.id === x);
+      let id = evt && evt.nodeId && has(evt.nodeId) ? evt.nodeId : '';
+      const action = String((evt && evt.action) || '');
+      const ref = evt && evt.ref ? String(evt.ref) : '';
+      if (!id && ref) {
+        const cands = ['idea:' + ref, 'proj:' + ref, 'project:' + ref, 'note:' + ref, 'w:' + ref, 'prov:' + ref, 'sim:' + ref];
+        id = cands.find((x) => has(x)) || '';
+      }
       if (!id && evt) {
-        const action = String(evt.action || '');
         const kind = action.startsWith('idea')
           ? 'idea'
           : action.startsWith('project') || action.startsWith('task')
@@ -1502,8 +1523,14 @@
             : action.startsWith('note')
               ? 'note'
               : '';
-        const n = G.data.nodes.find((x) => x.kind === kind && !x.dim) || G.data.nodes.find((x) => x.kind !== 'hub');
-        id = n ? n.id : '';
+        if (!kind && (action.startsWith('ai.') || action.startsWith('briefing'))) {
+          const w = 'w:' + (action.startsWith('ai.') ? 'pilot' : 'brain');
+          if (has(w)) id = w;
+        }
+        if (!id && kind) {
+          const n = G.data.nodes.find((x) => x.kind === kind && !x.dim) || G.data.nodes.find((x) => x.kind !== 'hub');
+          id = n ? n.id : '';
+        }
       }
       if (!id) return;
       const t = (performance.now() - G.t0) / 1000;

@@ -4,13 +4,13 @@
  * When site files change, bump CACHE and the ?v= entries in CORE together
  * with the asset links in index.html.
  */
-const CACHE = 'avel-brain-v7';
+const CACHE = 'avel-brain-v8';
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=7',
-  './visuals.js?v=7',
-  './app.js?v=7',
+  './styles.css?v=8',
+  './visuals.js?v=8',
+  './app.js?v=8',
   './manifest.webmanifest',
   './icon.svg',
 ];
