@@ -6,6 +6,8 @@
   'use strict';
 
   const STORAGE_KEY = 'avel-brain-local-v1';
+  const ACCESS_STORAGE_KEY = 'avel-brain-local-access-v1';
+  const ACCESS_HASH = 'ae93631a3b923316c3e55a42cf59ff50c9046ec771cd3879c2c1320574548e70';
   const CURRENCIES = ['USD', 'EUR', 'NOK', 'GBP', 'SEK', 'DKK', 'CAD', 'AUD'];
   const IDEA_STATUSES = [
     ['seed', 'Seed'],
@@ -65,6 +67,95 @@
       : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
   const now = () => new Date().toISOString();
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  function sha256Hex(input) {
+    const bytes = new TextEncoder().encode(String(input));
+    const K = new Uint32Array([
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ]);
+    const h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const len = bytes.length;
+    const total = Math.ceil((len + 9) / 64) * 64;
+    const msg = new Uint8Array(total);
+    msg.set(bytes);
+    msg[len] = 0x80;
+    const view = new DataView(msg.buffer);
+    view.setUint32(total - 8, Math.floor((len * 8) / 0x100000000), false);
+    view.setUint32(total - 4, (len * 8) >>> 0, false);
+    const w = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let [a, b, c, d, e, f, g, hh] = h;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (hh + S1 + ch + K[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        hh = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0;
+      h[4] = (h[4] + e) >>> 0; h[5] = (h[5] + f) >>> 0; h[6] = (h[6] + g) >>> 0; h[7] = (h[7] + hh) >>> 0;
+    }
+    return Array.from(h, (x) => x.toString(16).padStart(8, '0')).join('');
+  }
+  let accessUnlockedSession = false;
+  function isAccessUnlocked() {
+    if (accessUnlockedSession) return true;
+    try {
+      return localStorage.getItem(ACCESS_STORAGE_KEY) === ACCESS_HASH;
+    } catch {
+      return false;
+    }
+  }
+  function unlockAccess() {
+    accessUnlockedSession = true;
+    try {
+      localStorage.setItem(ACCESS_STORAGE_KEY, ACCESS_HASH);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function lockAccess() {
+    accessUnlockedSession = false;
+    try {
+      localStorage.removeItem(ACCESS_STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+  function checkAccessCode(value) {
+    return sha256Hex(String(value || '').trim()) === ACCESS_HASH;
+  }
+  function verifyAccessCodeWithUI(value, errEl, inputEl) {
+    const code = String(value || '').trim();
+    const msg = !code ? 'Enter the access code to continue.' : checkAccessCode(code) ? '' : 'That access code is not correct. Check it and try again.';
+    if (!msg) return true;
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.style.display = '';
+    }
+    if (code) toast(msg, 4000);
+    if (inputEl) {
+      inputEl.focus();
+      if (code) inputEl.select();
+    }
+    return false;
+  }
   function ymd(d) {
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
@@ -97,6 +188,7 @@
     send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     wallet: '<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v10a2 2 0 0 0 2 2h14V9H5a2 2 0 0 1-2-2Z"/><circle cx="16" cy="14" r="1.2"/>',
+    lock: '<path d="M7 11V8a5 5 0 0 1 10 0v3"/><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M12 15v2"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     spark: '<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/>',
     download: '<path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v3h16v-3"/>',
@@ -537,7 +629,8 @@
     lastFocus = null;
     if (wasOpen && pendingStorageRefresh) {
       pendingStorageRefresh = false;
-      if (state.workspace.onboarded) renderShell();
+      if (!isAccessUnlocked()) renderAccessGate();
+      else if (state.workspace.onboarded) renderShell();
       else renderOnboarding();
       toast('Workspace updated from another tab');
     } else if (focusTarget && focusTarget.isConnected) {
@@ -1393,6 +1486,33 @@
 
   /* ───────────────────────────── onboarding ───────────────────────────── */
 
+  function renderAccessGate() {
+    const app = $('#app');
+    const brand = `<div class="brand"><div class="brand-mark">${svgIcon('spark', 19)}</div><div><div class="brand-name">AVEL BRAIN</div><div class="brand-sub">Local Edition</div></div></div>`;
+    app.innerHTML = `<div class="onboard"><div class="onboard-card glass">${brand}
+      <span class="eyebrow">Private access</span>
+      <h1>Enter your access code.</h1>
+      <p class="lead">This workspace is private. Type the access code you received to open it. Each browser asks once, then remembers your entry.</p>
+      <form id="access-form" novalidate>
+        <label class="field"><span class="lbl">Access code</span><input class="input" type="password" name="code" required maxlength="200" autocomplete="off" spellcheck="false" placeholder="Enter your access code"><span class="hint">The code is checked in this browser and is not sent anywhere.</span></label>
+        <div class="note err" id="access-err" role="alert" style="display:none;margin-bottom:12px"></div>
+        <div class="actions"><button class="btn btn-primary" type="submit">Unlock workspace</button></div>
+      </form>
+      <p class="hint" style="margin-top:16px">No code? Ask the owner of this workspace.</p>
+    </div></div>`;
+    const form = $('#access-form');
+    const input = form.querySelector('input[name="code"]');
+    const errEl = $('#access-err');
+    input.focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!verifyAccessCodeWithUI(input.value, errEl, input)) return;
+      const stored = unlockAccess();
+      renderRoute();
+      toast(stored ? 'Access granted' : 'Access granted for this tab');
+    });
+  }
+
   let onboardStep = 1;
   const onboardDraft = { owner: '', workspace: '', language: 'en', currency: 'USD' };
 
@@ -1403,10 +1523,12 @@
       app.innerHTML = `<div class="onboard"><div class="onboard-card glass">${brand}<div class="steps"><i class="on"></i><i></i></div>
         <span class="eyebrow">Step 1 of 2</span>
         <h1>Welcome to your new Business Brain.</h1>
-        <p class="lead">Set up your private workspace. Everything you add stays in this browser (local storage) — no server and no account needed.</p>
+        <p class="lead">Set up your private workspace. Type the access code you received and your details. Everything you add stays in this browser (local storage) — no server and no account needed.</p>
         <form id="ob1">
           <label class="field"><span class="lbl">Your name</span><input class="input" name="owner" required maxlength="80" placeholder="e.g. Alex" value="${esc(onboardDraft.owner)}" autocomplete="name"></label>
           <label class="field"><span class="lbl">Workspace name</span><input class="input" name="workspace" required maxlength="80" placeholder="e.g. Avel Agency" value="${esc(onboardDraft.workspace)}"></label>
+          ${isAccessUnlocked() ? '' : `<label class="field"><span class="lbl">Access code</span><input class="input" type="password" name="accessCode" required maxlength="200" autocomplete="off" spellcheck="false" placeholder="Enter the access code you received"><span class="hint">Each browser asks once and remembers a correct code. It is checked in this browser and is not sent anywhere.</span></label>`}
+          <div class="note err" id="ob-access-err" role="alert" style="display:none;margin-bottom:12px"></div>
           <div class="form-row">
             <label class="field"><span class="lbl">Currency</span><select class="input" name="currency">${CURRENCIES.map((c) => `<option value="${c}" ${onboardDraft.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
             <label class="field"><span class="lbl">Language</span><select class="input" name="language"><option value="en" ${onboardDraft.language === 'en' ? 'selected' : ''}>English</option><option value="nb" ${onboardDraft.language === 'nb' ? 'selected' : ''}>Norsk</option></select></label>
@@ -1418,11 +1540,19 @@
       $('#ob1').addEventListener('submit', (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
-        onboardDraft.owner = String(fd.get('owner') || '').trim();
-        onboardDraft.workspace = String(fd.get('workspace') || '').trim();
+        const owner = String(fd.get('owner') || '').trim();
+        const workspace = String(fd.get('workspace') || '').trim();
+        if (!owner || !workspace) return;
+        const errEl = $('#ob-access-err');
+        if (!isAccessUnlocked()) {
+          const codeEl = e.target.querySelector('input[name="accessCode"]');
+          if (!verifyAccessCodeWithUI(fd.get('accessCode'), errEl, codeEl)) return;
+          unlockAccess();
+        }
+        onboardDraft.owner = owner;
+        onboardDraft.workspace = workspace;
         onboardDraft.currency = String(fd.get('currency') || 'USD');
         onboardDraft.language = String(fd.get('language') || 'en');
-        if (!onboardDraft.owner || !onboardDraft.workspace) return;
         onboardStep = 2;
         renderOnboarding();
       });
@@ -1554,6 +1684,10 @@
     if (window.AvelViz) window.AvelViz.disposeAll();
     if (!state.workspace.onboarded) {
       renderOnboarding();
+      return;
+    }
+    if (!isAccessUnlocked()) {
+      renderAccessGate();
       return;
     }
     renderShell();
@@ -1812,7 +1946,7 @@
     if (!vizLoad) {
       vizLoad = new Promise((resolve) => {
         const s = document.createElement('script');
-        s.src = 'visuals.js?v=11';
+        s.src = 'visuals.js?v=12';
         s.async = true;
         s.onload = () => resolve(window.AvelViz || null);
         s.onerror = () => {
@@ -4850,7 +4984,7 @@
     return items;
   }
   function openPalette() {
-    if (!state.workspace.onboarded || $('#modal-root').innerHTML.trim()) return;
+    if (!isAccessUnlocked() || !state.workspace.onboarded || $('#modal-root').innerHTML.trim()) return;
     const actions = [
       { group: 'Actions', icon: 'plus', title: 'New idea', sub: 'Capture an idea', run: () => ideaForm(null, () => renderShell()) },
       { group: 'Actions', icon: 'plus', title: 'New project', sub: 'Plan work with tasks', run: () => projectForm(() => renderShell()) },
@@ -5028,10 +5162,10 @@
             <p class="hint" style="margin-bottom:12px">Everything lives in localStorage of this browser: ${esc(storageKb())} KB used. Export a JSON file to keep a backup or move to another browser. Exports never include your AI API keys.</p>
             <div class="actions"><button class="btn" id="export-btn">${svgIcon('download', 14)} Export JSON</button><button class="btn" id="import-btn">${svgIcon('upload', 14)} Import JSON</button><input type="file" id="import-file" accept="application/json,.json" hidden></div>
             <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
-            <button class="btn btn-danger" id="reset-btn">${svgIcon('trash', 14)} Reset all local data</button>
+            <div class="actions"><button class="btn" id="lock-btn">${svgIcon('lock', 14)} Lock this browser</button><button class="btn btn-danger" id="reset-btn">${svgIcon('trash', 14)} Reset all local data</button></div>
           </div>
           <div class="section-title">About this edition</div>
-          <div class="glass card"><p class="hint">This is the static local edition of AVEL BRAIN: a 2030-styled AI business workspace in your browser with a Command Center, a voxel Dreaming Brain, the Idea Universe, AI Activity and a knowledge map. It runs fully on GitHub Pages with no server and no database. Ideas, projects, tasks, notes, chat and simulations are real and stored in localStorage. AI answers come from AI Auto-Pilot: your own key when you add one, with free AI as the automatic fallback. Free AI is a shared public service and receives your prompts when it is used. There are no background agents: every AI action starts from your click. Cloud sync, multi-user roles, PDF/Word uploads and email are not part of this static edition; the full self-hosted version in the GitHub repository adds them.</p></div>
+          <div class="glass card"><p class="hint">This is the static local edition of AVEL BRAIN: a 2030-styled AI business workspace in your browser with a Command Center, a voxel Dreaming Brain, the Idea Universe, AI Activity and a knowledge map. It runs fully on GitHub Pages with no server and no database. Ideas, projects, tasks, notes, chat and simulations are real and stored in localStorage. AI answers come from AI Auto-Pilot: your own key when you add one, with free AI as the automatic fallback. Free AI is a shared public service and receives your prompts when it is used. There are no background agents: every AI action starts from your click. The access code is checked in this browser, and each browser remembers a correct code. Cloud sync, multi-user roles, PDF/Word uploads and email are not part of this static edition; the full self-hosted version in the GitHub repository adds them.</p></div>
         </div>
       </div>`;
 
@@ -5164,6 +5298,11 @@
       const f = e.target.files && e.target.files[0];
       if (f) importWorkspaceFile(f);
       e.target.value = '';
+    });
+    $('#lock-btn', main).addEventListener('click', () => {
+      lockAccess();
+      renderRoute();
+      toast('Browser locked');
     });
     $('#reset-btn', main).addEventListener('click', () => {
       confirmModal(
@@ -5465,11 +5604,16 @@
     if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'k') {
       e.preventDefault();
       if ($('#modal-root').innerHTML.trim()) return;
+      if (!isAccessUnlocked()) return;
       if (!state.workspace.onboarded) return;
       openPalette();
     }
   });
   window.addEventListener('storage', (e) => {
+    if (e.key === ACCESS_STORAGE_KEY) {
+      renderRoute();
+      return;
+    }
     if (e.key !== STORAGE_KEY) return;
     state = loadState();
     if ($('#modal-root').innerHTML.trim()) {
@@ -5477,8 +5621,7 @@
       toast('Workspace changed in another tab. Close this dialog to refresh.', 5000);
       return;
     }
-    if (state.workspace.onboarded) renderShell();
-    else renderOnboarding();
+    renderRoute();
     toast('Workspace updated from another tab');
   });
   window.addEventListener('hashchange', renderRoute);
