@@ -44,7 +44,6 @@ RUN chmod +x /usr/local/bin/avel-entrypoint \
 
 USER avel
 EXPOSE 3000
-VOLUME ["/app/.data", "/app/uploads"]
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=25s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
