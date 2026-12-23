@@ -1,4 +1,5 @@
 import { db, query, queryOne } from './db';
+import { ensureFreeProvider } from './ai/free-provider';
 import type { WorkspaceSettings } from '@/lib/types';
 
 export interface DefaultAgent {
@@ -125,6 +126,7 @@ export async function bootstrapWorkspace(workspaceId: string, ownerId: string): 
      WHERE NOT EXISTS (SELECT 1 FROM memories WHERE workspace_id = $1 AND category = 'profile' AND source_type = 'system')`,
     [workspaceId, `Workspace owner account created. Preferences and facts added here help the Business Brain personalise answers.`, ownerId]
   );
+  await ensureFreeProvider(workspaceId, ownerId);
 }
 
 export interface NextAction {

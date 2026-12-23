@@ -4,6 +4,8 @@ import { decryptSecret } from '../crypto';
 import { ApiError } from '../http';
 import { getAdapter } from './adapters';
 import { estimateCostUsd } from './pricing';
+import { FREE_AI_DEFAULT_MODEL } from '@/lib/free-ai';
+import { pickBestModel } from '@/lib/model-choice';
 import {
   ProviderError,
   type ChatRequest,
@@ -72,6 +74,83 @@ function toApiError(err: unknown): ApiError {
   if (err instanceof ProviderError) return new ApiError(502, err.message, 'ai_provider_error', { retryable: err.retryable });
   const msg = err instanceof Error ? err.message : 'The AI provider request failed.';
   return new ApiError(502, `The AI request failed: ${msg}`, 'ai_provider_error');
+}
+
+interface Candidate {
+  m: ResolvedModel;
+  fb: boolean;
+}
+
+async function freeProviderRow(workspaceId: string): Promise<ProviderRow | null> {
+  return queryOne<ProviderRow>(
+    `SELECT * FROM providers WHERE workspace_id = $1 AND kind = 'free' ORDER BY created_at ASC LIMIT 1`,
+    [workspaceId]
+  );
+}
+
+/** Primary, configured fallback, then the built-in Free AI backup when it is connected. */
+async function candidateList(workspaceId: string, route: ResolvedRoute): Promise<Candidate[]> {
+  const candidates: Candidate[] = [
+    { m: route.primary, fb: false },
+    ...(route.fallback ? [{ m: route.fallback, fb: true }] : []),
+  ];
+  if (!candidates.some((c) => c.m.providerKind === 'free')) {
+    const free = await freeProviderRow(workspaceId);
+    if (free) {
+      candidates.push({
+        m: {
+          providerId: free.id,
+          providerKind: 'free',
+          providerLabel: free.label,
+          model: FREE_AI_DEFAULT_MODEL,
+          config: configFromRow(free),
+        },
+        fb: true,
+      });
+    }
+  }
+  return candidates;
+}
+
+/** A provider says the saved model is gone, retired or not available to this account. */
+function isModelUnavailable(err: unknown): boolean {
+  if (!(err instanceof ProviderError)) return false;
+  if (err.status === 404) return true;
+  const msg = err.message.toLowerCase();
+  return /model|resource|endpoint/.test(msg) && /not found|not available|no longer available|unavailable|does not exist|unknown model|invalid model|deprecated|model_not_found/.test(msg);
+}
+
+/** Discover current models from the provider and move every route using the retired model. */
+async function healModel(workspaceId: string, candidate: ResolvedModel, failedModel: string, isFallback: boolean): Promise<ResolvedModel | null> {
+  if (candidate.providerKind === 'free') return null;
+  try {
+    const adapter = getAdapter(candidate.providerKind);
+    const models = await adapter.listModels(candidate.config);
+    const next = pickBestModel(models, candidate.providerKind, failedModel);
+    if (!next || next === failedModel) return null;
+    const d = await db();
+    if (isFallback) {
+      await d.query(
+        `UPDATE model_routes SET fallback_model_id = $1, updated_at = now()
+         WHERE workspace_id = $2 AND fallback_provider_id = $3 AND fallback_model_id = $4`,
+        [next, workspaceId, candidate.providerId, failedModel]
+      );
+    } else {
+      await d.query(
+        `UPDATE model_routes SET model_id = $1, updated_at = now()
+         WHERE workspace_id = $2 AND provider_id = $3 AND model_id = $4`,
+        [next, workspaceId, candidate.providerId, failedModel]
+      );
+      await d.query(
+        `UPDATE model_routes SET fallback_model_id = $1, updated_at = now()
+         WHERE workspace_id = $2 AND fallback_provider_id = $3 AND fallback_model_id = $4`,
+        [next, workspaceId, candidate.providerId, failedModel]
+      );
+    }
+    return { ...candidate, model: next };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -186,28 +265,34 @@ export async function chatRole(
   const route = await resolveRouteForRole(workspaceId, role, { optional: opts.optional });
   if (!route) throw new AiNotConfiguredError('No AI provider is configured.');
   await assertWithinLimit(workspaceId);
-  const candidates: { m: ResolvedModel; fb: boolean }[] = [
-    { m: route.primary, fb: false },
-    ...(route.fallback ? [{ m: route.fallback, fb: true }] : []),
-  ];
+  const candidates = await candidateList(workspaceId, route);
   let lastErr: unknown = null;
   for (const c of candidates) {
+    let active = c.m;
     try {
-      const adapter = getAdapter(c.m.providerKind);
-      const res = await adapter.chat(c.m.config, { ...req, model: c.m.model });
+      let res: ChatResult;
+      try {
+        res = await getAdapter(active.providerKind).chat(active.config, { ...req, model: active.model });
+      } catch (err) {
+        if (!isModelUnavailable(err)) throw err;
+        const healed = await healModel(workspaceId, active, active.model, c.fb);
+        if (!healed) throw err;
+        active = healed;
+        res = await getAdapter(active.providerKind).chat(active.config, { ...req, model: active.model });
+      }
       const costUsd = await recordUsage({
         workspaceId,
-        providerId: c.m.providerId,
-        model: c.m.model,
+        providerId: active.providerId,
+        model: active.model,
         role,
         usage: res.usage,
         source: opts.source,
       });
       return {
         ...res,
-        providerId: c.m.providerId,
-        providerLabel: c.m.providerLabel,
-        model: c.m.model,
+        providerId: active.providerId,
+        providerLabel: active.providerLabel,
+        model: active.model,
         usedFallback: c.fb,
         costUsd,
       };
@@ -228,32 +313,43 @@ export async function streamRole(
   const route = await resolveRouteForRole(workspaceId, role);
   if (!route) throw new AiNotConfiguredError('No AI provider is configured.');
   await assertWithinLimit(workspaceId);
-  const candidates: { m: ResolvedModel; fb: boolean }[] = [
-    { m: route.primary, fb: false },
-    ...(route.fallback ? [{ m: route.fallback, fb: true }] : []),
-  ];
+  const candidates = await candidateList(workspaceId, route);
   let lastErr: unknown = null;
   for (const c of candidates) {
+    let active = c.m;
     let emitted = false;
     try {
-      const adapter = getAdapter(c.m.providerKind);
-      const res = await adapter.streamChat(c.m.config, { ...req, model: c.m.model }, async (ev) => {
-        if (ev.type === 'text' || ev.type === 'tool') emitted = true;
-        await onEvent(ev);
-      });
+      const streamWith = async (m: ResolvedModel): Promise<ChatResult> => {
+        emitted = false;
+        const adapter = getAdapter(m.providerKind);
+        return adapter.streamChat(m.config, { ...req, model: m.model }, async (ev) => {
+          if (ev.type === 'text' || ev.type === 'tool') emitted = true;
+          await onEvent(ev);
+        });
+      };
+      let res: ChatResult;
+      try {
+        res = await streamWith(active);
+      } catch (err) {
+        if (emitted || !isModelUnavailable(err)) throw err;
+        const healed = await healModel(workspaceId, active, active.model, c.fb);
+        if (!healed) throw err;
+        active = healed;
+        res = await streamWith(active);
+      }
       const costUsd = await recordUsage({
         workspaceId,
-        providerId: c.m.providerId,
-        model: c.m.model,
+        providerId: active.providerId,
+        model: active.model,
         role,
         usage: res.usage,
         source: opts.source,
       });
       return {
         ...res,
-        providerId: c.m.providerId,
-        providerLabel: c.m.providerLabel,
-        model: c.m.model,
+        providerId: active.providerId,
+        providerLabel: active.providerLabel,
+        model: active.model,
         usedFallback: c.fb,
         costUsd,
       };
@@ -401,7 +497,7 @@ export async function testProviderConnection(input: {
   const kind = input.kind;
   const apiKey = (input.apiKey ?? '').trim();
   const baseUrl = (input.baseUrl ?? '').trim().replace(/\/+$/, '');
-  if (kind !== 'ollama' && !apiKey) {
+  if (kind !== 'ollama' && kind !== 'free' && !apiKey) {
     throw new ApiError(422, 'Enter the API key first.', 'missing_key');
   }
   if ((kind === 'custom' || kind === 'ollama') && !baseUrl) {

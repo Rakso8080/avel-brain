@@ -33,6 +33,12 @@ const PRICES: Price[] = [
   { match: /claude-3[.-]5-haiku/i, input: 0.8, output: 4 },
   { match: /claude-3-haiku/i, input: 0.25, output: 1.25 },
   // Gemini
+  { match: /gemini-4-neon/i, input: 3, output: 15 },
+  { match: /gemini-4-carbon/i, input: 4, output: 20 },
+  { match: /gemini-(?:4-hydrogen|helium)/i, input: 1.5, output: 7.5 },
+  { match: /gemini-3\.8-flash|gemini-3\.6-flash/i, input: 0.75, output: 3.75 },
+  { match: /gemini-3\.5-flash-lite/i, input: 0.3, output: 2.5 },
+  { match: /gemini-3\.1-flash-lite/i, input: 0.25, output: 1.5 },
   { match: /gemini-3-pro/i, input: 2, output: 12 },
   { match: /gemini-2\.5-pro/i, input: 1.25, output: 10 },
   { match: /gemini-2\.5-flash-lite/i, input: 0.1, output: 0.4 },

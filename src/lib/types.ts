@@ -109,8 +109,8 @@ export const MODEL_ROLES = [
 export type ModelRoleKey = (typeof MODEL_ROLES)[number]['key'];
 export const MODEL_ROLE_KEYS: ModelRoleKey[] = MODEL_ROLES.map((r) => r.key);
 
-export type ProviderKind = 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'custom';
-export const PROVIDER_KINDS: ProviderKind[] = ['openai', 'anthropic', 'gemini', 'ollama', 'custom'];
+export type ProviderKind = 'free' | 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'custom';
+export const PROVIDER_KINDS: ProviderKind[] = ['free', 'openai', 'anthropic', 'gemini', 'ollama', 'custom'];
 
 export interface ProviderMeta {
   name: string;
@@ -126,6 +126,23 @@ export interface ProviderMeta {
 }
 
 export const PROVIDER_META: Record<ProviderKind, ProviderMeta> = {
+  free: {
+    name: 'Free AI',
+    mark: 'FR',
+    tagline: 'No key needed · free models with automatic fallback',
+    description: 'Use shared free models with no signup and no API key. AVEL BRAIN switches between free providers and uses Free AI automatically when your main AI fails or runs out of tokens.',
+    needsKey: false,
+    needsBaseUrl: false,
+    defaultBaseUrl: '',
+    keyLabel: 'No API key needed',
+    keyUrl: null,
+    steps: [
+      'Nothing to sign up for — connect Free AI with one click.',
+      'Requests go to public free AI endpoints (Pollinations, Kilo and OVHcloud) and switch to the next one when one is busy.',
+      'Free AI is the automatic backup for your other providers, so work continues when tokens run out.',
+      'Free services have shared rate limits and may log prompts. Connect your own key or local Ollama for private, faster and steadier use.',
+    ],
+  },
   openai: {
     name: 'OpenAI',
     mark: 'OA',

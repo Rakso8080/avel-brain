@@ -6,6 +6,7 @@ export function trimBase(url: string | null | undefined, fallback: string): stri
 }
 
 const PROVIDER_NAMES: Record<ProviderKind, string> = {
+  free: 'Free AI',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   gemini: 'Google Gemini',

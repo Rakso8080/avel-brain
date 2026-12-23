@@ -4,6 +4,7 @@ import { query, queryOne } from '@/server/db';
 import { embeddingStatus, usageSummary, type ProviderRow } from '@/server/ai/router';
 import { maskProvider } from '@/server/onboarding';
 import { MODEL_ROLE_KEYS } from '@/lib/types';
+import { sortModelsForUi } from '@/lib/model-choice';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +13,8 @@ export const GET = authed(async (_req, auth) => {
   const providerRows = await query<ProviderRow>(`SELECT * FROM providers WHERE workspace_id = $1 ORDER BY created_at ASC`, [wsId]);
   const providers = [];
   for (const p of providerRows) {
-    const models = await query<any>(`SELECT model_id, display_name, source, capabilities FROM provider_models WHERE provider_id = $1 ORDER BY source ASC, model_id ASC`, [p.id]);
+    const modelRows = await query<any>(`SELECT model_id, display_name, source, capabilities FROM provider_models WHERE provider_id = $1 ORDER BY model_id ASC`, [p.id]);
+    const models = sortModelsForUi(modelRows, p.kind);
     providers.push({ ...(await maskProvider(p)), models });
   }
   const routeRows = await query<any>(`SELECT * FROM model_routes WHERE workspace_id = $1`, [wsId]);

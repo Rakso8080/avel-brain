@@ -1,3 +1,4 @@
+import { sortModelInfos } from '@/lib/model-choice';
 import {
   ProviderError,
   type ChatMessage,
@@ -88,9 +89,10 @@ async function listModels(cfg: ProviderConfig): Promise<ModelInfo[]> {
   if (!res.ok) throw httpProviderError(cfg.kind, res.status, await res.text());
   const data = tryParseJson<any>(await res.text());
   const arr: any[] = Array.isArray(data?.data) ? data.data : [];
-  return arr
-    .map((m) => ({ id: String(m.id), label: typeof m.display_name === 'string' ? m.display_name : undefined }))
-    .sort((a, b) => a.id.localeCompare(b.id));
+  return sortModelInfos(
+    arr.map((m) => ({ id: String(m.id), label: typeof m.display_name === 'string' ? m.display_name : undefined })),
+    'anthropic'
+  );
 }
 
 function buildBody(req: ChatRequest, stream: boolean): Record<string, unknown> {

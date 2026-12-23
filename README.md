@@ -125,7 +125,11 @@ Adding, changing or removing that value invalidates all old access cookies (each
 
 ## AI providers
 
-Connect any of: **OpenAI, Anthropic, Google Gemini, Ollama (local) or any OpenAI-compatible endpoint** in Settings → AI Connections or in the onboarding wizard. Each provider is verified with a real request before it is saved. API keys are encrypted at rest (AES-256-GCM with a key derived from `APP_SECRET`) and are never returned by the API or included in exports.
+Connect any of: **Free AI (built in), OpenAI, Anthropic, Google Gemini, Ollama (local) or any OpenAI-compatible endpoint** in Settings → AI Connections or in the onboarding wizard. Each provider is verified with a real request before it is saved. API keys are encrypted at rest (AES-256-GCM with a key derived from `APP_SECRET`) and are never returned by the API or included in exports.
+
+**Free AI (no key):** every workspace gets a Free AI connection that needs no signup and no API key. It uses public free endpoints (Pollinations, Kilo and OVHcloud) and switches to the next one when one is busy. If your main provider fails, is rate-limited or runs out of tokens, AVEL BRAIN automatically retries with the configured fallback and then Free AI. Free endpoints are shared, rate-limited and may log prompts; add your own key or local Ollama for private, faster and steadier use.
+
+**Current models by default:** model lists put recommended current models first (for example `gemini-3.5-flash-lite` instead of retired Gemini 2.5 models for new accounts). If a saved model is retired by its provider, AVEL BRAIN discovers a current model from that provider, updates the route and retries automatically.
 
 Model roles: `brain`, `reasoning`, `research`, `fast`, `documents`, `agents`, `embeddings`. Each role can use its own model and an optional fallback. Semantic retrieval turns on when the `embeddings` route is set; otherwise keyword retrieval is used.
 

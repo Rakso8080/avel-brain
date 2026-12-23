@@ -28,6 +28,7 @@ export const PATCH = authed(
     const d = await db();
     let label = provider.label;
     if (body.label !== undefined) label = body.label;
+    const isFree = provider.kind === 'free';
     const editableBase = provider.kind === 'custom' || provider.kind === 'ollama';
     let baseUrl = provider.base_url;
     let keyEnc = provider.api_key_enc;
@@ -41,7 +42,7 @@ export const PATCH = authed(
         needTest = true;
       }
     }
-    if (body.api_key !== undefined && body.api_key.trim() !== '') {
+    if (!isFree && body.api_key !== undefined && body.api_key.trim() !== '') {
       newKey = body.api_key.trim();
       needTest = true;
     }

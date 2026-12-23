@@ -36,6 +36,8 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { api, ApiClientError, errorMessage } from '@/lib/client';
+import { FREE_AI_DEFAULT_MODEL } from '@/lib/free-ai';
+import { filterModelsForRole, isLegacyDefaultModel, pickBestModel } from '@/lib/model-choice';
 import {
   CURRENCIES,
   LANGUAGES,
@@ -75,6 +77,7 @@ interface AiOverview {
 const STEPS = ['Workspace', 'Connect AI', 'Validate', 'Models', 'Test Brain', 'Ready'];
 
 const KIND_STYLES: Record<ProviderKind, string> = {
+  free: 'from-teal-400/25 to-emerald-500/5 text-teal-200 border-teal-300/25',
   openai: 'from-emerald-400/25 to-teal-500/5 text-emerald-200 border-emerald-300/25',
   anthropic: 'from-orange-400/25 to-amber-500/5 text-orange-200 border-orange-300/25',
   gemini: 'from-blue-400/25 to-violet-500/10 text-blue-200 border-blue-300/25',
@@ -190,6 +193,8 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
   const providers = ai?.providers ?? [];
   const connected = providers.filter((p) => p.status === 'connected');
   const allModels = providers.flatMap((p) => p.models.map((m) => ({ ...m, provider: p })));
+  const freeProvider = providers.find((p) => p.kind === 'free' && p.status === 'connected') ?? null;
+  const usingFreeForBrain = !!freeProvider && ai?.routes?.brain?.resolved?.provider_id === freeProvider.id;
 
   // Step 4 routing
   const [routes, setRoutes] = useState<Record<string, { provider_id: string; model_id: string }>>({});
@@ -198,10 +203,53 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
   const [routesError, setRoutesError] = useState<string | null>(null);
   useEffect(() => {
     if (step === 4 && ai && !routesLoaded) {
+      const usableProviders = (ai.providers ?? []).filter((p) => p.status === 'connected' && p.models.length > 0);
+      const preferred = usableProviders.find((p) => p.kind !== 'free') ?? usableProviders.find((p) => p.kind === 'free') ?? usableProviders[0];
       const init: Record<string, { provider_id: string; model_id: string }> = {};
       for (const role of MODEL_ROLES) {
         const r = ai.routes?.[role.key];
-        init[role.key] = { provider_id: r?.provider_id ?? '', model_id: r?.model_id ?? '' };
+        let providerId = r?.provider_id ?? '';
+        let modelId = r?.model_id ?? '';
+        if (role.key === 'brain') {
+          let prov = usableProviders.find((p) => p.id === providerId) ?? null;
+          if (!prov) {
+            prov = preferred ?? null;
+            providerId = prov?.id ?? '';
+            modelId = '';
+          }
+          if (prov) {
+            const roleModels = filterModelsForRole(prov.models, prov.kind, role.key);
+            const usable = roleModels.length ? roleModels : prov.models;
+            const current = !!modelId && usable.some((m) => m.model_id === modelId) && !isLegacyDefaultModel(modelId, prov.kind);
+            if (!current) modelId = pickBestModel(usable, prov.kind);
+          }
+        } else if (role.key === 'embeddings') {
+          const prov = usableProviders.find((p) => p.id === providerId) ?? null;
+          let embModel = prov && prov.kind !== 'free' ? modelId : '';
+          if (prov && prov.kind !== 'free') {
+            const embModels = filterModelsForRole(prov.models, prov.kind, 'embeddings');
+            if (!embModel || !embModels.some((m) => m.model_id === embModel)) embModel = '';
+            if (!embModel) providerId = '';
+          } else {
+            providerId = '';
+          }
+          modelId = embModel;
+        } else if (providerId && modelId) {
+          const prov = usableProviders.find((p) => p.id === providerId) ?? null;
+          if (prov) {
+            const roleModels = filterModelsForRole(prov.models, prov.kind, role.key);
+            const usable = roleModels.length ? roleModels : prov.models;
+            const current = usable.some((m) => m.model_id === modelId) && !isLegacyDefaultModel(modelId, prov.kind);
+            if (!current) modelId = pickBestModel(usable, prov.kind);
+          } else {
+            providerId = '';
+            modelId = '';
+          }
+        } else {
+          providerId = '';
+          modelId = '';
+        }
+        init[role.key] = { provider_id: providerId, model_id: modelId };
       }
       setRoutes(init);
       setRoutesLoaded(true);
@@ -228,12 +276,31 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
     try {
       const res = await api<any>('/api/ai/test', { body: { role: 'brain' } });
       setTestResult(res);
+      if (res?.ok) await refreshAi();
     } catch (err) {
       setTestError(errorMessage(err));
     } finally {
       setTestBusy(false);
     }
-  }, []);
+  }, [refreshAi]);
+
+  async function switchToFreeAndTest() {
+    if (!freeProvider || testBusy) return;
+    setTestBusy(true);
+    setTestError(null);
+    setTestResult(null);
+    try {
+      await api('/api/ai/routes', { method: 'PUT', body: { role: 'brain', provider_id: freeProvider.id, model_id: FREE_AI_DEFAULT_MODEL } });
+      await refreshAi();
+      const res = await api<any>('/api/ai/test', { body: { role: 'brain' } });
+      setTestResult(res);
+      if (res?.ok) await refreshAi();
+    } catch (err) {
+      setTestError(errorMessage(err));
+    } finally {
+      setTestBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (step === 5 && !testResult && !testBusy && !testError) void runProviderTest();
@@ -252,6 +319,8 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
     setStep1Busy(true);
     try {
       await api('/api/onboarding/workspace', { body: { ...form, timezone: form.timezone || 'UTC', language: form.language, currency: form.currency } });
+      await refreshAi();
+      setRoutesLoaded(false);
       setStep(2);
       setFloatDone(false);
     } catch (err) {
@@ -285,6 +354,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
         },
       });
       await refreshAi();
+      setRoutesLoaded(false);
       setConnectOpen(false);
       setStep(3);
     } catch (err) {
@@ -492,7 +562,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                     <ul className="mt-8 space-y-3 text-[13px] text-mist-300">
                       {[
                         'Runs on your own server. Your business data stays yours.',
-                        'You connect your own AI provider and pay them directly.',
+                        'Use built-in Free AI with no key, or connect your own AI provider.',
                         'API keys are encrypted, masked and never sent to the browser.',
                       ].map((t) => (
                         <li key={t} className="flex items-start gap-2.5">
@@ -606,7 +676,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                     <p className="page-eyebrow">Step 2 · Connect intelligence</p>
                     <h2 className="font-display text-[28px] font-semibold tracking-tight text-mist-50">Connect your AI provider</h2>
                     <p className="mt-2 text-sm leading-relaxed text-mist-300">
-                      Choose where your Business Brain gets its intelligence. You connect your own account — AVEL BRAIN never sees your provider password, and you pay the provider directly.
+                      Free AI works with no key and is always available as a backup. You can also connect your own provider — AVEL BRAIN never sees your provider password, and you pay the provider directly.
                     </p>
                     {workspace?.name ? (
                       <p className="mt-2 text-xs text-mist-400">
@@ -619,6 +689,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                     {PROVIDER_KINDS.map((kind) => {
                       const meta = PROVIDER_META[kind];
                       const existing = providers.find((p) => p.kind === kind && p.status === 'connected');
+                      const freeLocked = kind === 'free' && !!existing;
                       return (
                         <div key={kind} className={clsx('glass glass-hover sheen relative flex flex-col rounded-2xl p-5', existing && 'border-emerald-400/20')}>
                           <div className="flex items-start justify-between gap-3">
@@ -638,10 +709,11 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                             variant={existing ? 'secondary' : 'primary'}
                             size="sm"
                             className="mt-4 w-full"
-                            icon={existing ? Plus : Sparkles}
+                            icon={freeLocked ? Check : existing ? Plus : Sparkles}
+                            disabled={freeLocked}
                             onClick={() => startConnect(kind)}
                           >
-                            {existing ? `Connect another ${meta.name.split(' ')[0]}` : `Connect ${meta.name.split(' (')[0].split(' OpenAI')[0]}`}
+                            {freeLocked ? 'Free AI is active' : existing ? `Connect another ${meta.name.split(' ')[0]}` : kind === 'free' ? 'Use Free AI' : `Connect ${meta.name.split(' (')[0].split(' OpenAI')[0]}`}
                           </Button>
                         </div>
                       );
@@ -754,7 +826,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                     <p className="page-eyebrow">Step 4 · Select models</p>
                     <h2 className="font-display text-[28px] font-semibold tracking-tight text-mist-50">Route the right model to each task</h2>
                     <p className="mt-2 max-w-2xl text-sm leading-relaxed text-mist-300">
-                      Not every task needs the same model. Use a strong model for reasoning and a fast, cheaper one for quick helpers. Roles left on “Same as Main Business Brain” reuse the brain route.
+                      Not every task needs the same model. Recommended current models are selected for you — review them and save. Roles left on “Same as Main Business Brain” reuse the brain route, and Free AI is the automatic backup.
                     </p>
                   </div>
                   {routesError ? (
@@ -768,7 +840,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                       const isBrain = role.key === 'brain';
                       const isEmbeddings = role.key === 'embeddings';
                       const prov = providers.find((p) => p.id === sel.provider_id) ?? null;
-                      const models = prov?.models ?? [];
+                      const models = prov ? filterModelsForRole(prov.models, prov.kind, role.key) : [];
                       const inherited = !isBrain && !isEmbeddings && !sel.provider_id;
                       return (
                         <div key={role.key} className={clsx('glass rounded-2xl p-4 sm:p-5', isBrain && 'border-azure-400/25')}>
@@ -789,13 +861,13 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                                   onChange={(e) => {
                                     const pid = e.target.value;
                                     const p = providers.find((x) => x.id === pid);
-                                    const firstModel = p?.models[0]?.model_id ?? '';
+                                    const firstModel = p ? pickBestModel(filterModelsForRole(p.models, p.kind, role.key).length ? filterModelsForRole(p.models, p.kind, role.key) : p.models, p.kind) : '';
                                     setRoutes({ ...routes, [role.key]: { provider_id: pid, model_id: firstModel } });
                                   }}
                                 >
                                   <option value="">{isBrain ? 'Choose a provider…' : isEmbeddings ? 'Not configured (keyword search)' : 'Same as Main Business Brain'}</option>
                                   {providers
-                                    .filter((p) => p.status === 'connected' && p.models.length > 0)
+                                    .filter((p) => p.status === 'connected' && filterModelsForRole(p.models, p.kind, role.key).length > 0)
                                     .map((p) => (
                                       <option key={p.id} value={p.id}>
                                         {p.label}
@@ -837,7 +909,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                     })}
                   </div>
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                    <Button variant="ghost" icon={ArrowLeft} onClick={() => setStep(3)}>
+                    <Button variant="ghost" icon={ArrowLeft} onClick={() => { setRoutesLoaded(false); setStep(3); }}>
                       Back
                     </Button>
                     <Button variant="primary" size="lg" loading={routesBusy} icon={ArrowRight} onClick={() => void saveRoutes()}>
@@ -899,7 +971,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                           </div>
                         </div>
                       ) : testError ? (
-                        <div>
+                        <div className="space-y-3">
                           <InfoNote tone="red" icon={AlertTriangle}>
                             {testError}{' '}
                             <Link href="/settings/ai" className="underline">
@@ -907,6 +979,11 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                             </Link>{' '}
                             to fix the provider or route.
                           </InfoNote>
+                          {freeProvider && !usingFreeForBrain ? (
+                            <Button variant="secondary" size="sm" icon={Sparkles} loading={testBusy} onClick={() => void switchToFreeAndTest()}>
+                              Use Free AI and test again
+                            </Button>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>
@@ -1047,7 +1124,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                     <ProviderMark kind={selectedKind} size={38} />
                     <div>
                       <h2 className="font-display text-[17px] font-semibold text-mist-50">
-                        {selectedKind === 'openai' ? 'Connect OpenAI' : selectedKind === 'anthropic' ? 'Connect Anthropic' : selectedKind === 'gemini' ? 'Connect Google Gemini' : selectedKind === 'ollama' ? 'Connect Ollama' : 'Connect custom endpoint'}
+                        {selectedKind === 'free' ? 'Use Free AI' : selectedKind === 'openai' ? 'Connect OpenAI' : selectedKind === 'anthropic' ? 'Connect Anthropic' : selectedKind === 'gemini' ? 'Connect Google Gemini' : selectedKind === 'ollama' ? 'Connect Ollama' : 'Connect custom endpoint'}
                       </h2>
                       <p className="text-[12px] text-mist-400">{PROVIDER_META[selectedKind].tagline}</p>
                     </div>
@@ -1093,35 +1170,39 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                         <Input id="cp-url" value={connectForm.base_url} onChange={(e) => setConnectForm({ ...connectForm, base_url: e.target.value })} placeholder={PROVIDER_META[selectedKind].defaultBaseUrl} autoComplete="off" spellCheck={false} />
                       </Field>
                     ) : null}
-                    <Field
-                      label={PROVIDER_META[selectedKind].keyLabel}
-                      htmlFor="cp-key"
-                      hint={
-                        PROVIDER_META[selectedKind].needsKey
-                          ? 'Your key is encrypted (AES-256-GCM) before it is stored and is never returned to the browser. It is only shown masked.'
-                          : 'Leave empty unless your Ollama server is protected by a proxy that requires a key.'
-                      }
-                    >
-                      <div className="relative">
-                        <KeyRound size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-mist-500" />
-                        <Input
-                          id="cp-key"
-                          type="password"
-                          value={connectForm.api_key}
-                          onChange={(e) => setConnectForm({ ...connectForm, api_key: e.target.value })}
-                          placeholder={PROVIDER_META[selectedKind].needsKey ? 'Paste your API key' : 'Optional'}
-                          autoComplete="off"
-                          spellCheck={false}
-                          className="pl-9 font-mono text-[12.5px]"
-                        />
-                      </div>
-                    </Field>
+                    {selectedKind !== 'free' ? (
+                      <Field
+                        label={PROVIDER_META[selectedKind].keyLabel}
+                        htmlFor="cp-key"
+                        hint={
+                          PROVIDER_META[selectedKind].needsKey
+                            ? 'Your key is encrypted (AES-256-GCM) before it is stored and is never returned to the browser. It is only shown masked.'
+                            : 'Leave empty unless your Ollama server is protected by a proxy that requires a key.'
+                        }
+                      >
+                        <div className="relative">
+                          <KeyRound size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-mist-500" />
+                          <Input
+                            id="cp-key"
+                            type="password"
+                            value={connectForm.api_key}
+                            onChange={(e) => setConnectForm({ ...connectForm, api_key: e.target.value })}
+                            placeholder={PROVIDER_META[selectedKind].needsKey ? 'Paste your API key' : 'Optional'}
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="pl-9 font-mono text-[12.5px]"
+                          />
+                        </div>
+                      </Field>
+                    ) : null}
                     <Field label="Display name (optional)" htmlFor="cp-label">
-                      <Input id="cp-label" value={connectForm.label} onChange={(e) => setConnectForm({ ...connectForm, label: e.target.value })} placeholder={selectedKind === 'openai' ? 'e.g. OpenAI · Production' : 'How this connection appears in AVEL BRAIN'} maxLength={80} />
+                      <Input id="cp-label" value={connectForm.label} onChange={(e) => setConnectForm({ ...connectForm, label: e.target.value })} placeholder={selectedKind === 'openai' ? 'e.g. OpenAI · Production' : selectedKind === 'free' ? 'Free AI' : 'How this connection appears in AVEL BRAIN'} maxLength={80} />
                     </Field>
                   </div>
                   <p className="mt-4 text-[11.5px] leading-relaxed text-mist-500">
-                    Never enter your provider account password. AVEL BRAIN only needs an API key. Clicking “Test connection” makes a real request to the provider from your server — if it fails, nothing is saved.
+                    {selectedKind === 'free'
+                      ? 'Free AI sends a small real test request through the free endpoints. No key or signup is needed. If the test fails, nothing is saved.'
+                      : 'Never enter your provider account password. AVEL BRAIN only needs an API key. Clicking “Test connection” makes a real request to the provider from your server — if it fails, nothing is saved.'}
                   </p>
                 </div>
                 <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] bg-black/20 px-6 py-4">

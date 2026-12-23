@@ -23,10 +23,12 @@ import {
 import clsx from 'clsx';
 import { api, errorMessage, formatMoney, formatNumber, relativeTime, useApi } from '@/lib/client';
 import { MODEL_ROLES, PROVIDER_KINDS, PROVIDER_META, type ModelRoleKey, type ProviderKind } from '@/lib/types';
+import { filterModelsForRole, pickBestModel } from '@/lib/model-choice';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, InfoNote, Input, Modal, PageHeader, Select, Skeleton, Spinner, Switch, useToast } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 
 const MARK_CLS: Record<string, string> = {
+  free: 'from-teal-400/25 to-emerald-400/5 text-teal-200 border-teal-400/25',
   openai: 'from-emerald-400/25 to-emerald-400/5 text-emerald-200 border-emerald-400/25',
   anthropic: 'from-amber-400/25 to-amber-400/5 text-amber-200 border-amber-400/25',
   gemini: 'from-azure-400/25 to-violet-400/10 text-azure-200 border-azure-400/25',
@@ -151,7 +153,7 @@ export default function AISettingsPage() {
       <PageHeader
         eyebrow="Settings"
         title="AI Connections"
-        description="Connect your own AI providers, route each task to the right model, and control spending. Keys are validated with a real call, encrypted at rest and never shown again after saving."
+        description="Connect your own AI providers or use the built-in Free AI, route each task to the right model, and control spending. Keys are validated with a real call, encrypted at rest and never shown again after saving. If a provider runs out of tokens or fails, AVEL BRAIN switches to Free AI automatically."
         actions={
           <>
             <Button variant="secondary" size="sm" icon={RefreshCw} onClick={refreshAll}>
@@ -197,7 +199,7 @@ export default function AISettingsPage() {
                 <EmptyState
                   icon={Sparkles}
                   title="No AI provider connected yet"
-                  description="AVEL BRAIN needs at least one AI provider to power the Brain, analysis, research and agents. Connect OpenAI, Anthropic, Google Gemini, a local Ollama server or any OpenAI-compatible endpoint. You pay your provider directly."
+                  description="AVEL BRAIN needs at least one AI provider to power the Brain, analysis, research and agents. Use the built-in Free AI with no key, or connect OpenAI, Anthropic, Google Gemini, a local Ollama server or any OpenAI-compatible endpoint. You pay your provider directly."
                   action={
                     canManage ? (
                       <Button variant="primary" icon={Plus} onClick={() => setAddOpen(true)}>
@@ -258,9 +260,11 @@ export default function AISettingsPage() {
                           <Button variant="secondary" size="sm" icon={RefreshCw} loading={actionBusy === `test:${p.id}`} onClick={() => testProvider(p)}>
                             Test connection
                           </Button>
-                          <Button variant="secondary" size="sm" icon={KeyRound} onClick={() => setKeyTarget(p)}>
-                            Update key
-                          </Button>
+                          {p.kind !== 'free' ? (
+                            <Button variant="secondary" size="sm" icon={KeyRound} onClick={() => setKeyTarget(p)}>
+                              Update key
+                            </Button>
+                          ) : null}
                           <Button variant="ghost" size="sm" icon={Trash2} onClick={() => setDeleteTarget(p)} className="ml-auto text-rose-300">
                             Remove
                           </Button>
@@ -282,7 +286,7 @@ export default function AISettingsPage() {
                 </span>
                 <div>
                   <h2 className="font-display text-[16px] font-semibold tracking-tight text-mist-50">Model routing</h2>
-                  <p className="text-[12px] text-mist-400">Choose which provider and model handles each kind of work. Roles without their own route use the Main Business Brain route. Add a fallback to keep working if the primary model fails.</p>
+                  <p className="text-[12px] text-mist-400">Choose which provider and model handles each kind of work. Roles without their own route use the Main Business Brain route. If the primary fails or runs out of tokens, AVEL BRAIN tries the fallback and then Free AI automatically.</p>
                 </div>
               </div>
               <div className="mt-4 space-y-2.5">
@@ -472,8 +476,8 @@ function RouteRow({
 
   const prov = providers.find((p) => p.id === providerId) || null;
   const fbProv = providers.find((p) => p.id === fbProviderId) || null;
-  const provModels: any[] = prov?.models ?? [];
-  const fbModels: any[] = fbProv?.models ?? [];
+  const provModels: any[] = prov ? filterModelsForRole(prov.models ?? [], prov.kind, roleKey) : [];
+  const fbModels: any[] = fbProv ? filterModelsForRole(fbProv.models ?? [], fbProv.kind, roleKey) : [];
 
   const dirty = providerId !== (info.provider_id || '') || modelId !== (info.model_id || '') || fbProviderId !== (info.fallback_provider_id || '') || fbModelId !== (info.fallback_model_id || '');
   const configured = !!info.configured;
@@ -488,7 +492,9 @@ function RouteRow({
 
   function pickPrimary(id: string) {
     setProviderId(id);
-    setModelId('');
+    const p = providers.find((x) => x.id === id);
+    const ms = p ? filterModelsForRole(p.models ?? [], p.kind, roleKey) : [];
+    setModelId(p ? pickBestModel(ms, p.kind) : '');
     setManual(false);
     if (fbProviderId === id) {
       setFbProviderId('');
@@ -605,11 +611,13 @@ function RouteRow({
             <Field label="Primary provider">
               <Select value={providerId} onChange={(e) => pickPrimary(e.target.value)} disabled={!canManage}>
                 <option value="">{isEmbeddings ? 'Off — keyword search only' : 'Inherit from Main Business Brain'}</option>
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {providerLabel(p)}
-                  </option>
-                ))}
+                {providers
+                  .filter((p) => p.status === 'connected' && filterModelsForRole(p.models ?? [], p.kind, roleKey).length > 0)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {providerLabel(p)}
+                    </option>
+                  ))}
               </Select>
             </Field>
             <Field label="Primary model">
@@ -642,18 +650,23 @@ function RouteRow({
               <Select
                 value={fbProviderId}
                 onChange={(e) => {
-                  setFbProviderId(e.target.value);
-                  setFbModelId('');
+                  const id = e.target.value;
+                  setFbProviderId(id);
+                  const p = providers.find((x) => x.id === id);
+                  const ms = p ? filterModelsForRole(p.models ?? [], p.kind, roleKey) : [];
+                  setFbModelId(p ? pickBestModel(ms, p.kind) : '');
                   setFbManual(false);
                 }}
                 disabled={!canManage || !providerId}
               >
                 <option value="">No fallback</option>
-                {providers.filter((p) => p.id !== providerId).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {providerLabel(p)}
-                  </option>
-                ))}
+                {providers
+                  .filter((p) => p.id !== providerId && p.status === 'connected' && filterModelsForRole(p.models ?? [], p.kind, roleKey).length > 0)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {providerLabel(p)}
+                    </option>
+                  ))}
               </Select>
             </Field>
             <Field label="Fallback model">
@@ -769,7 +782,7 @@ function AddProviderModal({ open, onClose, onAdded }: { open: boolean; onClose: 
     >
       <div className="space-y-4">
         {/* Kind picker */}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
           {PROVIDER_KINDS.map((k) => {
             const m = PROVIDER_META[k];
             const active = kind === k;
@@ -785,7 +798,7 @@ function AddProviderModal({ open, onClose, onAdded }: { open: boolean; onClose: 
                 )}
               >
                 <span className={clsx('flex h-8 w-8 items-center justify-center rounded-lg border bg-gradient-to-br font-display text-[10.5px] font-bold tracking-wider', MARK_CLS[k])}>{m.mark}</span>
-                <span className="text-[11.5px] font-medium leading-tight text-mist-100">{k === 'custom' ? 'Custom API' : k === 'ollama' ? 'Ollama' : k === 'gemini' ? 'Gemini' : m.name}</span>
+                <span className="text-[11.5px] font-medium leading-tight text-mist-100">{k === 'custom' ? 'Custom API' : k === 'ollama' ? 'Ollama' : k === 'gemini' ? 'Gemini' : k === 'free' ? 'Free AI' : m.name}</span>
               </button>
             );
           })}
@@ -823,9 +836,11 @@ function AddProviderModal({ open, onClose, onAdded }: { open: boolean; onClose: 
               <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={meta.defaultBaseUrl} spellCheck={false} autoComplete="off" disabled={busy} />
             </Field>
           ) : null}
-          <Field label={meta.keyLabel} hint={meta.needsKey ? 'Stored encrypted with AES-256-GCM and shown only as a masked hint afterwards.' : 'Ollama runs locally — a key is not needed unless your proxy uses one.'}>
-            <Input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={meta.needsKey ? 'Paste your API key' : 'Optional'} autoComplete="off" spellCheck={false} disabled={busy} />
-          </Field>
+          {kind !== 'free' ? (
+            <Field label={meta.keyLabel} hint={meta.needsKey ? 'Stored encrypted with AES-256-GCM and shown only as a masked hint afterwards.' : 'Ollama runs locally — a key is not needed unless your proxy uses one.'}>
+              <Input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={meta.needsKey ? 'Paste your API key' : 'Optional'} autoComplete="off" spellCheck={false} disabled={busy} />
+            </Field>
+          ) : null}
           <Field label="Display name (optional)" hint="Defaults to the provider name.">
             <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={meta.name} maxLength={80} disabled={busy} />
           </Field>

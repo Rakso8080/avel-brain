@@ -1148,6 +1148,12 @@ async function main(): Promise<void> {
     check('Session cookie was set', owner.cookie.startsWith('avel_session='));
     const me = await owner.get('/api/auth/me');
     check('GET /api/auth/me returns the owner session', me.status === 200 && me.json?.user?.email === OWNER.email && me.json?.role === 'owner', `status ${me.status}`);
+    const aiDefaults = await owner.get('/api/ai');
+    check(
+      'Built-in Free AI backup is connected by default',
+      Array.isArray(aiDefaults.json?.providers) && aiDefaults.json.providers.some((p: Json) => p.kind === 'free' && p.status === 'connected' && p.label === 'Free AI'),
+      JSON.stringify((aiDefaults.json?.providers || []).map((p: Json) => `${p.kind}:${p.label}`))
+    );
 
     // Provider validation must fail for an unreachable endpoint and must not store anything.
     const bad = await owner.post('/api/ai/providers', { kind: 'custom', label: 'Bad Endpoint', base_url: 'http://127.0.0.1:1/v1', api_key: 'sk-bad' });
@@ -1165,7 +1171,15 @@ async function main(): Promise<void> {
     const providersAfterAdd = await owner.get('/api/ai');
     const savedProvider = (providersAfterAdd.json?.providers || []).find((p: Json) => p.id === provider?.id);
     check('Provider models are discovered from /models', Array.isArray(savedProvider?.models) && savedProvider.models.some((m: Json) => m.model_id === 'mock-brain'), JSON.stringify((savedProvider?.models || []).map((m: Json) => m.model_id)));
-    check('Failed provider attempt stored nothing (only the mock provider exists)', Array.isArray(providersAfterAdd.json?.providers) && providersAfterAdd.json.providers.length === 1 && providersAfterAdd.json.providers[0].label === 'Mock LLM');
+    const defaultFreeProvider = (providersAfterAdd.json?.providers || []).find((p: Json) => p.kind === 'free');
+    check(
+      'Failed provider attempt stored nothing (only Free AI and the mock provider exist)',
+      Array.isArray(providersAfterAdd.json?.providers) &&
+        providersAfterAdd.json.providers.length === 2 &&
+        defaultFreeProvider?.label === 'Free AI' &&
+        savedProvider?.label === 'Mock LLM',
+      JSON.stringify((providersAfterAdd.json?.providers || []).map((p: Json) => `${p.kind}:${p.label}`))
+    );
 
     const routePlan: [string, string, string, string | null, string | null][] = [
       ['brain', 'mock-brain', 'mock-fast', null, null],
@@ -2070,7 +2084,14 @@ async function main(): Promise<void> {
     // Cleanup: remove provider and verify routes are cleared by the server.
     const provDel = await owner.del(`/api/ai/providers/${provider.id}`);
     const aiAfterDel = await owner.get('/api/ai');
-    check('Removing a provider clears its model routes', provDel.status === 200 && aiAfterDel.json?.providers?.length === 0 && aiAfterDel.json?.routes?.brain?.configured === false, `providers=${aiAfterDel.json?.providers?.length} brain=${JSON.stringify(aiAfterDel.json?.routes?.brain?.configured)}`);
+    check(
+      'Removing a provider clears its model routes',
+      provDel.status === 200 &&
+        aiAfterDel.json?.providers?.length === 1 &&
+        aiAfterDel.json?.providers?.[0]?.kind === 'free' &&
+        aiAfterDel.json?.routes?.brain?.configured === false,
+      `providers=${aiAfterDel.json?.providers?.length} kinds=${JSON.stringify((aiAfterDel.json?.providers || []).map((p: Json) => p.kind))} brain=${JSON.stringify(aiAfterDel.json?.routes?.brain?.configured)}`
+    );
 
     const chatNoAi = await owner.chat({ message: 'This should fail cleanly without a provider.' });
     check('Chat returns a normal JSON error when AI is not configured', chatNoAi.status === 412 && chatNoAi.json?.code === 'ai_not_configured', `status ${chatNoAi.status} body=${chatNoAi.raw.slice(0, 120)}`);

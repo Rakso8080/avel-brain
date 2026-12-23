@@ -9,6 +9,7 @@ import {
   type StreamSink,
   type ToolCall,
 } from '../types';
+import { sortModelInfos } from '@/lib/model-choice';
 import {
   estimateTokens,
   httpProviderError,
@@ -123,7 +124,7 @@ async function listModels(cfg: ProviderConfig): Promise<ModelInfo[]> {
     if (methods.length && !methods.some((x) => x === 'generateContent' || x === 'streamGenerateContent' || x.includes('embed'))) continue;
     out.push({ id: name, label: m.displayName || undefined, methods });
   }
-  return out.sort((a, b) => a.id.localeCompare(b.id));
+  return sortModelInfos(out, 'gemini');
 }
 
 function parseUsage(um: any, req: ChatRequest, outputText: string): { inputTokens: number; outputTokens: number; estimated: boolean } {

@@ -71,6 +71,10 @@ export const addProviderSchema = z.object({
 
 /** Validate a provider connection for real, then store it with the key encrypted. */
 export async function addProvider(workspaceId: string, userId: string, input: z.infer<typeof addProviderSchema>): Promise<ProviderRow> {
+  if (input.kind === 'free') {
+    const existingFree = await queryOne<{ id: string }>(`SELECT id FROM providers WHERE workspace_id = $1 AND kind = 'free' LIMIT 1`, [workspaceId]);
+    if (existingFree) throw new ApiError(409, 'Free AI is already connected to this workspace.', 'free_ai_exists');
+  }
   const existing = await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM providers WHERE workspace_id = $1`, [workspaceId]);
   if ((existing?.n ?? 0) >= 12) throw new ApiError(422, 'Provider limit reached (12 per workspace). Remove an unused provider first.');
   const models = await testProviderConnection({ kind: input.kind, baseUrl: input.base_url, apiKey: input.api_key });
@@ -89,6 +93,7 @@ export async function addProvider(workspaceId: string, userId: string, input: z.
 }
 
 export function defaultLabel(kind: ProviderKind, baseUrl: string): string {
+  if (kind === 'free') return 'Free AI';
   if (kind === 'openai') return 'OpenAI';
   if (kind === 'anthropic') return 'Anthropic';
   if (kind === 'gemini') return 'Google Gemini';

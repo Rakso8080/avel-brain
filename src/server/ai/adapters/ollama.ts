@@ -1,3 +1,4 @@
+import { sortModelInfos } from '@/lib/model-choice';
 import {
   ProviderError,
   type ChatMessage,
@@ -98,10 +99,12 @@ async function listModels(cfg: ProviderConfig): Promise<ModelInfo[]> {
   if (!res.ok) throw httpProviderError(cfg.kind, res.status, await res.text());
   const data = tryParseJson<any>(await res.text());
   const arr: any[] = Array.isArray(data?.models) ? data.models : [];
-  return arr
-    .map((m) => ({ id: String(m.name || m.model || ''), label: m.details?.parameter_size ? `${m.name} (${m.details.parameter_size})` : undefined }))
-    .filter((m) => m.id)
-    .sort((a, b) => a.id.localeCompare(b.id));
+  return sortModelInfos(
+    arr
+      .map((m) => ({ id: String(m.name || m.model || ''), label: m.details?.parameter_size ? `${m.name} (${m.details.parameter_size})` : undefined }))
+      .filter((m) => m.id),
+    'ollama'
+  );
 }
 
 async function doChat(cfg: ProviderConfig, req: ChatRequest, stream: boolean, onEvent?: StreamSink): Promise<ChatResult> {

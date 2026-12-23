@@ -1,3 +1,4 @@
+import { sortModelInfos } from '@/lib/model-choice';
 import {
   ProviderError,
   type ChatMessage,
@@ -93,8 +94,7 @@ async function listModels(cfg: ProviderConfig): Promise<ModelInfo[]> {
     if (!id || typeof id !== 'string') continue;
     out.push({ id: id.replace(/^models\//, ''), label: typeof item?.name === 'string' && item.name !== id ? item.name : undefined });
   }
-  out.sort((a, b) => a.id.localeCompare(b.id));
-  return out;
+  return sortModelInfos(out, cfg.kind);
 }
 
 async function doChat(cfg: ProviderConfig, req: ChatRequest, stream: boolean, onEvent?: StreamSink): Promise<ChatResult> {
