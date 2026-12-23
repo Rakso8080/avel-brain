@@ -129,7 +129,7 @@
     return {
       version: 1,
       workspace: { name: '', owner: '', language: 'en', currency: 'USD', onboarded: false, createdAt: null },
-      settings: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: '', apiKey: '' },
+      settings: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: '', apiKey: '', auto: true, connections: [], activeId: '', cooldowns: {} },
       ideas: [],
       projects: [],
       tasks: [],
@@ -294,11 +294,41 @@
       onboarded: !!ws.onboarded,
       createdAt: ws.createdAt ? txt(ws.createdAt, 40) : null,
     };
+    const connList = [];
+    const seenConn = new Set();
+    for (const raw of arr(st.connections).filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 8)) {
+      const prov = ['openai', 'anthropic', 'gemini'].includes(raw.provider) ? raw.provider : 'openai';
+      const c = {
+        id: SAFE_ID.test(String(raw.id || '')) ? String(raw.id) : uid(),
+        label: txt(raw.label, 60).trim(),
+        provider: prov,
+        baseUrl: prov === 'openai' ? txt(raw.baseUrl, 500).trim() : '',
+        model: txt(raw.model, 200).trim(),
+        apiKey: txt(raw.apiKey, 1000).trim(),
+      };
+      if (!c.model) continue;
+      if (c.id === 'main' || c.id === 'free' || seenConn.has(c.id)) c.id = uid();
+      seenConn.add(c.id);
+      connList.push(c);
+      if (connList.length >= 5) break;
+    }
+    const cool = {};
+    if (st.cooldowns && typeof st.cooldowns === 'object' && !Array.isArray(st.cooldowns)) {
+      for (const [k, v] of Object.entries(st.cooldowns).slice(0, 12)) {
+        if (!SAFE_ID.test(k)) continue;
+        const t = new Date(v).getTime();
+        if (Number.isFinite(t) && t > Date.now() - 1000 && t < Date.now() + 25 * 3600 * 1000) cool[k] = new Date(t).toISOString();
+      }
+    }
     const settings = {
       provider,
       baseUrl: provider === 'openai' ? txt(st.baseUrl, 500).trim() : '',
       model: txt(st.model, 200).trim(),
       apiKey: txt(st.apiKey, 1000).trim(),
+      auto: st.auto !== false,
+      connections: connList,
+      activeId: SAFE_ID.test(String(st.activeId || '')) ? String(st.activeId) : '',
+      cooldowns: cool,
     };
     const usage = {
       requests: Math.max(0, Math.round(numOr(us.requests, 0))),
@@ -507,8 +537,67 @@
       return false;
     }
   }
-  function aiConfigured(cfg = state.settings) {
+  /* Auto-Pilot: a pool of AI connections. The app uses the first one that works
+   * and switches to the next automatically when one runs out of tokens, is
+   * rate-limited or cannot be reached. The built-in free AI is the last
+   * fallback while Auto mode is on. */
+  const FREE_AI = {
+    id: 'free',
+    label: 'Free AI',
+    provider: 'openai',
+    baseUrl: 'https://text.pollinations.ai/v1',
+    model: 'openai-fast',
+    apiKey: '',
+    free: true,
+  };
+  const AI_PROVIDERS = {
+    openai: {
+      label: 'OpenAI',
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      models: ['gpt-6-luna', 'gpt-4o-mini', 'gpt-5.4-mini'],
+    },
+    anthropic: {
+      label: 'Claude',
+      provider: 'anthropic',
+      baseUrl: '',
+      models: ['claude-haiku-5-5', 'claude-haiku-4-5', 'claude-sonnet-5-5'],
+    },
+    gemini: {
+      label: 'Gemini',
+      provider: 'gemini',
+      baseUrl: '',
+      models: ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+    },
+    openrouter: {
+      label: 'OpenRouter',
+      provider: 'openai',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      models: ['openrouter/free', 'nvidia/nemotron-3.5-lightning:free'],
+    },
+    groq: {
+      label: 'Groq',
+      provider: 'openai',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      models: ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
+    },
+  };
+  function brandOf(cfg) {
+    const c = cfg || {};
+    if (c.free) return 'Free AI';
+    if (c.label) return c.label;
+    if (c.provider === 'anthropic') return 'Claude';
+    if (c.provider === 'gemini') return 'Gemini';
+    const base = String(c.baseUrl || '').toLowerCase();
+    if (base.includes('openrouter.ai')) return 'OpenRouter';
+    if (base.includes('groq.com')) return 'Groq';
+    if (isLocalBase(c.baseUrl)) return 'Ollama';
+    if (base.includes('pollinations.ai')) return 'Free AI';
+    return 'OpenAI';
+  }
+  function connectionConfigured(cfg) {
     if (!cfg || !String(cfg.model || '').trim()) return false;
+    if (cfg.free) return true;
     const provider = cfg.provider || 'openai';
     if (provider === 'openai') {
       const base = String(cfg.baseUrl || '').trim();
@@ -517,6 +606,91 @@
       return true;
     }
     return !!String(cfg.apiKey || '').trim();
+  }
+  function aiConfigured(cfg = state.settings) {
+    if (!cfg) return false;
+    if (cfg.auto !== false) return true;
+    return connectionConfigured(cfg) || (Array.isArray(cfg.connections) && cfg.connections.some(connectionConfigured));
+  }
+  function cooldownUntil(id) {
+    const v = state.settings.cooldowns && state.settings.cooldowns[id];
+    const t = v ? new Date(v).getTime() : 0;
+    return t > Date.now() ? t : 0;
+  }
+  function cooldownLeft(id) {
+    const t = cooldownUntil(id);
+    return t ? Math.max(1, Math.ceil((t - Date.now()) / 1000)) : 0;
+  }
+  function setCooldown(id, seconds) {
+    if (!id) return;
+    const secs = Math.max(5, Math.min(86400, Math.round(Number(seconds) || 60)));
+    if (!state.settings.cooldowns || typeof state.settings.cooldowns !== 'object') state.settings.cooldowns = {};
+    const cool = state.settings.cooldowns;
+    cool[id] = new Date(Date.now() + secs * 1000).toISOString();
+    for (const k of Object.keys(cool)) {
+      if (new Date(cool[k]).getTime() <= Date.now()) delete cool[k];
+    }
+    const keys = Object.keys(cool);
+    if (keys.length > 12) {
+      keys.sort((a, b) => new Date(cool[a]) - new Date(cool[b]));
+      for (const k of keys.slice(0, keys.length - 12)) delete cool[k];
+    }
+    save();
+  }
+  function mainConnection() {
+    if (!connectionConfigured(state.settings)) return null;
+    return {
+      id: 'main',
+      label: brandOf(state.settings),
+      provider: state.settings.provider || 'openai',
+      baseUrl: state.settings.baseUrl || '',
+      model: state.settings.model,
+      apiKey: state.settings.apiKey || '',
+      free: false,
+    };
+  }
+  function backupConnections() {
+    return (Array.isArray(state.settings.connections) ? state.settings.connections : [])
+      .filter(connectionConfigured)
+      .map((c) => ({
+        id: c.id,
+        label: c.label || brandOf(c),
+        provider: c.provider || 'openai',
+        baseUrl: c.baseUrl || '',
+        model: c.model,
+        apiKey: c.apiKey || '',
+        free: false,
+      }));
+  }
+  function connectionPool() {
+    const pool = [];
+    const main = mainConnection();
+    if (main) pool.push(main);
+    for (const c of backupConnections()) pool.push(c);
+    if (state.settings.auto !== false) pool.push({ ...FREE_AI });
+    return pool;
+  }
+  function aiStatusLabel() {
+    if (!aiConfigured()) return 'AI off';
+    const pool = connectionPool();
+    if (!pool.length) return 'AI off';
+    const active = pool.find((c) => c.id === state.settings.activeId);
+    const hasKey = pool.some((c) => !c.free);
+    if (state.settings.auto === false) return (active || pool[0]).label;
+    if (active) return active.label + ' · auto';
+    if (hasKey) return 'AI auto';
+    return 'Free AI · auto';
+  }
+  function updateAiChips() {
+    const label = aiStatusLabel();
+    const chip = $('#ai-chip');
+    if (chip) {
+      chip.className = 'chip ' + (label === 'AI off' ? 'rose' : 'green') + ' ai-chip';
+      chip.innerHTML = `${svgIcon('spark', 12)} <span>${esc(label)}</span>`;
+      chip.title = state.settings.auto === false ? 'Auto mode is off. Open Settings to turn it on.' : 'AI switches automatically when a provider runs out of tokens.';
+    }
+    const chatChip = $('#chat-ai-chip');
+    if (chatChip) chatChip.innerHTML = `${svgIcon('spark', 13)} ${esc(label === 'AI off' ? 'No AI connection' : label)}`;
   }
   function geminiBase(cfg) {
     const b = String((cfg && cfg.baseUrl) || '').trim().replace(/\/+$/, '');
@@ -553,7 +727,7 @@
       return { raw };
     }
   }
-  function apiError(data, status) {
+  function aiError(data, status, retryAfter) {
     const d = data || {};
     const msg =
       (d.error && d.error.message) ||
@@ -561,10 +735,13 @@
       (typeof d.error === 'string' ? d.error : '') ||
       (typeof d.raw === 'string' ? d.raw.slice(0, 200) : '') ||
       `HTTP ${status}`;
-    return `AI provider error (${status}): ${String(msg).slice(0, 300)}`;
+    const err = new Error(String(msg).slice(0, 300));
+    err.status = Number(status) || 0;
+    err.retryAfter = Number(retryAfter) || 0;
+    return err;
   }
-  async function aiRequest(cfg, { system = '', messages = [], temperature = 0.4, maxTokens = 1800, count = true } = {}) {
-    if (!aiConfigured(cfg)) throw new Error('No AI provider is configured. Add a provider, model and API key in Settings (Ollama on localhost needs no key).');
+  async function aiRequestOnce(cfg, { system = '', messages = [], temperature = 0.4, maxTokens = 1800, count = true } = {}) {
+    if (!connectionConfigured(cfg)) throw new Error('This AI connection is missing a model or API key.');
     const provider = cfg.provider || 'openai';
     let text = '';
     let usage = null;
@@ -588,7 +765,7 @@
           }),
         });
         const data = await readJson(res);
-        if (!res.ok) throw new Error(apiError(data, res.status));
+        if (!res.ok) throw aiError(data, res.status, res.headers.get('retry-after'));
         text = (data.content || [])
           .filter((b) => b.type === 'text')
           .map((b) => b.text)
@@ -606,7 +783,7 @@
         if (system) body.systemInstruction = { parts: [{ text: system }] };
         const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         const data = await readJson(res);
-        if (!res.ok) throw new Error(apiError(data, res.status));
+        if (!res.ok) throw aiError(data, res.status, res.headers.get('retry-after'));
         text = (data.candidates?.[0]?.content?.parts || [])
           .map((p) => p.text || '')
           .join('')
@@ -623,7 +800,7 @@
           body: JSON.stringify({ model: cfg.model, messages: msgs, temperature }),
         });
         const data = await readJson(res);
-        if (!res.ok) throw new Error(apiError(data, res.status));
+        if (!res.ok) throw aiError(data, res.status, res.headers.get('retry-after'));
         text = String(data.choices?.[0]?.message?.content ?? '').trim();
         usage = { input: data.usage?.prompt_tokens ?? 0, output: data.usage?.completion_tokens ?? 0 };
         modelUsed = data.model || cfg.model;
@@ -645,8 +822,8 @@
     }
     return { text, usage, model: modelUsed };
   }
-  async function aiStream(cfg, { system = '', messages = [], temperature = 0.4, maxTokens = 1200, onDelta, signal } = {}) {
-    if (!aiConfigured(cfg)) throw new Error('No AI provider is configured. Add a provider, model and API key in Settings (Ollama on localhost needs no key).');
+  async function aiStreamOnce(cfg, { system = '', messages = [], temperature = 0.4, maxTokens = 1200, onDelta, signal } = {}) {
+    if (!connectionConfigured(cfg)) throw new Error('This AI connection is missing a model or API key.');
     const provider = cfg.provider || 'openai';
     let text = '';
     let usage = null;
@@ -707,7 +884,7 @@
         });
         if (!res.ok) {
           const data = await readJson(res);
-          throw new Error(apiError(data, res.status));
+          throw aiError(data, res.status, res.headers.get('retry-after'));
         }
         let streamErr = null;
         await readSSE(res, (ev) => {
@@ -734,7 +911,7 @@
         const res = await fetch(url, { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         if (!res.ok) {
           const data = await readJson(res);
-          throw new Error(apiError(data, res.status));
+          throw aiError(data, res.status, res.headers.get('retry-after'));
         }
         await readSSE(res, (ev) => {
           const parts = (ev.candidates && ev.candidates[0] && ev.candidates[0].content && ev.candidates[0].content.parts) || [];
@@ -757,12 +934,12 @@
         });
         if (!res.ok) {
           const data = await readJson(res);
-          throw new Error(apiError(data, res.status));
+          throw aiError(data, res.status, res.headers.get('retry-after'));
         }
         const ctype = String(res.headers.get('content-type') || '').toLowerCase();
         if (ctype.includes('application/json')) {
           const data = await readJson(res);
-          if (data.error) throw new Error(apiError(data, 200));
+          if (data.error) throw aiError(data, 200);
           const choice = data.choices && data.choices[0];
           const msg = choice && choice.message ? choice.message.content : choice ? choice.text : '';
           if (typeof msg === 'string') emit(msg);
@@ -795,6 +972,106 @@
     save();
     return { text, usage, model: modelUsed };
   }
+  function failoverSeconds(err) {
+    const ra = Number(err && err.retryAfter);
+    if (ra > 0) return Math.min(86400, Math.max(5, ra + 2));
+    const st = Number(err && err.status) || 0;
+    if (st === 402) return 3600;
+    if (st === 429) return 90;
+    if (st === 401 || st === 403) return 600;
+    if (st === 404 || st === 400 || st === 422) return 300;
+    return 20;
+  }
+  async function withFailover(kind, opts) {
+    const { silent = false, ...rest } = opts || {};
+    const pool = connectionPool();
+    if (!pool.length) {
+      throw new Error('AI is off. Paste an API key in Settings, or turn Auto on to use free AI.');
+    }
+    const activeAtStart = state.settings.activeId;
+    const preferred = activeAtStart && pool.some((c) => c.id === activeAtStart) ? activeAtStart : pool[0].id;
+    const queue = pool.slice();
+    if (state.settings.auto === false) {
+      // Auto mode off: use one connection only, with no switching and no free AI.
+      queue.length = 0;
+      queue.push(pool.find((c) => c.id === preferred));
+    } else {
+      const activeIdx = queue.findIndex((c) => c.id === preferred);
+      if (activeIdx > 0) queue.unshift(queue.splice(activeIdx, 1)[0]);
+    }
+    const ready = queue.filter((c) => !cooldownUntil(c.id));
+    if (!ready.length) {
+      const next = queue.slice().sort((a, b) => cooldownUntil(a.id) - cooldownUntil(b.id))[0];
+      const left = Math.max(1, Math.ceil((cooldownUntil(next.id) - Date.now()) / 1000));
+      throw new Error(`All AI connections are cooling down. ${next.label} can be used again in ${left} s. Add another key in Settings to switch without waiting.`);
+    }
+    let lastErr = null;
+    let failedPreferred = false;
+    let triedCount = 0;
+    let authFails = 0;
+    for (const conn of ready) {
+      triedCount += 1;
+      let emitted = false;
+      const connOpts = { ...rest };
+      if (kind === 'stream' && rest.onDelta) {
+        connOpts.onDelta = (piece, full) => {
+          emitted = true;
+          rest.onDelta(piece, full);
+        };
+      }
+      try {
+        const res = kind === 'stream' ? await aiStreamOnce(conn, connOpts) : await aiRequestOnce(conn, connOpts);
+        let dirty = false;
+        if (state.settings.activeId !== conn.id) {
+          state.settings.activeId = conn.id;
+          dirty = true;
+        }
+        if (!state.settings.cooldowns || typeof state.settings.cooldowns !== 'object') state.settings.cooldowns = {};
+        if (conn.free) {
+          // The free service allows about one reply per 45 s, so rest it before the next call.
+          state.settings.cooldowns.free = new Date(Date.now() + 47000).toISOString();
+          dirty = true;
+        } else if (state.settings.cooldowns[conn.id]) {
+          delete state.settings.cooldowns[conn.id];
+          dirty = true;
+        }
+        if (dirty) save();
+        if (!silent && conn.id !== preferred) {
+          const old = pool.find((c) => c.id === preferred);
+          const why = failedPreferred ? 'is out of tokens or busy' : 'is cooling down';
+          toast(`AI switched to ${conn.label}. ${old ? old.label + ' ' : ''}${why}.`, 4500);
+        }
+        updateAiChips();
+        return { ...res, connection: conn.id, label: conn.label, switched: conn.id !== preferred };
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        if (kind === 'stream' && emitted) {
+          setCooldown(conn.id, failoverSeconds(err));
+          throw err;
+        }
+        lastErr = err;
+        if (err && (err.status === 401 || err.status === 403)) authFails += 1;
+        if (conn.id === preferred) failedPreferred = true;
+        setCooldown(conn.id, failoverSeconds(err));
+      }
+    }
+    updateAiChips();
+    const base = lastErr && lastErr.message ? String(lastErr.message) : 'The AI request failed.';
+    const waits = pool.map((c) => cooldownLeft(c.id)).filter((n) => n > 0);
+    const left = waits.length ? Math.min(...waits) : 0;
+    let hint = '';
+    if (triedCount && authFails === triedCount) hint = ' Check the API key in Settings.';
+    else if (state.settings.auto === false) hint = ' Turn Auto on to switch to free AI or backup keys automatically.';
+    else if (left && left <= 600) hint = ` Next connection ready in about ${left} s.`;
+    else hint = ' Add another API key in Settings to switch without waiting.';
+    throw new Error(`${base}${hint}`);
+  }
+  function aiRequest(_cfg, opts = {}) {
+    return withFailover('request', opts);
+  }
+  function aiStream(_cfg, opts = {}) {
+    return withFailover('stream', opts);
+  }
   function extractJson(text) {
     let t = String(text || '').trim();
     const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -824,7 +1101,7 @@
     btn.innerHTML = `<span class="spinner"></span> Testing…`;
     const t0 = performance.now();
     try {
-      const res = await aiRequest(cfg, {
+      const res = await aiRequestOnce(cfg, {
         system: 'You are a connection test. Reply with exactly: OK',
         messages: [{ role: 'user', content: 'Reply with OK.' }],
         temperature: 0,
@@ -846,6 +1123,143 @@
     }
   }
 
+  function detectKeyProvider(raw) {
+    const key = String(raw || '').trim().replace(/^Bearer\s+/i, '');
+    if (!key) return null;
+    let name = '';
+    if (/^sk-ant-/i.test(key)) name = 'anthropic';
+    else if (/^sk-or-/i.test(key)) name = 'openrouter';
+    else if (/^gsk_/i.test(key)) name = 'groq';
+    else if (/^AIza/.test(key)) name = 'gemini';
+    else if (/^sk-/.test(key)) name = 'openai';
+    if (!name) return null;
+    const p = AI_PROVIDERS[name];
+    return { name, key, label: p.label, provider: p.provider, baseUrl: p.baseUrl, models: p.models };
+  }
+  /* Tests the key and finds a working model for it. Tries the default models
+   * of the detected provider in order, so retired or renamed models do not
+   * stop the connection. */
+  async function tryConnectKey(raw) {
+    const det = detectKeyProvider(raw);
+    if (!det) {
+      throw new Error('This key is not recognized. Keys start with sk- (OpenAI), sk-ant- (Claude), AIza (Gemini), sk-or- (OpenRouter) or gsk_ (Groq). For another provider, use Advanced setup in Settings.');
+    }
+    let lastErr = null;
+    for (const model of det.models) {
+      const cfg = { provider: det.provider, baseUrl: det.baseUrl, model, apiKey: det.key };
+      try {
+        await aiRequestOnce(cfg, {
+          system: 'You are a connection test. Reply with exactly: OK',
+          messages: [{ role: 'user', content: 'Reply with OK.' }],
+          temperature: 0,
+          maxTokens: 24,
+          count: false,
+        });
+        return { cfg, label: det.label, model };
+      } catch (err) {
+        lastErr = err || lastErr;
+        if (err && (err.name === 'AbortError' || /Could not reach the AI provider/i.test(String(err.message || '')))) throw err;
+      }
+    }
+    throw lastErr || new Error('The key was not accepted.');
+  }
+  async function connectKeyWithUI(raw, outEl, btn, onDone) {
+    const key = String(raw || '').trim();
+    if (!key) {
+      if (outEl) {
+        outEl.style.display = '';
+        outEl.className = 'note err';
+        outEl.textContent = 'Paste an API key first.';
+      }
+      return null;
+    }
+    const old = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Checking…';
+    }
+    if (outEl) {
+      outEl.style.display = '';
+      outEl.className = 'note';
+      outEl.textContent = 'Checking the key and choosing a model…';
+    }
+    try {
+      const found = await tryConnectKey(key);
+      const snap = JSON.stringify(state);
+      const hasMain = !!mainConnection();
+      if (!hasMain) {
+        state.settings.provider = found.cfg.provider;
+        state.settings.baseUrl = found.cfg.baseUrl;
+        state.settings.model = found.cfg.model;
+        state.settings.apiKey = found.cfg.apiKey;
+        state.settings.activeId = 'main';
+        if (state.settings.cooldowns) delete state.settings.cooldowns.main;
+      } else {
+        const list = Array.isArray(state.settings.connections) ? state.settings.connections : (state.settings.connections = []);
+        const dup = list.find((c) => c.apiKey === found.cfg.apiKey && c.provider === found.cfg.provider && c.baseUrl === found.cfg.baseUrl);
+        if (dup) {
+          dup.model = found.cfg.model;
+          dup.label = found.label;
+          if (state.settings.cooldowns) delete state.settings.cooldowns[dup.id];
+        } else {
+          if (list.length >= 5) throw new Error('You can save up to 5 backup connections. Remove one first.');
+          list.unshift({
+            id: uid(),
+            label: found.label,
+            provider: found.cfg.provider,
+            baseUrl: found.cfg.baseUrl,
+            model: found.cfg.model,
+            apiKey: found.cfg.apiKey,
+          });
+        }
+      }
+      logActivity('ai.connected', `AI connected: ${found.label} (${found.cfg.model})`);
+      if (!save(snap)) {
+        if (outEl) outEl.style.display = 'none';
+        return null;
+      }
+      const msg = hasMain
+        ? `Connected to ${found.label} · ${found.cfg.model}. Saved as a backup: it takes over automatically when your primary AI runs out of tokens.`
+        : `Connected to ${found.label} · ${found.cfg.model}. Auto-switch is on.`;
+      if (outEl) {
+        outEl.style.display = '';
+        outEl.className = 'note ok';
+        outEl.textContent = msg;
+      }
+      toast(hasMain ? `Backup AI added: ${found.label}` : `Connected to ${found.label}`);
+      updateAiChips();
+      if (onDone) onDone(found);
+      return found;
+    } catch (err) {
+      const msg = err && err.message ? err.message : 'The key was not accepted.';
+      if (outEl) {
+        outEl.style.display = '';
+        outEl.className = 'note err';
+        outEl.textContent = msg;
+      }
+      toast('Could not connect this key', 3500);
+      return null;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = old;
+      }
+    }
+  }
+  function openKeyGuide() {
+    openModal(
+      `<div class="modal-head"><h3>Get an AI key in about a minute</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
+      <p class="hint" style="margin-bottom:14px">Paste the key in Settings and the app finds the provider and a working model by itself. Free AI already works without a key, but it is shared and slow. Your own key is faster and has more tokens.</p>
+      <div class="guide-list">
+        <div class="glass-soft guide-item"><div><span class="chip green">Free</span> <strong>Google Gemini</strong><p class="hint">1. Open Google AI Studio. 2. Sign in with Google. 3. Click “Create API key” and copy it. It starts with AIza.</p></div><a class="btn btn-sm" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Open AI Studio</a></div>
+        <div class="glass-soft guide-item"><div><span class="chip green">Free</span> <strong>Groq</strong><p class="hint">1. Open Groq Console. 2. Sign in. 3. Click “Create API Key” and copy it. It starts with gsk_.</p></div><a class="btn btn-sm" href="https://console.groq.com/keys" target="_blank" rel="noopener">Open Groq</a></div>
+        <div class="glass-soft guide-item"><div><span class="chip green">Free models</span> <strong>OpenRouter</strong><p class="hint">1. Open OpenRouter. 2. Sign in. 3. Click “Create Key” and copy it. It starts with sk-or-. The app uses the free model router, so you pay nothing.</p></div><a class="btn btn-sm" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">Open OpenRouter</a></div>
+        <div class="glass-soft guide-item"><div><span class="chip">Paid</span> <strong>OpenAI and Claude</strong><p class="hint">OpenAI keys start with sk-. Claude keys start with sk-ant-. Both need credit on your account.</p></div><div style="display:flex;gap:6px;flex-wrap:wrap"><a class="btn btn-sm" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">OpenAI</a><a class="btn btn-sm" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Claude</a></div></div>
+      </div>
+      <div class="modal-foot"><button class="btn btn-primary" type="button" data-close>Got it</button></div>`
+    );
+  }
+
   /* ───────────────────────────── onboarding ───────────────────────────── */
 
   let onboardStep = 1;
@@ -856,6 +1270,7 @@
     const brand = `<div class="brand"><div class="brand-mark">${svgIcon('spark', 19)}</div><div><div class="brand-name">AVEL BRAIN</div><div class="brand-sub">Local Edition</div></div></div>`;
     if (onboardStep === 1) {
       app.innerHTML = `<div class="onboard"><div class="onboard-card glass">${brand}<div class="steps"><i class="on"></i><i></i></div>
+        <span class="eyebrow">Step 1 of 2</span>
         <h1>Welcome to your new Business Brain.</h1>
         <p class="lead">Set up your private workspace. Everything you add stays in this browser (local storage) — no server and no account needed.</p>
         <form id="ob1">
@@ -865,7 +1280,7 @@
             <label class="field"><span class="lbl">Currency</span><select class="input" name="currency">${CURRENCIES.map((c) => `<option value="${c}" ${onboardDraft.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
             <label class="field"><span class="lbl">Language</span><select class="input" name="language"><option value="en" ${onboardDraft.language === 'en' ? 'selected' : ''}>English</option><option value="nb" ${onboardDraft.language === 'nb' ? 'selected' : ''}>Norsk</option></select></label>
           </div>
-          <div class="actions"><button class="btn btn-primary" type="submit">Continue →</button></div>
+          <div class="actions"><button class="btn btn-primary" type="submit">Continue</button></div>
         </form>
         <p class="hint" style="margin-top:16px">Your data is saved only in this browser. Use Settings → Export to keep a copy.</p>
       </div></div>`;
@@ -882,30 +1297,26 @@
       });
       return;
     }
-    const s = state.settings;
     app.innerHTML = `<div class="onboard"><div class="onboard-card glass">${brand}<div class="steps"><i class="on"></i><i class="on"></i></div>
-      <h1>Connect your AI provider</h1>
-      <p class="lead">Optional but recommended. The Brain chat and idea analysis use your own AI key. The key stays in this browser and is sent only to the provider you choose.</p>
-      <form id="ob2">
-        <label class="field"><span class="lbl">Provider</span><select class="input" name="provider" id="ob-provider">
-          <option value="openai" ${s.provider === 'openai' ? 'selected' : ''}>OpenAI or OpenAI-compatible (OpenRouter, Groq, Ollama…)</option>
-          <option value="anthropic" ${s.provider === 'anthropic' ? 'selected' : ''}>Anthropic (Claude)</option>
-          <option value="gemini" ${s.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
-        </select></label>
-        <label class="field"><span class="lbl">Base URL (OpenAI-compatible only)</span><input class="input" name="baseUrl" value="${esc(s.provider === 'openai' ? s.baseUrl || 'https://api.openai.com/v1' : '')}" placeholder="https://api.openai.com/v1"><span class="hint">OpenAI: https://api.openai.com/v1 · Ollama: http://localhost:11434/v1 (start Ollama with OLLAMA_ORIGINS=*; no API key needed on localhost). Used only for OpenAI-compatible providers; Anthropic and Gemini use their official endpoints.</span></label>
-        <label class="field"><span class="lbl">Model</span><input class="input" name="model" value="${esc(s.model || '')}" placeholder="e.g. gpt-4o-mini, claude-3-5-haiku-latest, gemini-2.0-flash"></label>
-        <label class="field"><span class="lbl">API key</span><input class="input" type="password" name="apiKey" value="${esc(s.apiKey || '')}" placeholder="Paste your key" autocomplete="off"><span class="hint">Not needed for Ollama on localhost.</span></label>
-        <div id="ob-test-out" class="note" style="display:none;margin-bottom:12px"></div>
-        <div class="actions"><button class="btn btn-primary" type="submit">Finish setup</button><button class="btn" type="button" id="ob-test">Test connection</button><button class="btn btn-ghost" type="button" id="ob-skip">Skip for now</button></div>
+      <span class="eyebrow">Step 2 of 2</span>
+      <h1>AI is already on.</h1>
+      <p class="lead">AVEL BRAIN connects to AI by itself. Free AI works with no key and no setup. If a provider runs out of tokens, the app switches to the next one automatically.</p>
+      <div class="ai-auto-card">
+        <div class="ai-orb on" aria-hidden="true"><span></span></div>
+        <div><strong>Auto-Pilot is on</strong><div class="hint">Free AI is the fallback. Add your own key to make it faster: your keys are used first, then free AI takes over when tokens run out.</div></div>
+      </div>
+      <form id="ob-key" novalidate>
+        <label class="field" style="margin-bottom:4px"><span class="lbl">Add your own key (optional)</span>
+          <div class="key-row"><input class="input" type="password" name="apiKey" placeholder="Paste any key — OpenAI, Claude, Gemini, OpenRouter or Groq" autocomplete="off" spellcheck="false"><button class="btn" type="submit" id="ob-connect">Connect</button></div>
+          <span class="hint">One paste is enough: the app detects the provider and picks a working model. The key stays in this browser. <button type="button" class="link-btn" id="ob-guide">How to get a free key</button></span>
+        </label>
       </form>
-      <p class="hint" style="margin-top:16px">You can change this later in Settings. This static edition has no server: AI requests go straight from your browser to the provider.</p>
+      <div id="ob-test-out" class="note" style="display:none;margin:10px 0 12px"></div>
+      <div class="actions"><button class="btn btn-primary" type="button" id="ob-start">Enter workspace</button></div>
+      <p class="hint" style="margin-top:16px">Free AI is a shared public service with limits (about 1 reply per 45 s, 100 a day) and it receives your prompts and workspace context. Add a key in Settings to use a provider you choose. This edition has no server: AI requests go straight from your browser to the provider.</p>
     </div></div>`;
-    const form = $('#ob2');
-    syncProviderFields(form);
-    $('#ob-provider').addEventListener('change', () => syncProviderFields(form));
-    const finish = (cfg) => {
+    const finish = () => {
       const snap = JSON.stringify(state);
-      if (cfg) state.settings = cfg;
       state.workspace = {
         name: onboardDraft.workspace,
         owner: onboardDraft.owner,
@@ -921,18 +1332,15 @@
       toast('Welcome to AVEL BRAIN');
       return true;
     };
-    $('#ob-test').addEventListener('click', () => runConnectionTest(aiConfigFromForm(form), $('#ob-test-out'), $('#ob-test')));
-    $('#ob-skip').addEventListener('click', () => finish(aiConfigFromForm(form)));
-    form.addEventListener('submit', (e) => {
+    const form = $('#ob-key');
+    const input = form.querySelector('[name="apiKey"]');
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const cfg = aiConfigFromForm(form);
-      const hasAny = !!(cfg.model || cfg.apiKey || (cfg.provider === 'openai' && cfg.baseUrl && cfg.baseUrl !== 'https://api.openai.com/v1'));
-      if (hasAny && !aiConfigured(cfg)) {
-        toast('Add the model, base URL and API key (Ollama on localhost needs no key), or click “Skip for now”.', 5000);
-        return;
-      }
-      finish(aiConfigured(cfg) ? cfg : null);
+      const found = await connectKeyWithUI(input.value, $('#ob-test-out'), $('#ob-connect'));
+      if (found) input.value = '';
     });
+    $('#ob-guide').addEventListener('click', openKeyGuide);
+    $('#ob-start').addEventListener('click', finish);
   }
 
   /* ───────────────────────────── shell & router ───────────────────────────── */
@@ -974,7 +1382,7 @@
         <div class="brand"><div class="brand-mark">${svgIcon('spark', 19)}</div><div><div class="brand-name">AVEL BRAIN</div><div class="brand-sub">Local Edition</div></div></div>
         <div class="nav-label">Workspace</div>
         ${NAV.map(([key, label, ic]) => `<a class="nav-item ${active === key ? 'active' : ''}" href="#/${key}">${svgIcon(ic)}<span>${label}</span></a>`).join('')}
-        <div class="sidebar-foot">Data stays in this browser.<br>AI calls go from your browser to your provider.</div>
+        <div class="sidebar-foot">Data stays in this browser.<br>AI Auto-Pilot: your key first, free AI as fallback.</div>
       </aside>
       <div class="nav-backdrop" id="nav-backdrop"></div>
       <div class="content">
@@ -983,7 +1391,7 @@
             <button class="btn btn-icon menu-btn" id="menu-btn" aria-label="Menu">${svgIcon('menu')}</button>
             <h2>${esc(VIEW_TITLES[active] || 'Dashboard')}</h2>
           </div>
-          <div class="topbar-right"><button class="btn btn-sm search-btn" id="open-palette" aria-label="Search workspace">${svgIcon('search', 14)}<span class="sb-label">Search…</span><kbd>⌘K</kbd></button><span class="chip">${esc(state.workspace.name || 'Workspace')}</span><span class="chip blue">Local browser storage</span></div>
+          <div class="topbar-right"><button class="btn btn-sm search-btn" id="open-palette" aria-label="Search workspace">${svgIcon('search', 14)}<span class="sb-label">Search…</span><kbd>⌘K</kbd></button><span class="chip ws-chip">${esc(state.workspace.name || 'Workspace')}</span><a class="chip ${aiConfigured() ? 'green' : 'rose'} ai-chip" id="ai-chip" href="#/settings" title="${state.settings.auto === false ? 'Auto mode is off. Open Settings to turn it on.' : 'AI switches automatically when a provider runs out of tokens.'}">${svgIcon('spark', 12)} <span>${esc(aiStatusLabel())}</span></a></div>
         </header>
         <main class="main" id="main"></main>
       </div>
@@ -1044,7 +1452,9 @@
     const analyzed = s.ideas.filter((i) => i.analysis).length;
     const suggestions = [];
     if (!aiConfigured()) {
-      suggestions.push({ title: 'Connect an AI provider', text: 'Chat and idea analysis need your own AI key. It stays in this browser.', link: '#/settings', cta: 'Open settings' });
+      suggestions.push({ title: 'Turn AI on', text: 'Paste an API key in Settings, or turn Auto on to use free AI.', link: '#/settings', cta: 'Open settings' });
+    } else if (!mainConnection() && !backupConnections().length) {
+      suggestions.push({ title: 'Free AI is on — add a key for more', text: 'Free AI is shared and slow (about 1 reply per 45 s, 100 a day). Your own key is faster, and free AI stays as the backup.', link: '#/settings', cta: 'Add a key' });
     }
     if (s.ideas.length === 0) {
       suggestions.push({ title: 'Capture your first idea', text: 'Write down one idea. You can analyze it with AI afterwards.', link: '#/ideas', cta: 'New idea' });
@@ -1066,13 +1476,14 @@
       suggestions.push({ title: 'Ask the Brain what to focus on', text: 'It reads your ideas, projects and notes to answer with your own context.', link: '#/brain', cta: 'Open Brain' });
     }
     main.innerHTML = `
-      <section class="hero glass">
-        <div>
-          <span class="chip cyan" style="margin-bottom:10px">${esc(s.workspace.currency)} · ${s.workspace.language === 'nb' ? 'Norsk' : 'English'}</span>
-          <h1>Good to see you, ${esc(s.workspace.owner || 'there')}.</h1>
-          <p>This is your private business workspace in this browser. AI features use your own provider; nothing is sent anywhere else.</p>
+      <section class="hero">
+        <span class="eyebrow">${esc(s.workspace.currency)} · ${s.workspace.language === 'nb' ? 'Norsk' : 'English'} · Private workspace</span>
+        <h1>Good to see you,<br>${esc(s.workspace.owner || 'there')}.</h1>
+        <p>Your ideas, projects and knowledge — on the record. AI reads your workspace and answers with your own context.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#/ideas">${svgIcon('plus', 15)} New idea</a>
+          <a class="hero-link" href="#/brain">Ask the Brain <svg class="arr" viewBox="0 0 64 10" width="46" height="8" aria-hidden="true"><path d="M0 5h62M57 1l5 4-5 4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></a>
         </div>
-        <canvas id="brain-canvas" aria-hidden="true"></canvas>
       </section>
       <div class="grid stats">
         ${statTile('Ideas', s.ideas.length, `${analyzed} analyzed`)}
@@ -1117,7 +1528,7 @@
             }
           </div>
           <div class="section-title">Workspace insights</div>
-          <div class="glass card">${insightBars()}</div>
+          <div class="glass card">${insightBars()}<canvas id="brain-canvas" class="insight-map" aria-hidden="true"></canvas></div>
         </div>
       </div>`;
     drawBrainCanvas($('#brain-canvas'));
@@ -1138,7 +1549,7 @@
     state.ideas.slice(0, 7).forEach((i) => nodes.push({ id: i.id, type: 'idea' }));
     state.projects.slice(0, 5).forEach((p) => nodes.push({ id: p.id, type: 'project' }));
     state.notes.slice(0, 4).forEach((n) => nodes.push({ id: n.id, type: 'note' }));
-    const colors = { idea: '#7fe3ff', project: '#5b9dff', note: '#a78bfa' };
+    const colors = { idea: '#f2f3f3', project: '#b6c6dc', note: '#cfc8ec' };
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const hash = (s) => {
       let h = 0;
@@ -1155,14 +1566,14 @@
       const cy = h / 2;
       const base = Math.min(w, h) * 0.36;
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * 1.35);
-      g.addColorStop(0, 'rgba(127,227,255,0.85)');
-      g.addColorStop(0.35, 'rgba(91,157,255,0.32)');
-      g.addColorStop(1, 'rgba(91,157,255,0)');
+      g.addColorStop(0, 'rgba(238,243,251,0.85)');
+      g.addColorStop(0.35, 'rgba(170,190,222,0.30)');
+      g.addColorStop(1, 'rgba(120,140,175,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(cx, cy, base * 1.35, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#eaf6ff';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(cx, cy, base * 0.12, 0, Math.PI * 2);
       ctx.fill();
@@ -1173,7 +1584,7 @@
         const rad = base * (0.72 + ((hv >> 3) % 35) / 100);
         const x = cx + Math.cos(ang) * rad;
         const y = cy + Math.sin(ang) * rad * 0.82;
-        ctx.strokeStyle = 'rgba(140,180,255,0.22)';
+        ctx.strokeStyle = 'rgba(220,232,250,0.24)';
         ctx.lineWidth = Math.max(1, dpr * 0.7);
         ctx.beginPath();
         ctx.moveTo(cx, cy);
@@ -2123,19 +2534,19 @@
     const prompts = ['What should I focus on today?', 'Review my ideas and pick the strongest one', 'What are my open tasks?'];
     main.innerHTML = `<div class="page-head"><div><h1>Central Brain</h1><p>Ask questions about your workspace. Answers use the ideas, projects and notes saved here.</p></div><div class="page-actions"><button class="btn btn-sm" id="clear-chat">Clear chat</button></div></div>
       <div class="glass chat-wrap">
-        <div class="chat-top"><span class="chip cyan">${svgIcon('spark', 13)} ${configured ? esc(state.settings.model) : 'No AI provider'}</span><span class="hint">Context: ${state.ideas.length} ideas · ${state.projects.length} projects · ${state.notes.length} notes</span></div>
+        <div class="chat-top"><span class="chip cyan" id="chat-ai-chip">${svgIcon('spark', 13)} ${esc(configured ? aiStatusLabel() : 'No AI connection')}</span><span class="hint">${state.settings.auto !== false ? 'Auto-switch on · ' : ''}Context: ${state.ideas.length} ideas · ${state.projects.length} projects · ${state.notes.length} notes</span></div>
         <div class="chat-log" id="chat-log"></div>
         ${
           configured
             ? `<div class="chat-prompts">${prompts.map((p) => `<button class="btn btn-sm" type="button" data-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
                <form class="chat-form" id="chat-form"><textarea class="input" id="chat-input" placeholder="Ask the Brain…" rows="1" maxlength="4000"></textarea><button class="btn chat-stop" type="button" id="chat-stop">${svgIcon('stop', 14)} Stop</button><button class="btn btn-primary" type="submit" id="chat-send">${svgIcon('send', 15)} Send</button></form>`
-            : `<div class="chat-lock"><span>Connect your own AI provider in Settings to chat with the Brain. Your key stays in this browser. Ollama on localhost needs no key.</span><a class="btn btn-primary btn-sm" href="#/settings">Open settings</a></div>`
+            : `<div class="chat-lock"><span>AI is off. Turn Auto on to use free AI, or paste a key in Settings. Ollama on localhost needs no key.</span><a class="btn btn-primary btn-sm" href="#/settings">Open settings</a></div>`
         }
       </div>`;
     const log = $('#chat-log', main);
     const drawChat = () => {
       if (!state.chat.length) {
-        log.innerHTML = `<div class="empty" style="margin:auto 0"><strong>Ask your Business Brain anything.</strong>${configured ? 'It answers with the ideas, projects and notes saved in this browser.' : 'Add an AI provider in Settings first.'}</div>`;
+        log.innerHTML = `<div class="empty" style="margin:auto 0"><strong>Ask your Business Brain anything.</strong>${configured ? 'It answers with the ideas, projects and notes saved in this browser.' : 'Turn AI on in Settings first.'}</div>`;
         return;
       }
       log.innerHTML = state.chat
@@ -2330,7 +2741,7 @@
     }
     const groupList = Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const groupMax = Math.max(1, ...groupList.map((x) => x[1]));
-    const donut = tasksTotal ? `conic-gradient(#4f8dff 0 ${taskPct}%, rgba(255,255,255,0.08) ${taskPct}% 100%)` : 'rgba(255,255,255,0.08)';
+    const donut = tasksTotal ? `conic-gradient(#dfe7f2 0 ${taskPct}%, rgba(255,255,255,0.08) ${taskPct}% 100%)` : 'rgba(255,255,255,0.08)';
     main.innerHTML = `<div class="page-head"><div><h1>Analytics</h1><p>Real numbers from your local workspace. No estimates and no fake data.</p></div></div>
       <div class="kpi-row">
         ${statTile('Ideas', s.ideas.length, `${analyzed.length} analyzed`)}
@@ -2356,7 +2767,7 @@
         }</div>
         <div class="glass chart-card"><h3>Task progress</h3>${
           tasksTotal
-            ? `<div class="donut-wrap"><div class="donut" style="background:${donut}"><div class="dv">${taskPct}%<small>done</small></div></div><div class="donut-legend"><span><i style="background:#4f8dff"></i>${tasksDone} completed</span><span><i style="background:rgba(255,255,255,0.18)"></i>${tasksTotal - tasksDone} open</span>${s.projects
+            ? `<div class="donut-wrap"><div class="donut" style="background:${donut}"><div class="dv">${taskPct}%<small>done</small></div></div><div class="donut-legend"><span><i style="background:#dfe7f2"></i>${tasksDone} completed</span><span><i style="background:rgba(255,255,255,0.18)"></i>${tasksTotal - tasksDone} open</span>${s.projects
                 .slice(0, 5)
                 .map((p) => {
                   const t = s.tasks.filter((x) => x.projectId === p.id);
@@ -2439,7 +2850,7 @@
   }
   function simChart(result) {
     const series = [
-      ['base', '#5b9dff', 'Base'],
+      ['base', '#dfe7f2', 'Base'],
       ['best', '#3ddc97', 'Best'],
       ['worst', '#ff6b7a', 'Worst'],
     ];
@@ -2463,7 +2874,7 @@
       const pts = rows.map((r, i) => `${x(i, rows.length).toFixed(1)},${y(r.cash).toFixed(1)}`).join(' ');
       svg += `<polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
     }
-    svg += `<text x="${padL}" y="${H - 6}" fill="#8493a8" font-size="11">Month 1</text><text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#8493a8" font-size="11">Month ${result.base.rows.length}</text></svg>`;
+    svg += `<text x="${padL}" y="${H - 6}" fill="#74797c" font-size="11">Month 1</text><text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#74797c" font-size="11">Month ${result.base.rows.length}</text></svg>`;
     return svg + `<div class="legend">${series.map(([, c, l]) => `<span><i style="background:${c}"></i>${l} scenario</span>`).join('')}</div>`;
   }
   function simField(label, key, opts = {}) {
@@ -2625,10 +3036,14 @@
   function exportWorkspace() {
     try {
       const safe = JSON.parse(JSON.stringify(state));
-      safe.settings = { ...safe.settings, apiKey: '' };
+      safe.settings = {
+        ...safe.settings,
+        apiKey: '',
+        connections: (Array.isArray(safe.settings.connections) ? safe.settings.connections : []).map((c) => ({ ...c, apiKey: '' })),
+      };
       const payload = JSON.stringify({ ...safe, exportedAt: now(), exportedFrom: 'avel-brain-local-edition', includesApiKey: false }, null, 2);
       downloadBlob(`avel-brain-local-${new Date().toISOString().slice(0, 10)}.json`, payload, 'application/json');
-      toast('Export file downloaded. Your API key is not included.');
+      toast('Export file downloaded. Your API keys are not included.');
     } catch {
       toast('Could not export the data.');
     }
@@ -2641,7 +3056,24 @@
       }
       const incoming = normalizeState(parsed);
       incoming.workspace.onboarded = true;
-      incoming.settings.apiKey = String((parsed.settings && parsed.settings.apiKey) || '').trim() || state.settings.apiKey || '';
+      const oldSettings = state.settings;
+      incoming.settings.apiKey = String((parsed.settings && parsed.settings.apiKey) || '').trim() || oldSettings.apiKey || '';
+      if (!parsed.settings || typeof parsed.settings !== 'object' || parsed.settings.auto === undefined) incoming.settings.auto = oldSettings.auto !== false;
+      if (!incoming.settings.connections.length) {
+        incoming.settings.connections = Array.isArray(oldSettings.connections) ? oldSettings.connections : [];
+      } else {
+        incoming.settings.connections = incoming.settings.connections
+          .map((c) => {
+            const key = String((c && c.apiKey) || '').trim();
+            if (key) return c;
+            const prev = (oldSettings.connections || []).find((o) => o.id === c.id || (o.provider === c.provider && o.baseUrl === c.baseUrl && o.model === c.model));
+            return prev && prev.apiKey ? { ...c, apiKey: prev.apiKey } : null;
+          })
+          .filter(Boolean);
+        if (!incoming.settings.connections.length) incoming.settings.connections = Array.isArray(oldSettings.connections) ? oldSettings.connections : [];
+      }
+      incoming.settings.activeId = '';
+      incoming.settings.cooldowns = {};
       const apply = () => {
         const snap = JSON.stringify(state);
         state = incoming;
@@ -2689,7 +3121,7 @@
       { group: 'Actions', icon: 'brain', title: 'Open Central Brain', sub: 'Chat with your workspace', run: () => go('brain') },
       { group: 'Actions', icon: 'pulse', title: 'Open Analytics', sub: 'See real workspace numbers', run: () => go('analytics') },
       { group: 'Actions', icon: 'chart', title: 'Open Simulator', sub: 'Run a business scenario', run: () => go('simulator') },
-      { group: 'Actions', icon: 'gear', title: 'Open Settings', sub: 'AI provider and data', run: () => go('settings') },
+      { group: 'Actions', icon: 'gear', title: 'Open Settings', sub: 'AI Auto-Pilot and data', run: () => go('settings') },
       { group: 'Actions', icon: 'download', title: 'Export workspace JSON', sub: 'Backup without your API key', run: () => exportWorkspace() },
     ];
     const data = collectPaletteItems();
@@ -2759,9 +3191,39 @@
     renderList();
     input.focus();
   }
+  function aiPoolHtml() {
+    const rows = [];
+    const activeId = state.settings.activeId;
+    const status = (id) => {
+      const left = cooldownLeft(id);
+      if (left) return `<span class="chip amber">Ready in ${left} s</span>`;
+      if (activeId === id) return '<span class="chip green">Active</span>';
+      return '<span class="chip">Ready</span>';
+    };
+    const main = mainConnection();
+    if (main) {
+      rows.push(
+        `<div class="ai-row"><span class="ai-dot on"></span><div class="ai-row-main"><strong>${esc(main.label)} <span class="chip">Primary</span></strong><span class="hint">${esc(main.model)}${isLocalBase(main.baseUrl) ? ' · local' : ''}</span></div>${status('main')}${activeId !== 'main' ? '<button class="btn btn-sm" type="button" data-use-ai="main">Use</button>' : ''}</div>`
+      );
+    }
+    for (const c of backupConnections()) {
+      rows.push(
+        `<div class="ai-row"><span class="ai-dot on"></span><div class="ai-row-main"><strong>${esc(c.label)} <span class="chip">Backup</span></strong><span class="hint">${esc(c.model)}</span></div>${status(c.id)}${activeId !== c.id ? `<button class="btn btn-sm" type="button" data-use-ai="${esc(c.id)}">Use</button>` : ''}<button class="btn btn-sm btn-ghost btn-icon" type="button" data-del-ai="${esc(c.id)}" aria-label="Remove backup AI ${esc(c.label)}">${svgIcon('trash', 13)}</button></div>`
+      );
+    }
+    if (state.settings.auto !== false) {
+      rows.push(
+        `<div class="ai-row"><span class="ai-dot on"></span><div class="ai-row-main"><strong>Free AI <span class="chip cyan">Fallback</span></strong><span class="hint">${esc(FREE_AI.model)} · no key · shared public service, about 1 reply per 45 s and 100 a day</span></div>${status('free')}</div>`
+      );
+    }
+    if (!rows.length) {
+      rows.push('<div class="ai-row"><div class="ai-row-main"><strong>No AI connection</strong><span class="hint">Paste a key below, or turn Auto on to use free AI.</span></div></div>');
+    }
+    return rows.join('');
+  }
   function viewSettings(main) {
     const s = state;
-    main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Workspace, AI provider and your local data. Nothing leaves this browser unless you call AI or export it.</p></div></div>
+    main.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>Workspace, AI Auto-Pilot and your local data. Nothing leaves this browser unless you call AI or export it.</p></div></div>
       <div class="grid two-col">
         <div>
           <div class="section-title">Workspace</div>
@@ -2776,39 +3238,57 @@
             </div>
             <button class="btn btn-primary" type="submit">Save workspace</button>
           </form>
-          <div class="section-title">AI provider</div>
-          <form class="glass card" id="ai-form">
-            <div class="studio-btns" style="margin-bottom:10px" id="ai-presets">
-              <button class="btn btn-sm" type="button" data-preset="openai">OpenAI</button>
-              <button class="btn btn-sm" type="button" data-preset="anthropic">Anthropic</button>
-              <button class="btn btn-sm" type="button" data-preset="gemini">Google Gemini</button>
-              <button class="btn btn-sm" type="button" data-preset="openrouter">OpenRouter</button>
-              <button class="btn btn-sm" type="button" data-preset="groq">Groq</button>
-              <button class="btn btn-sm" type="button" data-preset="ollama">Ollama (local)</button>
+          <div class="section-title">AI</div>
+          <div class="glass card ai-panel">
+            <div class="ai-panel-head">
+              <div class="ai-orb ${aiConfigured() ? 'on' : ''}" aria-hidden="true"><span></span></div>
+              <div class="ai-panel-title"><strong>AI Auto-Pilot</strong><span class="hint">${aiConfigured() ? (state.settings.auto !== false ? 'On. The app picks a working AI and switches by itself when one runs out of tokens.' : 'Auto mode is off. One connection is used, with no switching and no free AI.') : 'Off. Turn Auto on or add a key.'}</span></div>
+              <label class="switch" title="Auto mode"><input type="checkbox" id="ai-auto" ${state.settings.auto !== false ? 'checked' : ''}><span class="switch-ui" aria-hidden="true"></span><span class="switch-lbl">Auto</span></label>
             </div>
-            <p class="hint" style="margin:0 0 12px">Presets fill the provider and base URL. After that, enter the model and your API key (not needed for local Ollama).</p>
-            <label class="field"><span class="lbl">Provider</span><select class="input" name="provider" id="ai-provider">
-              <option value="openai" ${s.settings.provider === 'openai' ? 'selected' : ''}>OpenAI or OpenAI-compatible (OpenRouter, Groq, Ollama…)</option>
-              <option value="anthropic" ${s.settings.provider === 'anthropic' ? 'selected' : ''}>Anthropic (Claude)</option>
-              <option value="gemini" ${s.settings.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
-            </select></label>
-            <label class="field"><span class="lbl">Base URL (OpenAI-compatible only)</span><input class="input" name="baseUrl" value="${esc(s.settings.provider === 'openai' ? s.settings.baseUrl || '' : '')}" placeholder="https://api.openai.com/v1"><span class="hint">OpenAI: https://api.openai.com/v1 · Ollama: http://localhost:11434/v1 (start Ollama with OLLAMA_ORIGINS=*; no API key needed on localhost). Used only for OpenAI-compatible providers; Anthropic and Gemini use their official endpoints.</span></label>
-            <label class="field"><span class="lbl">Model</span><input class="input" name="model" value="${esc(s.settings.model || '')}" placeholder="e.g. gpt-4o-mini, claude-3-5-haiku-latest, gemini-2.0-flash"></label>
-            <label class="field"><span class="lbl">API key</span><input class="input" type="password" name="apiKey" value="${esc(s.settings.apiKey || '')}" placeholder="Paste your key" autocomplete="off"><span class="hint">Not needed for Ollama on localhost. Stored only in this browser's local storage. Requests go directly from your browser to the provider. Anyone with access to this browser profile can read it, so use a limited key.</span></label>
-            <div id="ai-test-out" class="note" style="display:none;margin-bottom:12px"></div>
-            <div class="actions"><button class="btn btn-primary" type="submit">Save AI settings</button><button class="btn" type="button" id="ai-test">Test connection</button></div>
-          </form>
+            <div class="ai-pool" id="ai-pool">${aiPoolHtml()}</div>
+            <form id="ai-key-form" novalidate>
+              <label class="field" style="margin:0">
+                <span class="lbl">${mainConnection() ? 'Add a backup key (optional)' : 'Paste an API key — any provider'}</span>
+                <div class="key-row"><input class="input" type="password" name="apiKey" id="ai-key-input" placeholder="sk-… / sk-ant-… / AIza… / sk-or-… / gsk_…" autocomplete="off" spellcheck="false"><button class="btn btn-primary" type="submit" id="ai-connect-btn">Connect</button></div>
+                <span class="hint">${mainConnection() ? 'The new key is tested, then kept as a backup. It takes over automatically when your primary AI runs out of tokens.' : 'The app reads the key, detects the provider and picks a working model. One paste and you are done.'} <button type="button" class="link-btn" id="ai-guide-btn">How to get a free key</button></span>
+              </label>
+            </form>
+            <div id="ai-test-out" class="note" style="display:none;margin-top:10px"></div>
+            <details class="advanced">
+              <summary>Advanced: provider, model and base URL</summary>
+              <form id="ai-form" style="margin-top:12px">
+                <div class="studio-btns" style="margin-bottom:10px" id="ai-presets">
+                  <button class="btn btn-sm" type="button" data-preset="openai">OpenAI</button>
+                  <button class="btn btn-sm" type="button" data-preset="anthropic">Anthropic</button>
+                  <button class="btn btn-sm" type="button" data-preset="gemini">Google Gemini</button>
+                  <button class="btn btn-sm" type="button" data-preset="openrouter">OpenRouter</button>
+                  <button class="btn btn-sm" type="button" data-preset="groq">Groq</button>
+                  <button class="btn btn-sm" type="button" data-preset="ollama">Ollama (local)</button>
+                </div>
+                <p class="hint" style="margin:0 0 12px">Presets fill the provider, base URL and a model. Change them if you like. Then enter your API key (not needed for local Ollama) and save.</p>
+                <label class="field"><span class="lbl">Provider</span><select class="input" name="provider" id="ai-provider">
+                  <option value="openai" ${s.settings.provider === 'openai' ? 'selected' : ''}>OpenAI or OpenAI-compatible (OpenRouter, Groq, Ollama…)</option>
+                  <option value="anthropic" ${s.settings.provider === 'anthropic' ? 'selected' : ''}>Anthropic (Claude)</option>
+                  <option value="gemini" ${s.settings.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
+                </select></label>
+                <label class="field"><span class="lbl">Base URL (OpenAI-compatible only)</span><input class="input" name="baseUrl" value="${esc(s.settings.provider === 'openai' ? s.settings.baseUrl || '' : '')}" placeholder="https://api.openai.com/v1"><span class="hint">OpenAI: https://api.openai.com/v1 · Ollama: http://localhost:11434/v1 (start Ollama with OLLAMA_ORIGINS=*; no API key needed on localhost). Used only for OpenAI-compatible providers; Anthropic and Gemini use their official endpoints.</span></label>
+                <label class="field"><span class="lbl">Model</span><input class="input" name="model" value="${esc(s.settings.model || '')}" placeholder="e.g. gpt-6-luna, claude-haiku-5-5, gemini-3.5-flash-lite"></label>
+                <label class="field"><span class="lbl">API key</span><input class="input" type="password" name="apiKey" value="${esc(s.settings.apiKey || '')}" placeholder="Paste your key" autocomplete="off"><span class="hint">Not needed for Ollama on localhost. Stored only in this browser's local storage. Requests go directly from your browser to the provider. Anyone with access to this browser profile can read it, so use a limited key.</span></label>
+                <div class="actions"><button class="btn btn-primary" type="submit">Save advanced settings</button><button class="btn" type="button" id="ai-test">Test this connection</button></div>
+              </form>
+            </details>
+          </div>
         </div>
         <div>
           <div class="section-title">Your data</div>
           <div class="glass card">
-            <p class="hint" style="margin-bottom:12px">Everything lives in localStorage of this browser: ${esc(storageKb())} KB used. Export a JSON file to keep a backup or move to another browser. Exports never include your AI API key.</p>
+            <p class="hint" style="margin-bottom:12px">Everything lives in localStorage of this browser: ${esc(storageKb())} KB used. Export a JSON file to keep a backup or move to another browser. Exports never include your AI API keys.</p>
             <div class="actions"><button class="btn" id="export-btn">${svgIcon('download', 14)} Export JSON</button><button class="btn" id="import-btn">${svgIcon('upload', 14)} Import JSON</button><input type="file" id="import-file" accept="application/json,.json" hidden></div>
             <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
             <button class="btn btn-danger" id="reset-btn">${svgIcon('trash', 14)} Reset all local data</button>
           </div>
           <div class="section-title">About this edition</div>
-          <div class="glass card"><p class="hint">This is the static local edition of AVEL BRAIN. It runs fully in your browser on GitHub Pages with no server and no database. Ideas, projects, tasks, notes, chat and simulations are real and stored in localStorage. AI answers come from the provider you connect above. Cloud sync, multi-user roles, PDF/Word uploads, email and background agents are not part of this static edition; the full self-hosted version in the GitHub repository adds them.</p></div>
+          <div class="glass card"><p class="hint">This is the static local edition of AVEL BRAIN. It runs fully in your browser on GitHub Pages with no server and no database. Ideas, projects, tasks, notes, chat and simulations are real and stored in localStorage. AI answers come from AI Auto-Pilot: your own key when you add one, with free AI as the automatic fallback. Free AI is a shared public service and receives your prompts when it is used. Cloud sync, multi-user roles, PDF/Word uploads, email and background agents are not part of this static edition; the full self-hosted version in the GitHub repository adds them.</p></div>
         </div>
       </div>`;
 
@@ -2835,18 +3315,33 @@
     aiForm.querySelector('[name="provider"]').addEventListener('change', () => syncProviderFields(aiForm));
     aiForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      const cfg = aiConfigFromForm(aiForm);
+      if (!connectionConfigured(cfg)) {
+        toast('Add a model, the base URL and an API key (Ollama on localhost needs no key).', 4500);
+        return;
+      }
       const snap = JSON.stringify(state);
-      state.settings = aiConfigFromForm(aiForm);
-      if (!save(snap)) return;
-      toast('AI settings saved');
+      state.settings.provider = cfg.provider;
+      state.settings.baseUrl = cfg.baseUrl;
+      state.settings.model = cfg.model;
+      state.settings.apiKey = cfg.apiKey;
+      state.settings.activeId = 'main';
+      if (state.settings.cooldowns) delete state.settings.cooldowns.main;
+      logActivity('ai.connected', `AI connected: ${brandOf(state.settings)} (${cfg.model})`);
+      if (!save(snap)) {
+        renderShell();
+        return;
+      }
+      toast(`Main AI saved: ${brandOf(state.settings)} · ${cfg.model}`);
+      renderShell();
     });
     $('#ai-test', main).addEventListener('click', () => runConnectionTest(aiConfigFromForm(aiForm), $('#ai-test-out', main), $('#ai-test', main)));
     const presets = {
-      openai: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', placeholder: 'gpt-4o-mini' },
-      anthropic: { provider: 'anthropic', baseUrl: '', placeholder: 'claude-3-5-haiku-latest' },
-      gemini: { provider: 'gemini', baseUrl: '', placeholder: 'gemini-2.0-flash' },
-      openrouter: { provider: 'openai', baseUrl: 'https://openrouter.ai/api/v1', placeholder: 'openai/gpt-4o-mini' },
-      groq: { provider: 'openai', baseUrl: 'https://api.groq.com/openai/v1', placeholder: 'llama-3.1-8b-instant' },
+      openai: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', placeholder: 'gpt-6-luna' },
+      anthropic: { provider: 'anthropic', baseUrl: '', placeholder: 'claude-haiku-5-5' },
+      gemini: { provider: 'gemini', baseUrl: '', placeholder: 'gemini-3.5-flash-lite' },
+      openrouter: { provider: 'openai', baseUrl: 'https://openrouter.ai/api/v1', placeholder: 'openrouter/free' },
+      groq: { provider: 'openai', baseUrl: 'https://api.groq.com/openai/v1', placeholder: 'openai/gpt-oss-20b' },
       ollama: { provider: 'openai', baseUrl: 'http://localhost:11434/v1', placeholder: 'llama3.1' },
     };
     $$('#ai-presets [data-preset]', main).forEach((b) =>
@@ -2855,13 +3350,64 @@
         if (!p) return;
         aiForm.querySelector('[name="provider"]').value = p.provider;
         aiForm.querySelector('[name="baseUrl"]').value = p.baseUrl;
+        aiForm.querySelector('[name="model"]').value = p.placeholder;
         syncProviderFields(aiForm);
-        const modelEl = aiForm.querySelector('[name="model"]');
-        modelEl.placeholder = 'e.g. ' + p.placeholder;
-        modelEl.focus();
-        toast(`${b.textContent} preset filled. Enter the model${b.dataset.preset === 'ollama' ? ' (no API key needed for local Ollama)' : ' and your API key'}.`);
+        toast(`${b.textContent} preset filled: ${p.placeholder}. Enter your API key and save.`, 4000);
       })
     );
+    $('#ai-auto', main).addEventListener('change', (e) => {
+      const snap = JSON.stringify(state);
+      state.settings.auto = e.target.checked;
+      if (!state.settings.auto && state.settings.activeId === 'free') state.settings.activeId = '';
+      logActivity('ai.auto', `AI auto mode ${e.target.checked ? 'on' : 'off'}`);
+      if (!save(snap)) {
+        renderShell();
+        return;
+      }
+      toast(e.target.checked ? 'Auto mode on: AI switches by itself' : 'Auto mode off');
+      renderShell();
+    });
+    $('#ai-pool', main).addEventListener('click', (e) => {
+      const use = e.target.closest('[data-use-ai]');
+      if (use) {
+        const snap = JSON.stringify(state);
+        state.settings.activeId = use.dataset.useAi;
+        if (state.settings.cooldowns) delete state.settings.cooldowns[use.dataset.useAi];
+        if (!save(snap)) {
+          renderShell();
+          return;
+        }
+        toast('AI connection selected');
+        renderShell();
+        return;
+      }
+      const del = e.target.closest('[data-del-ai]');
+      if (del) {
+        const snap = JSON.stringify(state);
+        const id = del.dataset.delAi;
+        state.settings.connections = (state.settings.connections || []).filter((c) => c.id !== id);
+        if (state.settings.activeId === id) state.settings.activeId = '';
+        if (state.settings.cooldowns) delete state.settings.cooldowns[id];
+        if (!save(snap)) {
+          renderShell();
+          return;
+        }
+        toast('Backup AI removed');
+        renderShell();
+      }
+    });
+    $('#ai-key-form', main).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = $('#ai-key-input', main);
+      const out = $('#ai-test-out', main);
+      const btn = $('#ai-connect-btn', main);
+      const found = await connectKeyWithUI(input.value, out, btn);
+      if (found) {
+        renderShell();
+        toast(`Connected to ${found.label} · ${found.cfg.model}`);
+      }
+    });
+    $('#ai-guide-btn', main).addEventListener('click', openKeyGuide);
 
     $('#export-btn', main).addEventListener('click', exportWorkspace);
     $('#import-btn', main).addEventListener('click', () => $('#import-file', main).click());
@@ -2908,6 +3454,219 @@
         'Reset everything'
       );
     });
+  }
+
+  /* ───────────────────────────── space backdrop ───────────────────────────── */
+
+  function initSpace() {
+    const canvas = $('#space-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const view = { w: 0, h: 0, dpr: 1, stars: [], layer: null, horizon: null, px: 0, py: 0, tx: 0, ty: 0, scroll: 0, tscroll: 0, raf: 0, on: true };
+    const rnd = (i) => {
+      const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const wrap = (v, m) => ((v % m) + m) % m;
+    function build() {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      view.w = w;
+      view.h = h;
+      view.dpr = dpr;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+
+      // Nebula clouds, drawn once per size.
+      const blob = document.createElement('canvas');
+      blob.width = canvas.width;
+      blob.height = canvas.height;
+      const bc = blob.getContext('2d');
+      bc.scale(dpr, dpr);
+      const clouds = [
+        [w * 0.34, h * 0.28, Math.max(w, h) * 0.44, 'rgba(158,178,208,0.11)'],
+        [w * 0.62, h * 0.42, Math.max(w, h) * 0.36, 'rgba(108,128,164,0.10)'],
+        [w * 0.48, h * 0.14, Math.max(w, h) * 0.3, 'rgba(214,224,240,0.07)'],
+        [w * 0.84, h * 0.58, Math.max(w, h) * 0.32, 'rgba(88,104,140,0.08)'],
+        [w * 0.12, h * 0.62, Math.max(w, h) * 0.26, 'rgba(70,84,116,0.07)'],
+      ];
+      for (const [cx, cy, rad, col] of clouds) {
+        const g = bc.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        g.addColorStop(0, col);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        bc.fillStyle = g;
+        bc.fillRect(0, 0, w, h);
+      }
+      view.layer = blob;
+
+      // Horizon: glow, light beam, planet limb and a bright point.
+      const hz = document.createElement('canvas');
+      hz.width = canvas.width;
+      hz.height = canvas.height;
+      const hc = hz.getContext('2d');
+      hc.scale(dpr, dpr);
+      const hx = w * 0.5;
+      const hy = h * 0.7;
+      const hrx = Math.max(w * 0.68, 560);
+      const hry = Math.max(h * 0.3, 220);
+      const glow = hc.createRadialGradient(hx, hy + hry * 0.1, 0, hx, hy + hry * 0.1, Math.max(w * 0.46, 460));
+      glow.addColorStop(0, 'rgba(226,236,255,0.34)');
+      glow.addColorStop(0.28, 'rgba(170,192,230,0.14)');
+      glow.addColorStop(0.62, 'rgba(90,110,150,0.05)');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      hc.fillStyle = glow;
+      hc.fillRect(0, 0, w, h);
+      const beam = (width, alpha) => {
+        const g = hc.createLinearGradient(0, hy - h * 0.42, 0, hy + 4);
+        g.addColorStop(0, 'rgba(214,228,255,0)');
+        g.addColorStop(0.55, `rgba(214,228,255,${(alpha * 0.32).toFixed(3)})`);
+        g.addColorStop(0.92, `rgba(240,246,255,${alpha})`);
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        hc.fillStyle = g;
+        hc.beginPath();
+        hc.moveTo(hx - 3, hy + 2);
+        hc.lineTo(hx - width, hy - h * 0.42);
+        hc.lineTo(hx + width, hy - h * 0.42);
+        hc.lineTo(hx + 3, hy + 2);
+        hc.closePath();
+        hc.fill();
+      };
+      beam(Math.max(120, w * 0.14), 0.22);
+      beam(Math.max(36, w * 0.045), 0.4);
+      const body = hc.createLinearGradient(0, hy, 0, h);
+      body.addColorStop(0, '#0b0d11');
+      body.addColorStop(0.35, '#040507');
+      body.addColorStop(1, '#000000');
+      hc.fillStyle = body;
+      hc.beginPath();
+      hc.ellipse(hx, hy + hry, hrx, hry, 0, 0, Math.PI * 2);
+      hc.fill();
+      const limb = hc.createLinearGradient(hx - hrx, 0, hx + hrx, 0);
+      limb.addColorStop(0, 'rgba(210,224,246,0)');
+      limb.addColorStop(0.28, 'rgba(210,224,246,0.35)');
+      limb.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+      limb.addColorStop(0.72, 'rgba(210,224,246,0.35)');
+      limb.addColorStop(1, 'rgba(210,224,246,0)');
+      hc.strokeStyle = limb;
+      hc.lineWidth = 1.4;
+      hc.beginPath();
+      hc.ellipse(hx, hy + hry, hrx, hry, 0, Math.PI * 1.02, Math.PI * 1.98);
+      hc.stroke();
+      hc.strokeStyle = 'rgba(200,220,255,0.12)';
+      hc.lineWidth = 9;
+      hc.beginPath();
+      hc.ellipse(hx, hy + hry + 5, hrx, hry, 0, Math.PI * 1.04, Math.PI * 1.96);
+      hc.stroke();
+      const flareR = Math.max(46, w * 0.05);
+      const flare = hc.createRadialGradient(hx, hy, 0, hx, hy, flareR);
+      flare.addColorStop(0, 'rgba(255,255,255,0.95)');
+      flare.addColorStop(0.25, 'rgba(230,240,255,0.5)');
+      flare.addColorStop(1, 'rgba(230,240,255,0)');
+      hc.fillStyle = flare;
+      hc.beginPath();
+      hc.arc(hx, hy, flareR, 0, Math.PI * 2);
+      hc.fill();
+      view.horizon = hz;
+
+      const count = Math.round(clamp((w * h) / 6200, 90, 300));
+      const stars = [];
+      for (let i = 0; i < count; i++) {
+        const depth = 0.25 + rnd(i * 3.1 + 1) * 0.75;
+        stars.push({
+          x: rnd(i * 1.7 + 2) * w,
+          y: rnd(i * 2.3 + 7) * h,
+          r: (0.35 + rnd(i * 4.9 + 3) * 1.2) * (0.55 + depth * 0.55),
+          a: 0.22 + rnd(i * 5.3 + 4) * 0.68,
+          sp: 0.3 + rnd(i * 6.7 + 5) * 0.9,
+          ph: rnd(i * 7.9 + 6) * Math.PI * 2,
+          depth,
+          big: rnd(i * 8.1 + 8) > 0.93,
+        });
+      }
+      view.stars = stars;
+    }
+    function paint(t) {
+      const { w, h, dpr, layer, horizon, stars } = view;
+      if (!w || !layer || !horizon) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(layer, 0, 0);
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      for (const s of stars) {
+        const x = wrap(s.x - view.px * 22 * s.depth, w + 40) - 20;
+        const y = wrap(s.y - view.scroll * 0.05 * s.depth - view.py * 14 * s.depth, h + 40) - 20;
+        const tw = reduce ? 0.85 : 0.62 + 0.38 * Math.sin(t * 0.0011 * s.sp + s.ph);
+        const alpha = clamp(s.a * tw, 0, 1);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = s.big ? '#eef4ff' : '#dfe6f2';
+        ctx.beginPath();
+        ctx.arc(x, y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+        if (s.big) {
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.strokeStyle = '#eef4ff';
+          ctx.lineWidth = 0.7;
+          const L = s.r * 4.2;
+          ctx.beginPath();
+          ctx.moveTo(x - L, y);
+          ctx.lineTo(x + L, y);
+          ctx.moveTo(x, y - L);
+          ctx.lineTo(x, y + L);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+      ctx.drawImage(horizon, 0, 0);
+    }
+    function loop(t) {
+      if (!view.on) return;
+      view.px += (view.tx - view.px) * 0.045;
+      view.py += (view.ty - view.py) * 0.045;
+      view.scroll += (view.tscroll - view.scroll) * 0.08;
+      paint(t);
+      view.raf = requestAnimationFrame(loop);
+    }
+    function start() {
+      if (reduce) {
+        paint(0);
+        return;
+      }
+      cancelAnimationFrame(view.raf);
+      view.on = true;
+      view.raf = requestAnimationFrame(loop);
+    }
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        build();
+        if (reduce) paint(0);
+      }, 120);
+    });
+    window.addEventListener('scroll', () => {
+      view.tscroll = window.scrollY || 0;
+    }, { passive: true });
+    if (!reduce) {
+      window.addEventListener('pointermove', (e) => {
+        view.tx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+        view.ty = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+      }, { passive: true });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          view.on = false;
+          cancelAnimationFrame(view.raf);
+        } else {
+          start();
+        }
+      });
+    }
+    build();
+    start();
   }
 
   /* ───────────────────────────── boot ───────────────────────────── */
@@ -2975,5 +3734,6 @@
       navigator.serviceWorker.register('sw.js').catch(() => {});
     });
   }
+  initSpace();
   renderRoute();
 })();
