@@ -129,7 +129,7 @@
     return {
       version: 1,
       workspace: { name: '', owner: '', language: 'en', currency: 'USD', onboarded: false, createdAt: null },
-      settings: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: '', apiKey: '', auto: true, connections: [], activeId: '', cooldowns: {} },
+      settings: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: '', apiKey: '', auto: true, connections: [], activeId: '', cooldowns: {}, fallback: false },
       ideas: [],
       projects: [],
       tasks: [],
@@ -329,6 +329,7 @@
       connections: connList,
       activeId: SAFE_ID.test(String(st.activeId || '')) ? String(st.activeId) : '',
       cooldowns: cool,
+      fallback: st.fallback === true,
     };
     const usage = {
       requests: Math.max(0, Math.round(numOr(us.requests, 0))),
@@ -594,6 +595,12 @@
     if (isLocalBase(c.baseUrl)) return 'Ollama';
     if (base.includes('pollinations.ai')) return 'Free AI';
     return 'OpenAI';
+  }
+  function endpointKey(cfg) {
+    const c = cfg || {};
+    const provider = ['openai', 'anthropic', 'gemini'].includes(c.provider) ? c.provider : 'openai';
+    const base = provider === 'openai' ? String(c.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase() : '';
+    return `${provider}|${base}`;
   }
   function connectionConfigured(cfg) {
     if (!cfg || !String(cfg.model || '').trim()) return false;
@@ -957,9 +964,18 @@
       }
     } catch (err) {
       if (err && err.name === 'TypeError') {
-        throw new Error(
+        const wrapped = new Error(
           'Could not reach the AI provider. Check the base URL, your internet connection, and whether the provider allows direct browser requests (CORS). For Ollama, start it with OLLAMA_ORIGINS=*.'
         );
+        wrapped.streamModel = modelUsed;
+        throw wrapped;
+      }
+      if (err && typeof err === 'object' && !err.streamModel) {
+        try {
+          err.streamModel = modelUsed;
+        } catch {
+          /* ignore */
+        }
       }
       throw err;
     }
@@ -983,7 +999,7 @@
     return 20;
   }
   async function withFailover(kind, opts) {
-    const { silent = false, ...rest } = opts || {};
+    const rest = opts || {};
     const pool = connectionPool();
     if (!pool.length) {
       throw new Error('AI is off. Paste an API key in Settings, or turn Auto on to use free AI.');
@@ -995,7 +1011,8 @@
       // Auto mode off: use one connection only, with no switching and no free AI.
       queue.length = 0;
       queue.push(pool.find((c) => c.id === preferred));
-    } else {
+    } else if (state.settings.fallback !== true) {
+      // A connection picked with Use goes first. After a failover we keep pool order (primary first).
       const activeIdx = queue.findIndex((c) => c.id === preferred);
       if (activeIdx > 0) queue.unshift(queue.splice(activeIdx, 1)[0]);
     }
@@ -1003,10 +1020,11 @@
     if (!ready.length) {
       const next = queue.slice().sort((a, b) => cooldownUntil(a.id) - cooldownUntil(b.id))[0];
       const left = Math.max(1, Math.ceil((cooldownUntil(next.id) - Date.now()) / 1000));
+      if (state.settings.auto === false) throw new Error(`${next.label} is cooling down. Try again in ${left} s.`);
       throw new Error(`All AI connections are cooling down. ${next.label} can be used again in ${left} s. Add another key in Settings to switch without waiting.`);
     }
     let lastErr = null;
-    let failedPreferred = false;
+    let firstFailed = '';
     let triedCount = 0;
     let authFails = 0;
     for (const conn of ready) {
@@ -1035,14 +1053,21 @@
           delete state.settings.cooldowns[conn.id];
           dirty = true;
         }
+        const switched = conn.id !== preferred;
+        const newFallback = state.settings.auto === false || conn.id === pool[0].id ? false : switched || state.settings.fallback === true;
+        if (state.settings.fallback !== newFallback) {
+          state.settings.fallback = newFallback;
+          dirty = true;
+        }
         if (dirty) save();
-        if (!silent && conn.id !== preferred) {
+        if (switched) {
           const old = pool.find((c) => c.id === preferred);
-          const why = failedPreferred ? 'is out of tokens or busy' : 'is cooling down';
-          toast(`AI switched to ${conn.label}. ${old ? old.label + ' ' : ''}${why}.`, 4500);
+          if (firstFailed) toast(`AI switched to ${conn.label}. ${firstFailed} is out of tokens or busy.`, 4500);
+          else if (conn.id === pool[0].id) toast(`AI is back on ${conn.label}.`, 3500);
+          else toast(`AI switched to ${conn.label}.`, 3500);
         }
         updateAiChips();
-        return { ...res, connection: conn.id, label: conn.label, switched: conn.id !== preferred };
+        return { ...res, connection: conn.id, label: conn.label, switched };
       } catch (err) {
         if (err && err.name === 'AbortError') throw err;
         if (kind === 'stream' && emitted) {
@@ -1050,8 +1075,8 @@
           throw err;
         }
         lastErr = err;
+        if (!firstFailed) firstFailed = conn.label;
         if (err && (err.status === 401 || err.status === 403)) authFails += 1;
-        if (conn.id === preferred) failedPreferred = true;
         setCooldown(conn.id, failoverSeconds(err));
       }
     }
@@ -1066,10 +1091,10 @@
     else hint = ' Add another API key in Settings to switch without waiting.';
     throw new Error(`${base}${hint}`);
   }
-  function aiRequest(_cfg, opts = {}) {
+  function aiRequest(opts = {}) {
     return withFailover('request', opts);
   }
-  function aiStream(_cfg, opts = {}) {
+  function aiStream(opts = {}) {
     return withFailover('stream', opts);
   }
   function extractJson(text) {
@@ -1193,6 +1218,7 @@
         state.settings.model = found.cfg.model;
         state.settings.apiKey = found.cfg.apiKey;
         state.settings.activeId = 'main';
+        state.settings.fallback = false;
         if (state.settings.cooldowns) delete state.settings.cooldowns.main;
       } else {
         const list = Array.isArray(state.settings.connections) ? state.settings.connections : (state.settings.connections = []);
@@ -1218,9 +1244,10 @@
         if (outEl) outEl.style.display = 'none';
         return null;
       }
+      const autoOff = state.settings.auto === false;
       const msg = hasMain
-        ? `Connected to ${found.label} · ${found.cfg.model}. Saved as a backup: it takes over automatically when your primary AI runs out of tokens.`
-        : `Connected to ${found.label} · ${found.cfg.model}. Auto-switch is on.`;
+        ? `Connected to ${found.label} · ${found.cfg.model}. Saved as a backup.${autoOff ? ' Auto mode is off, so it is not used until you turn Auto on.' : ' It takes over automatically when your primary AI runs out of tokens.'}`
+        : `Connected to ${found.label} · ${found.cfg.model}.${autoOff ? ' Auto mode is off: turn Auto on to switch automatically.' : ' Auto-switch is on.'}`;
       if (outEl) {
         outEl.style.display = '';
         outEl.className = 'note ok';
@@ -1307,7 +1334,7 @@
       </div>
       <form id="ob-key" novalidate>
         <label class="field" style="margin-bottom:4px"><span class="lbl">Add your own key (optional)</span>
-          <div class="key-row"><input class="input" type="password" name="apiKey" placeholder="Paste any key — OpenAI, Claude, Gemini, OpenRouter or Groq" autocomplete="off" spellcheck="false"><button class="btn" type="submit" id="ob-connect">Connect</button></div>
+          <div class="key-row"><input class="input" type="password" name="apiKey" placeholder="Paste your API key here" autocomplete="off" spellcheck="false"><button class="btn" type="submit" id="ob-connect">Connect</button></div>
           <span class="hint">One paste is enough: the app detects the provider and picks a working model. The key stays in this browser. <button type="button" class="link-btn" id="ob-guide">How to get a free key</button></span>
         </label>
       </form>
@@ -1691,7 +1718,7 @@
     if (btn) btn.innerHTML = `<span class="spinner"></span> ${esc(meta.label)}…`;
     const openHere = () => $('#modal-root').dataset.ideaId === ideaId;
     try {
-      const res = await aiRequest(state.settings, {
+      const res = await aiRequest({
         system: meta.system,
         messages: [{ role: 'user', content: `Idea:\n${JSON.stringify(ideaPayload(idea), null, 2)}` }],
         temperature: 0.4,
@@ -1796,7 +1823,7 @@
       btn.innerHTML = `<span class="spinner"></span> Combining…`;
       out.innerHTML = `<div class="note" style="margin-bottom:10px">Thinking…</div>`;
       try {
-        const res = await aiRequest(state.settings, {
+        const res = await aiRequest({
           system:
             'You are a product strategist inside AVEL BRAIN. Combine two ideas into one stronger concept. Return concise markdown with exactly these sections: "## Combined concept" (a short name and one paragraph), "## How it works" (bullets), "## Why the combination is stronger" (bullets) and "## First validation step" (one short paragraph). Use only the information given. Label assumptions as assumptions and do not invent statistics.',
           messages: [{ role: 'user', content: `Idea A:\n${JSON.stringify(ideaPayload(a), null, 2)}\n\nIdea B:\n${JSON.stringify(ideaPayload(b), null, 2)}` }],
@@ -2031,7 +2058,7 @@
         btn.innerHTML = `<span class="spinner"></span> Analyzing…`;
         if (errBox) errBox.style.display = 'none';
         try {
-          const res = await aiRequest(state.settings, {
+          const res = await aiRequest({
             system:
               'You are a rigorous business analyst inside AVEL BRAIN. Evaluate the idea ONLY from the information given. Do not invent market sizes, customer names or statistics. Return ONLY valid JSON with this exact shape: {"summary": string, "verdict": "promising" | "promising_with_risks" | "weak" | "insufficient_info", "dimensions": [{"key": string, "score": number 0-10, "level": "low" | "medium" | "high", "assessment": string, "basis": "evidence" | "assumption" | "estimate"}], "strengths": string[], "weaknesses": string[], "next_steps": string[]}. Include exactly these dimension keys: market_opportunity, competition, differentiation, demand, profitability, scalability, capital_requirements, execution_complexity, risks. Use basis "evidence" only for facts stated in the idea, "assumption" for untested beliefs and "estimate" for your own estimates.',
             messages: [
@@ -2269,7 +2296,7 @@
     );
     const out = $('#plan-out');
     try {
-      const res = await aiRequest(state.settings, {
+      const res = await aiRequest({
         system:
           'You are a pragmatic project planner inside AVEL BRAIN. Propose 5 to 8 small, concrete tasks for the project given by the user. Return ONLY valid JSON with this shape: {"tasks": [{"title": string, "reason": string}]}. Titles must start with a verb and must be doable in one sitting. Do not invent facts about the business. Return no other text.',
         messages: [
@@ -2641,7 +2668,7 @@
       try {
         const system = `You are the Business Brain of AVEL BRAIN, a private business workspace. Answer in the workspace language (${state.workspace.language === 'nb' ? 'Norwegian' : 'English'}) unless the user writes in another language. Use ONLY the workspace data below when you make claims about the user's ideas, projects, tasks or notes. If data is missing, say so plainly. Never invent numbers, customers or market facts; label assumptions as assumptions. Be concise and concrete.\n\nWORKSPACE DATA:\n${buildBrainContext()}`;
         const msgs = state.chat.slice(-12).map((m) => ({ role: m.role, content: m.content }));
-        const res = await aiStream(state.settings, {
+        const res = await aiStream({
           system,
           messages: msgs,
           temperature: 0.5,
@@ -2671,12 +2698,13 @@
         if (input.isConnected) input.focus();
       } catch (err) {
         if (activeChatAbort !== controller) return;
+        const partialModel = (err && err.streamModel) || state.settings.model || 'AI';
         if (err && err.name === 'AbortError') {
           if (streamText.trim()) {
             const snapStop = JSON.stringify(state);
-            state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
+            state.chat.push({ role: 'assistant', content: streamText, model: partialModel, at: now(), stopped: true });
             if (!save(snapStop)) {
-              state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
+              state.chat.push({ role: 'assistant', content: streamText, model: partialModel, at: now(), stopped: true });
               toast('Partial answer shown but not saved: browser storage is full.', 6000);
             } else {
               toast('Reply stopped. Partial answer saved.');
@@ -2690,8 +2718,8 @@
         } else {
           if (streamText.trim()) {
             const snapPart = JSON.stringify(state);
-            state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
-            if (!save(snapPart)) state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
+            state.chat.push({ role: 'assistant', content: streamText, model: partialModel, at: now() });
+            if (!save(snapPart)) state.chat.push({ role: 'assistant', content: streamText, model: partialModel, at: now() });
           }
           finish();
           drawChat();
@@ -3057,7 +3085,12 @@
       const incoming = normalizeState(parsed);
       incoming.workspace.onboarded = true;
       const oldSettings = state.settings;
-      incoming.settings.apiKey = String((parsed.settings && parsed.settings.apiKey) || '').trim() || oldSettings.apiKey || '';
+      const parsedSettings = parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings) ? parsed.settings : {};
+      // Reuse a local key only for the same provider and endpoint. Never send a key from this browser to a base URL that came from the file.
+      const incomingKey = String(parsedSettings.apiKey || '').trim();
+      if (incomingKey) incoming.settings.apiKey = incomingKey;
+      else if (oldSettings.apiKey && endpointKey(oldSettings) === endpointKey(incoming.settings)) incoming.settings.apiKey = oldSettings.apiKey;
+      else incoming.settings.apiKey = '';
       if (!parsed.settings || typeof parsed.settings !== 'object' || parsed.settings.auto === undefined) incoming.settings.auto = oldSettings.auto !== false;
       if (!incoming.settings.connections.length) {
         incoming.settings.connections = Array.isArray(oldSettings.connections) ? oldSettings.connections : [];
@@ -3066,14 +3099,16 @@
           .map((c) => {
             const key = String((c && c.apiKey) || '').trim();
             if (key) return c;
-            const prev = (oldSettings.connections || []).find((o) => o.id === c.id || (o.provider === c.provider && o.baseUrl === c.baseUrl && o.model === c.model));
-            return prev && prev.apiKey ? { ...c, apiKey: prev.apiKey } : null;
+            const ep = endpointKey(c);
+            const prev = (oldSettings.connections || []).find((o) => o.apiKey && endpointKey(o) === ep && o.model === c.model);
+            return prev ? { ...c, apiKey: prev.apiKey } : null;
           })
           .filter(Boolean);
         if (!incoming.settings.connections.length) incoming.settings.connections = Array.isArray(oldSettings.connections) ? oldSettings.connections : [];
       }
       incoming.settings.activeId = '';
       incoming.settings.cooldowns = {};
+      incoming.settings.fallback = false;
       const apply = () => {
         const snap = JSON.stringify(state);
         state = incoming;
@@ -3250,7 +3285,7 @@
               <label class="field" style="margin:0">
                 <span class="lbl">${mainConnection() ? 'Add a backup key (optional)' : 'Paste an API key — any provider'}</span>
                 <div class="key-row"><input class="input" type="password" name="apiKey" id="ai-key-input" placeholder="sk-… / sk-ant-… / AIza… / sk-or-… / gsk_…" autocomplete="off" spellcheck="false"><button class="btn btn-primary" type="submit" id="ai-connect-btn">Connect</button></div>
-                <span class="hint">${mainConnection() ? 'The new key is tested, then kept as a backup. It takes over automatically when your primary AI runs out of tokens.' : 'The app reads the key, detects the provider and picks a working model. One paste and you are done.'} <button type="button" class="link-btn" id="ai-guide-btn">How to get a free key</button></span>
+                <span class="hint">${mainConnection() ? (state.settings.auto === false ? 'The new key is tested, then kept as a backup. Turn Auto on to switch between connections.' : 'The new key is tested, then kept as a backup. It takes over automatically when your primary AI runs out of tokens.') : 'The app reads the key, detects the provider and picks a working model. One paste and you are done.'} <button type="button" class="link-btn" id="ai-guide-btn">How to get a free key</button></span>
               </label>
             </form>
             <div id="ai-test-out" class="note" style="display:none;margin-top:10px"></div>
@@ -3326,6 +3361,7 @@
       state.settings.model = cfg.model;
       state.settings.apiKey = cfg.apiKey;
       state.settings.activeId = 'main';
+      state.settings.fallback = false;
       if (state.settings.cooldowns) delete state.settings.cooldowns.main;
       logActivity('ai.connected', `AI connected: ${brandOf(state.settings)} (${cfg.model})`);
       if (!save(snap)) {
@@ -3358,7 +3394,8 @@
     $('#ai-auto', main).addEventListener('change', (e) => {
       const snap = JSON.stringify(state);
       state.settings.auto = e.target.checked;
-      if (!state.settings.auto && state.settings.activeId === 'free') state.settings.activeId = '';
+      state.settings.activeId = '';
+      state.settings.fallback = false;
       logActivity('ai.auto', `AI auto mode ${e.target.checked ? 'on' : 'off'}`);
       if (!save(snap)) {
         renderShell();
@@ -3372,6 +3409,7 @@
       if (use) {
         const snap = JSON.stringify(state);
         state.settings.activeId = use.dataset.useAi;
+        state.settings.fallback = false;
         if (state.settings.cooldowns) delete state.settings.cooldowns[use.dataset.useAi];
         if (!save(snap)) {
           renderShell();
@@ -3386,7 +3424,10 @@
         const snap = JSON.stringify(state);
         const id = del.dataset.delAi;
         state.settings.connections = (state.settings.connections || []).filter((c) => c.id !== id);
-        if (state.settings.activeId === id) state.settings.activeId = '';
+        if (state.settings.activeId === id) {
+          state.settings.activeId = '';
+          state.settings.fallback = false;
+        }
         if (state.settings.cooldowns) delete state.settings.cooldowns[id];
         if (!save(snap)) {
           renderShell();
