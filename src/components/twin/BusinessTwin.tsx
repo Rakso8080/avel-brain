@@ -244,8 +244,8 @@ export function BusinessTwin() {
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_350px]">
         <Card padded={false} className="relative overflow-hidden rounded-3xl">
-          <div className="relative h-[540px] w-full sm:h-[620px]">
-            <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(36,112,240,0.16),transparent_58%)]" />
+          <div className="relative h-[560px] w-full sm:h-[660px]">
+            <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(var(--env-a),0.13),transparent_62%)]" />
             {visibleNodes.length === 0 ? (
               <div className="relative z-10 flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
                 <Search size={22} className="text-mist-500" />
@@ -300,7 +300,7 @@ export function BusinessTwin() {
                   ) : null}
                 </div>
                 <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-ink-900/70 px-3 py-1.5 text-[11px] text-mist-300 backdrop-blur">
-                  Drag to orbit · scroll to zoom · click a node to inspect it
+                  Drag to orbit · scroll to zoom · click a node to focus its real relationships
                 </div>
                 {selected ? (
                   <button

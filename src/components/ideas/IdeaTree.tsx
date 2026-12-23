@@ -77,7 +77,7 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
   const [can3d, setCan3d] = useState(true);
   const [failed, setFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelect ?? null);
-  const [category, setCategory] = useState<string | null>(initialSelect ? null : null);
+  const [category, setCategory] = useState<string | null>(null);
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -140,8 +140,8 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
   return (
     <div className={clsx('space-y-3', className)}>
       <Card padded={false} className="relative overflow-hidden rounded-3xl">
-        <div className="relative h-[480px] w-full sm:h-[560px]">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_80%,rgba(52,150,120,0.14),transparent_60%)]" />
+        <div className="relative h-[500px] w-full sm:h-[600px]">
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_78%,rgba(var(--env-a),0.13),transparent_62%)]" />
           {use3d ? (
             <SceneBoundary onError={() => setFailed(true)}>
               <IdeaTreeScene ideas={ideas} links={links} categoryFilter={category} selectedId={selectedId} onSelect={onSelect} />

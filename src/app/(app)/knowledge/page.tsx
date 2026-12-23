@@ -24,6 +24,7 @@ import clsx from 'clsx';
 import { api, errorMessage, formatDate, relativeTime, truncate, useApi } from '@/lib/client';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, InfoNote, Input, Modal, PageHeader, Select, Skeleton, Spinner, Switch, toneForStatus, useToast } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
+import { KnowledgeConstellation } from '@/components/knowledge/KnowledgeConstellation';
 
 function fileIcon(mime: string, name: string) {
   const m = (mime || '').toLowerCase();
@@ -104,18 +105,25 @@ function KnowledgeInner() {
         }
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[
-          ['Documents', stats.total],
-          ['Ready & indexed', stats.ready],
-          ['Processing', stats.processing],
-          ['Failed', stats.failed],
-        ].map(([label, value]) => (
-          <div key={String(label)} className="glass-subtle rounded-xl px-4 py-3">
-            <p className="text-[10.5px] font-medium uppercase tracking-[0.12em] text-mist-500">{label}</p>
-            <p className="mt-1 font-display text-[20px] font-semibold tabular-nums text-mist-50">{value}</p>
-          </div>
-        ))}
+      <div className="mb-5 grid gap-4 xl:grid-cols-[minmax(0,1fr)_290px]">
+        <Card className="rounded-3xl">
+          <KnowledgeConstellation docs={list} onOpen={(id) => setDetailId(id)} />
+        </Card>
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-2">
+          {[
+            ['Documents', stats.total, 'In this workspace'],
+            ['Ready & indexed', stats.ready, 'Searchable by Brain'],
+            ['Processing', stats.processing, 'Extracting text'],
+            ['Failed', stats.failed, 'Needs attention'],
+          ].map(([label, value, sub], i) => (
+            <div key={String(label)} className="glass relative flex flex-col justify-between overflow-hidden rounded-2xl px-4 py-3.5">
+              <span className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-[rgba(var(--env-a),0.7)] to-transparent" />
+              <p className="font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-mist-500">{label}</p>
+              <p className="mt-2 font-display text-[32px] font-semibold leading-none tracking-[-0.04em] tabular-nums text-mist-50">{value}</p>
+              <p className="mt-1.5 text-[10.5px] text-mist-500">{sub}</p>
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="mb-4 flex flex-col gap-2 sm:flex-row">

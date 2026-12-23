@@ -124,6 +124,34 @@ const NAV: NavGroup[] = [
 
 const ALL_NAV = NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.label })));
 
+const MODULE_ROUTES: [string, string][] = [
+  ['/brain', 'brain'],
+  ['/twin', 'twin'],
+  ['/ideas/atlas', 'ideas'],
+  ['/ideas', 'ideas'],
+  ['/discover', 'discover'],
+  ['/knowledge', 'knowledge'],
+  ['/agents', 'agents'],
+  ['/simulations', 'simulations'],
+  ['/launch', 'launch'],
+  ['/compliance', 'launch'],
+  ['/decisions', 'decisions'],
+  ['/analytics', 'analytics'],
+  ['/activity', 'activity'],
+  ['/projects', 'command'],
+  ['/tasks', 'command'],
+  ['/teams', 'command'],
+  ['/approvals', 'agents'],
+  ['/settings', 'settings'],
+];
+
+function moduleFor(pathname: string): string {
+  for (const [prefix, key] of MODULE_ROUTES) {
+    if (pathname === prefix || pathname.startsWith(prefix + '/')) return key;
+  }
+  return 'command';
+}
+
 function bestMatch(pathname: string): { item: NavItem; group: string } | null {
   let best: { item: NavItem; group: string; len: number } | null = null;
   for (const g of NAV) {
@@ -159,7 +187,24 @@ function Shell({ children }: { children: ReactNode }) {
   const [aiOpen, setAiOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
+  const [clock, setClock] = useState<string | null>(null);
   const overview = useApi<any>('/api/overview');
+
+  // Each module gets its own subtle environment light signature.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.module = moduleFor(pathname || '/command');
+    return () => {
+      delete root.dataset.module;
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    const tick = () => setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    tick();
+    const id = window.setInterval(tick, 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Session expiry → login
   useEffect(() => {
@@ -223,14 +268,16 @@ function Shell({ children }: { children: ReactNode }) {
         ) : null}
       </AnimatePresence>
 
-      {/* Sidebar */}
+      {/* Navigation rail — a floating optical instrument panel */}
       <aside
         className={clsx(
-          'fixed inset-y-0 left-0 z-[100] flex w-[264px] flex-col border-r border-white/[0.06] bg-[rgba(7,10,16,0.86)] backdrop-blur-2xl transition-transform duration-300 lg:translate-x-0',
+          'glass-strong fixed bottom-0 left-0 top-0 z-[100] flex w-[264px] flex-col overflow-hidden transition-transform duration-300 lg:bottom-3 lg:left-3 lg:top-3 lg:w-[232px] lg:translate-x-0 lg:rounded-[26px]',
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
-        <div className="flex items-center justify-between px-4 pb-2 pt-5">
+        <span aria-hidden className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white/35 to-transparent" />
+        <span aria-hidden className="pointer-events-none absolute bottom-24 right-0 top-24 hidden w-px bg-gradient-to-b from-transparent via-[rgba(var(--env-a),0.5)] to-transparent lg:block" />
+        <div className="flex items-center justify-between px-4 pb-3 pt-5">
           <Link href="/command" className="rounded-xl outline-none" aria-label="AVEL BRAIN — Command Center">
             <Brand />
           </Link>
@@ -243,8 +290,12 @@ function Shell({ children }: { children: ReactNode }) {
 
         <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-1">
           {NAV.map((group) => (
-            <div key={group.label} className="mb-4">
-              <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-mist-500">{group.label}</p>
+            <div key={group.label} className="mb-3.5">
+              <p className="mb-1.5 flex items-center gap-2 px-2.5 font-mono text-[9px] font-medium uppercase tracking-[0.22em] text-mist-500">
+                <span className="h-1 w-1 rounded-full bg-[rgba(var(--env-a),0.75)] shadow-[0_0_6px_rgba(var(--env-a),0.9)]" />
+                {group.label}
+                <span className="ml-auto h-px flex-1 bg-white/[0.055]" />
+              </p>
               <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const active = current?.item.href === item.href;
@@ -256,18 +307,19 @@ function Shell({ children }: { children: ReactNode }) {
                       key={item.href}
                       href={item.href}
                       className={clsx(
-                        'group relative flex items-center gap-2.5 rounded-xl px-2.5 py-[7px] text-[13px] font-medium transition-colors',
-                        active ? 'text-mist-50' : 'text-mist-400 hover:bg-white/[0.045] hover:text-mist-100'
+                        'group relative flex items-center gap-2.5 rounded-xl px-2.5 py-[7px] text-[12.5px] font-medium transition-all duration-200',
+                        active ? 'text-mist-50' : 'text-mist-400 hover:translate-x-0.5 hover:bg-white/[0.04] hover:text-mist-100'
                       )}
                     >
                       {active ? (
                         <motion.span
                           layoutId="nav-active"
-                          className="absolute inset-0 rounded-xl border border-azure-400/20 bg-gradient-to-r from-azure-500/20 to-azure-500/[0.04] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)]"
+                          className="absolute inset-0 rounded-xl border border-[rgba(var(--env-a),0.26)] bg-[linear-gradient(90deg,rgba(var(--env-a),0.19),rgba(var(--env-a),0.035))] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_0_26px_-14px_rgba(var(--env-a),0.8)]"
                           transition={{ type: 'spring', stiffness: 500, damping: 40 }}
                         />
                       ) : null}
-                      <Icon size={15.5} className={clsx('relative z-10 shrink-0 transition-colors', active ? 'text-azure-300' : 'text-mist-500 group-hover:text-mist-300')} />
+                      {active ? <span className="absolute left-0 top-1/2 z-10 h-4 w-[2px] -translate-y-1/2 rounded-full bg-[rgb(var(--env-a))] shadow-[0_0_10px_rgba(var(--env-a),0.95)]" /> : null}
+                      <Icon size={15.5} className={clsx('relative z-10 shrink-0 transition-colors', active ? 'text-[rgb(var(--env-a))]' : 'text-mist-500 group-hover:text-mist-300')} />
                       <span className="relative z-10 flex-1 truncate">{item.label}</span>
                       {badge ? (
                         <span
@@ -287,9 +339,10 @@ function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="space-y-2 border-t border-white/[0.06] p-3">
+        <div className="space-y-2 border-t border-white/[0.055] p-3">
           {/* AI status */}
-          <div className="glass-subtle flex items-center gap-2.5 rounded-xl px-3 py-2.5">
+          <div className="glass-subtle relative flex items-center gap-2.5 overflow-hidden rounded-xl px-3 py-2.5">
+            <span aria-hidden className="absolute inset-y-0 left-0 w-px bg-[rgba(var(--env-a),0.65)]" />
             <span className="relative flex h-2 w-2 shrink-0">
               <span className={clsx('absolute inline-flex h-full w-full rounded-full opacity-60', aiConfigured ? 'animate-ping bg-emerald-400' : 'bg-amber-400')} />
               <span className={clsx('relative inline-flex h-2 w-2 rounded-full', aiConfigured ? 'bg-emerald-400' : 'bg-amber-400')} />
@@ -311,20 +364,30 @@ function Shell({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Main column */}
-      <div className="flex min-h-screen flex-col lg:pl-[264px]">
-        <header className="sticky top-0 z-[60] flex h-[56px] items-center gap-3 border-b border-white/[0.06] bg-[rgba(5,7,11,0.72)] px-3 backdrop-blur-xl sm:px-5">
+      <div className="relative flex min-h-screen flex-col lg:pl-[244px]">
+        <header className="sticky top-0 z-[60] flex h-[60px] items-center gap-3 border-b border-white/[0.055] bg-[rgba(4,7,13,0.55)] px-3 backdrop-blur-2xl sm:px-5 lg:px-8">
           <button onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-mist-300 transition hover:bg-white/8 hover:text-mist-50 lg:hidden" aria-label="Open navigation">
             <Menu size={18} />
           </button>
-          <div className="flex min-w-0 items-center gap-2 text-[13px]">
-            <span className="hidden text-mist-500 sm:inline">{current?.group ?? 'Workspace'}</span>
-            {current ? <ChevronRight size={13} className="hidden text-mist-600 sm:block" /> : null}
-            <span className="truncate font-medium text-mist-100">{current?.item.label ?? 'AVEL BRAIN'}</span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="hidden items-center gap-2 sm:inline-flex">
+              <span className="signal-dot" />
+              <span className="font-mono text-[9.5px] font-medium uppercase tracking-[0.2em] text-mist-500">{current?.group ?? 'Workspace'}</span>
+            </span>
+            {current ? <ChevronRight size={12} className="hidden text-mist-600 sm:block" /> : null}
+            <span className="truncate text-[13px] font-medium text-mist-100">{current?.item.label ?? 'AVEL BRAIN'}</span>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <div className="mr-1 hidden items-center gap-2.5 border-r border-white/[0.07] pr-3.5 xl:flex">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.16em] text-mist-500">
+                <span className={clsx('h-1.5 w-1.5 rounded-full', aiConfigured === false ? 'bg-amber-400' : 'bg-emerald-400')} />
+                {aiConfigured === false ? 'AI offline' : 'System live'}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-mist-300">{clock ?? '--:--'}</span>
+            </div>
             <button
               onClick={() => setPaletteOpen(true)}
-              className="hidden h-9 items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 text-[13px] text-mist-400 transition hover:border-white/15 hover:bg-white/[0.06] hover:text-mist-200 md:inline-flex"
+              className="hidden h-9 items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.035] px-3 text-[12.5px] text-mist-400 transition hover:border-[rgba(var(--env-a),0.35)] hover:bg-white/[0.06] hover:text-mist-100 md:inline-flex"
             >
               <Search size={14} />
               <span className="pr-8">Search workspace…</span>
@@ -334,7 +397,7 @@ function Shell({ children }: { children: ReactNode }) {
               <Search size={17} />
             </button>
             <VoiceControl />
-            <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-9">
+            <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-9 shadow-[0_0_28px_-8px_rgba(var(--env-a),0.75)]">
               Ask Brain
             </Button>
           </div>
@@ -357,7 +420,16 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         ) : null}
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 py-7 sm:px-6 lg:px-9 lg:py-8">
+          <motion.div
+            key={pathname}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {children}
+          </motion.div>
+        </main>
       </div>
 
       {/* AI drawer */}

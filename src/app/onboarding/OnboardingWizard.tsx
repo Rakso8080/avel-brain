@@ -455,8 +455,8 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
             <Link href={step === 1 ? '/onboarding' : '/command'} className="pointer-events-none">
               <Brand size={34} />
             </Link>
-            {step > 1 && step < 6 ? (
-              <span className="hidden items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.03] px-3 py-1.5 text-[11.5px] text-mist-300 sm:inline-flex">
+                                    {step > 1 && step < 6 ? (
+              <span className="hidden items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.03] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-mist-300 sm:inline-flex">
                 <ShieldCheck size={13} className="text-emerald-300" />
                 Self-hosted · keys encrypted at rest
               </span>
@@ -505,9 +505,10 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
                     </ul>
                   </div>
 
-                  <div className="glass-strong rounded-3xl p-6 sm:p-7">
-                    <h2 className="font-display text-[18px] font-semibold tracking-tight text-mist-50">Create your workspace</h2>
-                    <p className="mt-1 text-[13px] text-mist-400">This takes less than a minute.</p>
+                  <div className="glass-strong auth-shell rounded-[28px] p-6 sm:p-7">
+                    <div className="page-eyebrow">Initialize workspace</div>
+                    <h2 className="font-display text-[24px] font-semibold tracking-[-0.03em] text-mist-50">Create your workspace</h2>
+                    <p className="mt-1 text-[13px] text-mist-400">This takes less than a minute. Everything runs on your infrastructure.</p>
                     <div className="mt-6 space-y-4">
                       {step1Error ? <InfoNote tone="red">{step1Error}</InfoNote> : null}
                       <div className="grid gap-4 sm:grid-cols-2">
@@ -602,7 +603,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
               {step === 2 ? (
                 <div>
                   <div className="mb-6 max-w-2xl">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-azure-300/80">Step 2 · Connect intelligence</p>
+                    <p className="page-eyebrow">Step 2 · Connect intelligence</p>
                     <h2 className="font-display text-[28px] font-semibold tracking-tight text-mist-50">Connect your AI provider</h2>
                     <p className="mt-2 text-sm leading-relaxed text-mist-300">
                       Choose where your Business Brain gets its intelligence. You connect your own account — AVEL BRAIN never sees your provider password, and you pay the provider directly.
@@ -665,7 +666,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
               {step === 3 ? (
                 <div className="mx-auto max-w-3xl">
                   <div className="mb-6">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-azure-300/80">Step 3 · Validate connection</p>
+                    <p className="page-eyebrow">Step 3 · Validate connection</p>
                     <h2 className="font-display text-[28px] font-semibold tracking-tight text-mist-50">Connection validated</h2>
                     <p className="mt-2 text-sm leading-relaxed text-mist-300">
                       We tested each provider with a live request to its API. Authentication and model discovery are checked — nothing is marked connected without a real successful response.
@@ -750,7 +751,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
               {step === 4 ? (
                 <div className="mx-auto max-w-4xl">
                   <div className="mb-6">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-azure-300/80">Step 4 · Select models</p>
+                    <p className="page-eyebrow">Step 4 · Select models</p>
                     <h2 className="font-display text-[28px] font-semibold tracking-tight text-mist-50">Route the right model to each task</h2>
                     <p className="mt-2 max-w-2xl text-sm leading-relaxed text-mist-300">
                       Not every task needs the same model. Use a strong model for reasoning and a fast, cheaper one for quick helpers. Roles left on “Same as Main Business Brain” reuse the brain route.
@@ -850,7 +851,7 @@ export function OnboardingWizard({ mode, workspace, ownerName }: WizardProps) {
               {step === 5 ? (
                 <div className="mx-auto max-w-3xl">
                   <div className="mb-6">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-azure-300/80">Step 5 · Test the AI Brain</p>
+                    <p className="page-eyebrow">Step 5 · Test the AI Brain</p>
                     <h2 className="font-display text-[28px] font-semibold tracking-tight text-mist-50">Test your AI Brain</h2>
                     <p className="mt-2 text-sm leading-relaxed text-mist-300">
                       We send a real request through your configured model route. Setup is only marked complete after this succeeds.

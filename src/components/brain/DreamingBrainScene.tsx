@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { HoloBloom, HoloParticles, HoloPlatform, HoloStudio } from '@/components/three/Holo';
 
 export interface BrainMapNode {
   key: string;
@@ -51,230 +52,306 @@ function mulberry32(seed: number) {
 
 const MAX_NODE_MARKERS = 64;
 
-/** Deterministic 3D position for a node, inside the brain ellipsoid. */
+function organShape(x: number, y: number, z: number): [number, number, number] {
+  // cerebrum ellipsoid with a slight frontal taper and longitudinal fissure
+  const frontal = z > 0 ? 1 - z * 0.1 : 1;
+  let px = x * 1.28 * frontal;
+  if (Math.abs(px) < 0.068) px = Math.sign(px || 1) * (0.068 + Math.abs(y) * 0.025);
+  return [px, y * 0.84 + 0.05, z * 1.0];
+}
+
+/** Deterministic 3D position for a real node, on the brain surface. */
 function nodePosition(index: number, total: number): [number, number, number] {
   const golden = Math.PI * (3 - Math.sqrt(5));
   const y = 1 - (index / Math.max(1, total - 1)) * 2;
   const radius = Math.sqrt(Math.max(0, 1 - y * y));
   const theta = golden * index;
-  const r = 0.58 + ((index * 37) % 100) / 100 * 0.36;
-  return [Math.cos(theta) * radius * r * 1.12, y * r * 0.8, Math.sin(theta) * radius * r * 0.95];
+  const r = 1.05 + ((index * 37) % 100) / 100 * 0.1;
+  const [px, py, pz] = organShape(Math.cos(theta) * radius * r, y * r, Math.sin(theta) * radius * r * 0.92);
+  return [px, py, pz];
 }
 
-interface ShellPoint {
+interface CloudPoint {
   pos: [number, number, number];
-  size: number;
-  color: [number, number, number];
   phase: number;
+  size: number;
+  warm: boolean;
 }
 
-function buildShell(): ShellPoint[] {
+function buildBrainCloud(): CloudPoint[] {
   const rand = mulberry32(20261222);
-  const pts: ShellPoint[] = [];
-  const deep = new THREE.Color('#1c54c4');
-  const mid = new THREE.Color('#5f9bff');
-  const light = new THREE.Color('#cfe4ff');
-  const white = new THREE.Color('#ffffff');
-  const tmp = new THREE.Color();
-
-  const pushPoint = (x: number, y: number, z: number, sizeBase: number) => {
-    const t = rand();
-    if (t < 0.1) tmp.copy(white);
-    else if (t < 0.5) tmp.copy(mid).lerp(light, rand());
-    else tmp.copy(deep).lerp(mid, rand());
-    const bright = 0.55 + rand() * 0.5;
-    // Rare brighter accent pixels
-    const accented = rand() > 0.94;
-    pts.push({
-      pos: [x, y, z],
-      size: (rand() > 0.9 ? sizeBase * 1.55 : sizeBase) * (accented ? 1.3 : 1),
-      color: [tmp.r * bright, tmp.g * bright, tmp.b * bright],
-      phase: rand() * Math.PI * 2,
-    });
+  const pts: CloudPoint[] = [];
+  const push = (x: number, y: number, z: number, sizeBase: number) => {
+    const [px, py, pz] = organShape(x, y, z);
+    pts.push({ pos: [px, py, pz], phase: rand() * Math.PI * 2, size: (0.7 + rand() * 0.9) * sizeBase, warm: rand() > 0.86 });
   };
 
-  // Cerebrum (two hemispheres with a longitudinal fissure)
-  for (let i = 0; i < 2300; i++) {
+  // Cerebrum — folded shell, denser near the cortex
+  for (let i = 0; i < 3600; i++) {
     const theta = rand() * Math.PI * 2;
     const phi = Math.acos(2 * rand() - 1);
-    const r = 0.86 + rand() * 0.14;
-    let x = 1.14 * r * Math.sin(phi) * Math.cos(theta);
-    const y = 0.82 * r * Math.cos(phi) + 0.05;
-    const z = 0.96 * r * Math.sin(phi) * Math.sin(theta);
-    if (Math.abs(x) < 0.075) x = Math.sign(x || 1) * (0.075 + rand() * 0.05);
-    // Slight frontal narrowing
-    const frontal = z > 0 ? 1 - z * 0.12 : 1;
-    pushPoint(x * frontal, y, z, 0.038);
+    const r = 0.94 + rand() * 0.11;
+    push(Math.sin(phi) * Math.cos(theta) * r, Math.cos(phi) * r, Math.sin(phi) * Math.sin(theta) * r, 1);
   }
   // Cerebellum (lower back)
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 720; i++) {
     const theta = rand() * Math.PI * 2;
     const phi = Math.acos(2 * rand() - 1);
     const r = 0.82 + rand() * 0.18;
-    pushPoint(0.62 * r * Math.sin(phi) * Math.cos(theta), -0.5 + 0.3 * r * Math.cos(phi), -0.66 + 0.36 * r * Math.sin(phi) * Math.sin(theta), 0.032);
+    push(0.66 * r * Math.sin(phi) * Math.cos(theta), -0.62 + 0.28 * r * Math.cos(phi), -0.72 + 0.34 * r * Math.sin(phi) * Math.sin(theta), 0.92);
   }
   // Brainstem
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 280; i++) {
     const a = rand() * Math.PI * 2;
-    const rr = 0.1 + rand() * 0.07;
-    pushPoint(Math.cos(a) * rr, -0.62 - rand() * 0.36, -0.14 + Math.sin(a) * rr, 0.03);
+    const rr = 0.075 + rand() * 0.055;
+    push(Math.cos(a) * rr, -0.68 - rand() * 0.38, -0.14 + Math.sin(a) * rr, 0.82);
   }
   return pts;
 }
 
-function BrainShell({ impulseRef }: { impulseRef: React.MutableRefObject<number> }) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-  const matRef = useRef<THREE.MeshBasicMaterial>(null);
-  const pts = useMemo(() => buildShell(), []);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
+function CorticalCloud({ impulseRef }: { impulseRef: React.MutableRefObject<number> }) {
+  const mat = useRef<THREE.ShaderMaterial>(null);
+  const group = useRef<THREE.Group>(null);
+  const pts = useMemo(() => buildBrainCloud(), []);
 
-  useLayoutEffect(() => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    const color = new THREE.Color();
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      dummy.position.set(p.pos[0], p.pos[1], p.pos[2]);
-      dummy.rotation.set(p.phase, p.phase * 0.7, 0);
-      dummy.scale.setScalar(p.size);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      color.setRGB(p.color[0], p.color[1], p.color[2]);
-      mesh.setColorAt(i, color);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [pts, dummy]);
+  const geo = useMemo(() => {
+    const n = pts.length;
+    const positions = new Float32Array(n * 3);
+    const phases = new Float32Array(n);
+    const sizes = new Float32Array(n);
+    const tint = new Float32Array(n);
+    pts.forEach((p, i) => {
+      positions[i * 3] = p.pos[0];
+      positions[i * 3 + 1] = p.pos[1];
+      positions[i * 3 + 2] = p.pos[2];
+      phases[i] = p.phase;
+      sizes[i] = p.size;
+      tint[i] = p.warm ? 1 : 0;
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    g.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    g.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    g.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
+    return g;
+  }, [pts]);
 
-  useFrame((state) => {
-    const mesh = meshRef.current;
-    if (mesh) {
-      // Gentle breathing of the whole brain
-      const breathe = 1 + Math.sin(state.clock.elapsedTime * 0.9) * 0.008;
-      mesh.scale.setScalar(breathe);
-      // Sparkle: rotate slowly
-      mesh.rotation.y = Math.sin(state.clock.elapsedTime * 0.1) * 0.08;
-    }
-    if (matRef.current) {
-      const k = 1 + Math.min(1.4, impulseRef.current) * 1.1;
-      matRef.current.color.setScalar(k);
-    }
-  });
+  useEffect(() => () => geo.dispose(), [geo]);
 
-  return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, pts.length]} frustumCulled={false}>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial ref={matRef} vertexColors toneMapped={false} transparent opacity={0.92} />
-    </instancedMesh>
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uPulse: { value: 0 },
+      uPixelRatio: { value: 1 },
+    }),
+    []
   );
-}
-
-function DustField() {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const dust = useMemo(() => {
-    const rand = mulberry32(777);
-    const arr: { a: number; r: number; y: number; s: number; speed: number; phase: number }[] = [];
-    for (let i = 0; i < 130; i++) {
-      arr.push({ a: rand() * Math.PI * 2, r: 1.7 + rand() * 1.8, y: (rand() - 0.5) * 2.2, s: 0.012 + rand() * 0.02, speed: 0.02 + rand() * 0.05, phase: rand() * 6.28 });
-    }
-    return arr;
-  }, []);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-
-  useFrame((state) => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    const t = state.clock.elapsedTime;
-    for (let i = 0; i < dust.length; i++) {
-      const d = dust[i];
-      const a = d.a + t * d.speed;
-      dummy.position.set(Math.cos(a) * d.r, d.y + Math.sin(t * 0.4 + d.phase) * 0.12, Math.sin(a) * d.r * 0.8);
-      dummy.scale.setScalar(d.s * (0.7 + 0.5 * Math.sin(t + d.phase)));
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  });
-
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, dust.length]} frustumCulled={false}>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial color="#9cc8ff" transparent opacity={0.35} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-    </instancedMesh>
-  );
-}
-
-function EventStreams({ pulse, nodePositions }: { pulse: BrainPulse | null; nodePositions: Map<string, [number, number, number]> }) {
-  const COUNT = 56;
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const streams = useRef<{ start: number; from: THREE.Vector3; to: THREE.Vector3; dur: number; spin: number; size: number }[] | null>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const lastId = useRef<string | null>(null);
-  const impulseRef = useRef(0);
-
-  useEffect(() => {
-    if (!pulse || pulse.id === lastId.current) return;
-    lastId.current = pulse.id;
-    const now = performance.now() / 1000;
-    const target = pulse.targetKey && nodePositions.get(pulse.targetKey) ? new THREE.Vector3(...nodePositions.get(pulse.targetKey)!) : new THREE.Vector3(0, 0.05, 0);
-    const rand = mulberry32(pulse.id.split('').reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7));
-    const arr: { start: number; from: THREE.Vector3; to: THREE.Vector3; dur: number; spin: number; size: number }[] = [];
-    for (let i = 0; i < COUNT; i++) {
-      const a = rand() * Math.PI * 2;
-      const elev = (rand() - 0.5) * 1.6;
-      const dist = 3.6 + rand() * 1.8;
-      const from = new THREE.Vector3(Math.cos(a) * dist, Math.sin(elev) * dist * 0.6, Math.sin(a) * dist);
-      const jitter = new THREE.Vector3((rand() - 0.5) * 0.5, (rand() - 0.5) * 0.45, (rand() - 0.5) * 0.5);
-      const to = target.clone().add(jitter);
-      arr.push({ start: now + rand() * 0.35, from, to, dur: 1.1 + rand() * 0.7, spin: (rand() - 0.5) * 2.4, size: 0.03 + rand() * 0.045 });
-    }
-    streams.current = arr;
-    impulseRef.current = 1;
-  }, [pulse, nodePositions]);
 
   useFrame((state, dt) => {
-    impulseRef.current = Math.max(0, impulseRef.current - dt * 0.9);
-    // Fade the additive material via the group's parent pulse callback through userData
-    const mesh = ref.current;
-    if (!mesh) return;
-    const now = performance.now() / 1000;
-    const arr = streams.current;
-    for (let i = 0; i < COUNT; i++) {
-      const s = arr?.[i];
-      if (!s || now < s.start) {
-        dummy.scale.setScalar(0);
-        dummy.position.set(0, 0, 0);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-        continue;
-      }
-      const t = (now - s.start) / s.dur;
-      if (t >= 1) {
-        dummy.scale.setScalar(0);
-        dummy.position.set(0, 0, 0);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-        continue;
-      }
-      const e = t * t * (3 - 2 * t);
-      const control = s.from.clone().lerp(s.to, 0.5).add(new THREE.Vector3(0, 0.8, 0));
-      const p = new THREE.Vector3().copy(s.from).multiplyScalar((1 - e) * (1 - e)).addScaledVector(control, 2 * (1 - e) * e).addScaledVector(s.to, e * e);
-      const swirl = Math.sin(t * Math.PI);
-      dummy.position.set(p.x + Math.cos(t * 8 + s.spin) * 0.08 * swirl, p.y + Math.sin(t * 8 + s.spin) * 0.08 * swirl, p.z);
-      const size = s.size * (1 - t * 0.55);
-      dummy.rotation.set(t * 3, t * 2, 0);
-      dummy.scale.setScalar(size);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+    if (mat.current) {
+      mat.current.uniforms.uTime.value += dt;
+      mat.current.uniforms.uPulse.value = impulseRef.current;
+      mat.current.uniforms.uPixelRatio.value = Math.min(state.gl.getPixelRatio(), 2);
     }
-    mesh.instanceMatrix.needsUpdate = true;
+    if (group.current) {
+      const t = state.clock.elapsedTime;
+      group.current.scale.setScalar(1 + Math.sin(t * 0.8) * 0.008 + impulseRef.current * 0.018);
+      group.current.rotation.y = Math.sin(t * 0.12) * 0.08;
+      group.current.rotation.z = Math.sin(t * 0.17) * 0.025;
+    }
   });
 
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, COUNT]} frustumCulled={false}>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial color="#bfe0ff" toneMapped={false} transparent opacity={0.95} blending={THREE.AdditiveBlending} depthWrite={false} />
-    </instancedMesh>
+    <group ref={group}>
+      <points geometry={geo} frustumCulled={false}>
+        <shaderMaterial
+          ref={mat}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          vertexShader={/* glsl */ `
+            uniform float uTime;
+            uniform float uPulse;
+            uniform float uPixelRatio;
+            attribute float aPhase;
+            attribute float aSize;
+            attribute float aTint;
+            varying float vGlow;
+            varying float vWarm;
+            varying float vPulse;
+
+            float fold(vec3 p) {
+              float a = sin(p.x * 11.0 + sin(p.y * 7.0) * 1.5 + uTime * 0.18);
+              float b = sin(p.y * 14.0 + p.z * 9.0 - uTime * 0.12);
+              float c = sin(p.z * 17.0 + p.x * 8.0 + aPhase);
+              return (a + b * 0.6 + c * 0.35) / 2.0;
+            }
+
+            void main() {
+              vec3 p = position;
+              float ridge = fold(p);
+              p += normalize(position + vec3(0.0001)) * ridge * 0.042;
+              // travelling thought wave front across the cortex
+              float wave = sin(p.x * 3.0 + p.y * 2.2 - uTime * 0.85 + aPhase * 0.25);
+              p += normalize(position + vec3(0.0001)) * smoothstep(0.75, 1.0, wave) * 0.032;
+              p *= 1.0 + sin(uTime * 0.8) * 0.006 + uPulse * 0.014;
+              vec4 mv = modelViewMatrix * vec4(p, 1.0);
+              gl_Position = projectionMatrix * mv;
+              float twinkle = 0.55 + 0.45 * sin(uTime * 1.7 + aPhase * 4.0);
+              float surge = smoothstep(0.45, 1.0, wave) * (0.35 + uPulse * 1.8);
+              vGlow = 0.45 + twinkle * 0.55 + surge;
+              vWarm = aTint;
+              vPulse = uPulse;
+              gl_PointSize = (20.0 + aSize * 11.0) * uPixelRatio * (1.0 + surge * 0.5) / max(0.6, -mv.z);
+            }
+          `}
+          fragmentShader={/* glsl */ `
+            varying float vGlow;
+            varying float vWarm;
+            varying float vPulse;
+            void main() {
+              vec2 c = gl_PointCoord - 0.5;
+              float d = length(c);
+              if (d > 0.5) discard;
+              float core = smoothstep(0.5, 0.0, d);
+              float halo = pow(core, 2.2);
+              vec3 cool = vec3(0.32, 0.74, 1.0);
+              vec3 ice = vec3(0.78, 0.95, 1.0);
+              vec3 violet = vec3(0.62, 0.55, 1.0);
+              vec3 mint = vec3(0.42, 1.0, 0.86);
+              vec3 col = mix(cool, ice, smoothstep(0.35, 1.0, core));
+              col = mix(col, vWarm > 0.5 ? mint : violet, halo * 0.42);
+              col += vec3(0.4, 0.75, 1.0) * vPulse * 0.7;
+              gl_FragColor = vec4(col * (0.85 + halo * 1.0), (core * 0.56 + halo * 0.36) * min(1.2, vGlow));
+            }
+          `}
+        />
+      </points>
+    </group>
+  );
+}
+
+/** Point-cloud on a real link, curved through the cortex volume with GPU-computed position. */
+function SynapticFlow({ linkCurves, impulseRef }: { linkCurves: { a: THREE.Vector3; c: THREE.Vector3; b: THREE.Vector3 }[]; impulseRef: React.MutableRefObject<number> }) {
+  const mat = useRef<THREE.ShaderMaterial>(null);
+  const perLink = 3;
+  const geo = useMemo(() => {
+    const n = Math.min(linkCurves.length, 140);
+    const starts = new Float32Array(n * perLink * 3);
+    const ctrls = new Float32Array(n * perLink * 3);
+    const ends = new Float32Array(n * perLink * 3);
+    const phases = new Float32Array(n * perLink);
+    const speeds = new Float32Array(n * perLink);
+    const rand = mulberry32(88);
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const curve = linkCurves[i];
+      for (let j = 0; j < perLink; j++) {
+        starts.set([curve.a.x, curve.a.y, curve.a.z], k * 3);
+        ctrls.set([curve.c.x, curve.c.y, curve.c.z], k * 3);
+        ends.set([curve.b.x, curve.b.y, curve.b.z], k * 3);
+        phases[k] = rand();
+        speeds[k] = 0.11 + rand() * 0.16;
+        k++;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(starts, 3));
+    g.setAttribute('aCtrl', new THREE.BufferAttribute(ctrls, 3));
+    g.setAttribute('aEnd', new THREE.BufferAttribute(ends, 3));
+    g.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    g.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
+    return g;
+  }, [linkCurves]);
+
+  useEffect(() => () => geo.dispose(), [geo]);
+  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPulse: { value: 0 }, uPixelRatio: { value: 1 } }), []);
+
+  useFrame((state, dt) => {
+    if (mat.current) {
+      mat.current.uniforms.uTime.value += dt;
+      mat.current.uniforms.uPulse.value = impulseRef.current;
+      mat.current.uniforms.uPixelRatio.value = Math.min(state.gl.getPixelRatio(), 2);
+    }
+  });
+
+  return (
+    <points geometry={geo} frustumCulled={false}>
+      <shaderMaterial
+        ref={mat}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+        vertexShader={/* glsl */ `
+          uniform float uTime;
+          uniform float uPulse;
+          uniform float uPixelRatio;
+          attribute vec3 aCtrl;
+          attribute vec3 aEnd;
+          attribute float aPhase;
+          attribute float aSpeed;
+          varying float vLife;
+          void main() {
+            float t = fract(uTime * aSpeed * (1.0 + uPulse * 1.6) + aPhase);
+            float u = 1.0 - t;
+            vec3 p = u * u * position + 2.0 * u * t * aCtrl + t * t * aEnd;
+            vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            gl_Position = projectionMatrix * mv;
+            vLife = sin(t * 3.14159);
+            gl_PointSize = (7.0 + vLife * 9.0 + uPulse * 5.0) * uPixelRatio / max(0.5, -mv.z) * 1.6;
+          }
+        `}
+        fragmentShader={/* glsl */ `
+          varying float vLife;
+          void main() {
+            float d = length(gl_PointCoord - 0.5);
+            if (d > 0.5) discard;
+            float core = smoothstep(0.5, 0.0, d);
+            vec3 col = mix(vec3(0.4, 0.72, 1.0), vec3(0.84, 0.98, 1.0), core);
+            gl_FragColor = vec4(col * 1.15, core * vLife);
+          }
+        `}
+      />
+    </points>
+  );
+}
+
+function HaloRings({ pulseRef }: { pulseRef: React.MutableRefObject<number> }) {
+  const a = useRef<THREE.Mesh>(null);
+  const b = useRef<THREE.Mesh>(null);
+  const scan = useRef<THREE.Mesh>(null);
+  useFrame((state, dt) => {
+    const t = state.clock.elapsedTime;
+    if (a.current) {
+      a.current.rotation.z += dt * 0.05;
+      a.current.rotation.x = Math.PI / 2 + 0.32 + Math.sin(t * 0.16) * 0.04;
+    }
+    if (b.current) {
+      b.current.rotation.z -= dt * 0.04;
+      b.current.rotation.y = t * 0.06;
+    }
+    if (scan.current) {
+      scan.current.position.y = Math.sin(t * 0.38) * 0.78 + 0.05;
+      scan.current.rotation.z += dt * 0.3;
+    }
+  });
+  return (
+    <group>
+      <mesh ref={a} rotation={[Math.PI / 2 + 0.32, 0, 0]}>
+        <torusGeometry args={[1.78, 0.006, 6, 180]} />
+        <meshBasicMaterial color="#68c8ff" transparent opacity={0.3} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+      </mesh>
+      <mesh ref={b} rotation={[1.2, 0.3, 0.5]}>
+        <torusGeometry args={[2.04, 0.004, 6, 180]} />
+        <meshBasicMaterial color="#b39aff" transparent opacity={0.18} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+      </mesh>
+      <mesh ref={scan} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[1.38, 0.004, 6, 140]} />
+        <meshBasicMaterial color="#b6f4ff" transparent opacity={0.15} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+      </mesh>
+    </group>
   );
 }
 
@@ -289,24 +366,39 @@ function NodeMarker({
   selected: boolean;
   onSelect: (key: string | null) => void;
 }) {
-  const ref = useRef<THREE.Mesh>(null);
-  const baseSize = 0.06 + Math.min(4, node.importance ?? 3) * 0.011;
+  const group = useRef<THREE.Group>(null);
+  const gem = useRef<THREE.Mesh>(null);
+  const halo = useRef<THREE.Mesh>(null);
+  const ring = useRef<THREE.Mesh>(null);
+  const baseSize = 0.036 + Math.min(5, node.importance ?? 3) * 0.0065;
   const color = useMemo(() => new THREE.Color(node.color || '#63a6ff'), [node.color]);
 
   useFrame((state, dt) => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    const target = selected ? 1.75 + Math.sin(state.clock.elapsedTime * 4) * 0.08 : 1;
-    const s = THREE.MathUtils.lerp(mesh.scale.x, target, Math.min(1, dt * 7));
-    mesh.scale.setScalar(s);
-    mesh.rotation.y += dt * (selected ? 1.1 : 0.3);
-    mesh.rotation.x += dt * 0.15;
+    const t = state.clock.elapsedTime;
+    const g = group.current;
+    if (g) {
+      const target = selected ? 1.85 : 1;
+      const s = THREE.MathUtils.lerp(g.scale.x, target, Math.min(1, dt * 7));
+      g.scale.setScalar(s);
+    }
+    if (gem.current) {
+      gem.current.rotation.y += dt * (selected ? 1.1 : 0.32);
+      gem.current.rotation.x += dt * 0.16;
+    }
+    if (halo.current) {
+      const mat = halo.current.material as THREE.MeshBasicMaterial;
+      mat.opacity = selected ? 0.4 + Math.sin(t * 5) * 0.1 : 0.16;
+    }
+    if (ring.current) {
+      ring.current.rotation.z += dt * 0.7;
+      ring.current.rotation.x = Math.PI / 2 + 0.2;
+    }
   });
 
   return (
-    <group position={position}>
+    <group ref={group} position={position}>
       <mesh
-        ref={ref}
+        ref={gem}
         onClick={(e) => {
           e.stopPropagation();
           onSelect(selected ? null : node.key);
@@ -319,14 +411,34 @@ function NodeMarker({
           document.body.style.cursor = 'auto';
         }}
       >
-        <boxGeometry args={[baseSize, baseSize, baseSize]} />
-        <meshBasicMaterial color={color} toneMapped={false} transparent opacity={0.98} />
+        <icosahedronGeometry args={[baseSize, 1]} />
+        <meshPhysicalMaterial
+          color={color}
+          emissive={color}
+          emissiveIntensity={selected ? 2.2 : 1.05}
+          roughness={0.12}
+          metalness={0.35}
+          clearcoat={1}
+          clearcoatRoughness={0.08}
+          iridescence={0.8}
+          envMapIntensity={1.5}
+        />
+      </mesh>
+      <mesh ref={halo} scale={2.6}>
+        <sphereGeometry args={[baseSize, 12, 12]} />
+        <meshBasicMaterial color={color} transparent opacity={0.18} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </mesh>
       {selected ? (
-        <mesh scale={baseSize * 3.4}>
-          <boxGeometry args={[1, 1, 1]} />
-          <meshBasicMaterial color={color} wireframe transparent opacity={0.3} toneMapped={false} />
-        </mesh>
+        <>
+          <mesh ref={ring}>
+            <torusGeometry args={[baseSize * 3.6, 0.004, 6, 48]} />
+            <meshBasicMaterial color="#ffffff" transparent opacity={0.8} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+          </mesh>
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[baseSize * 4.6, 0.003, 6, 48]} />
+            <meshBasicMaterial color={color} transparent opacity={0.5} toneMapped={false} />
+          </mesh>
+        </>
       ) : null}
     </group>
   );
@@ -343,7 +455,55 @@ function SceneContent({ nodes, links, pulse, selectedKey, onSelect }: Props) {
     return map;
   }, [shown]);
 
-  // Trigger brain illumination when a new pulse arrives
+  const linkCurves = useMemo(() => {
+    const out: { a: THREE.Vector3; c: THREE.Vector3; b: THREE.Vector3 }[] = [];
+    for (const l of links) {
+      const a = nodePositions.get(l.source);
+      const b = nodePositions.get(l.target);
+      if (!a || !b) continue;
+      const va = new THREE.Vector3(...a);
+      const vb = new THREE.Vector3(...b);
+      const mid = va.clone().lerp(vb, 0.5);
+      // bow toward the centre for neural depth
+      mid.multiplyScalar(0.56);
+      mid.y += 0.08;
+      out.push({ a: va, c: mid, b: vb });
+    }
+    return out;
+  }, [links, nodePositions]);
+
+  const linkGeometry = useMemo(() => {
+    const segs = 14;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const ca = new THREE.Color('#3e8dff');
+    const cb = new THREE.Color('#9e86ff');
+    const tmp = new THREE.Color();
+    for (const curve of linkCurves) {
+      let prev: THREE.Vector3 | null = null;
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const u = 1 - t;
+        const p = new THREE.Vector3()
+          .addScaledVector(curve.a, u * u)
+          .addScaledVector(curve.c, 2 * u * t)
+          .addScaledVector(curve.b, t * t);
+        if (prev) {
+          positions.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
+          tmp.copy(ca).lerp(cb, t);
+          colors.push(tmp.r, tmp.g, tmp.b, tmp.r, tmp.g, tmp.b);
+        }
+        prev = p;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    return g;
+  }, [linkCurves]);
+
+  useEffect(() => () => linkGeometry.dispose(), [linkGeometry]);
+
   const lastPulse = useRef<string | null>(null);
   useEffect(() => {
     if (pulse && pulse.id !== lastPulse.current) {
@@ -352,71 +512,104 @@ function SceneContent({ nodes, links, pulse, selectedKey, onSelect }: Props) {
     }
   }, [pulse]);
 
-  const linkPositions = useMemo(() => {
-    const out: number[] = [];
-    for (const l of links) {
-      const a = nodePositions.get(l.source);
-      const b = nodePositions.get(l.target);
-      if (a && b) out.push(...a, ...b);
-    }
-    return new Float32Array(out);
-  }, [links, nodePositions]);
+  const targetPos = useMemo(() => {
+    if (!pulse?.targetKey) return null;
+    return nodePositions.get(pulse.targetKey) ?? null;
+  }, [pulse, nodePositions]);
 
   useFrame((state, dt) => {
-    impulseRef.current = Math.max(0, impulseRef.current - dt * 1.1);
-    // Slow camera float for depth
+    impulseRef.current = Math.max(0, impulseRef.current - dt * 0.55);
     const t = state.clock.elapsedTime;
-    camera.position.y += Math.sin(t * 0.22) * 0.0006;
+    camera.position.y += Math.sin(t * 0.2) * 0.00045;
   });
 
   return (
     <>
+      <HoloStudio primary="#4ecbff" secondary="#9b7dff" warm="#5ff0cd" />
       <OrbitControls
         enablePan={false}
         enableDamping
-        dampingFactor={0.08}
-        rotateSpeed={0.65}
+        dampingFactor={0.07}
+        rotateSpeed={0.62}
         zoomSpeed={0.7}
-        minDistance={2.4}
-        maxDistance={7.2}
-        minPolarAngle={Math.PI * 0.2}
-        maxPolarAngle={Math.PI * 0.8}
-        autoRotate
-        autoRotateSpeed={0.4}
+        minDistance={2.9}
+        maxDistance={7.4}
+        minPolarAngle={Math.PI * 0.22}
+        maxPolarAngle={Math.PI * 0.78}
+        autoRotate={!selectedKey}
+        autoRotateSpeed={0.32}
       />
-      <group rotation={[0.1, 0, -0.05]}>
-        <BrainShell impulseRef={impulseRef} />
-        {linkPositions.length > 0 ? (
-          <lineSegments key={`links-${linkPositions.length}-${shown.length}`}>
-            <bufferGeometry>
-              <bufferAttribute attach="attributes-position" args={[linkPositions, 3]} />
-            </bufferGeometry>
-            <lineBasicMaterial color="#7fb8ff" transparent opacity={0.28} toneMapped={false} />
+      <group rotation={[0.08, 0, -0.03]} position={[0, 0.04, 0]}>
+        {/* refractive inner volume */}
+        <mesh scale={[0.97, 0.74, 0.84]} position={[0, 0.03, 0]}>
+          <sphereGeometry args={[1, 48, 48]} />
+          <meshPhysicalMaterial
+            color="#0a1d31"
+            roughness={0.18}
+            metalness={0.1}
+            transmission={0.68}
+            thickness={1.6}
+            ior={1.38}
+            clearcoat={1}
+            iridescence={0.9}
+            transparent
+            opacity={0.5}
+            envMapIntensity={1.1}
+          />
+        </mesh>
+        <mesh scale={[0.27, 0.19, 0.23]} position={[0, 0.03, 0]}>
+          <icosahedronGeometry args={[1, 2]} />
+          <meshPhysicalMaterial color="#7fd6ff" emissive="#247dff" emissiveIntensity={1.6} roughness={0.15} metalness={0.4} />
+        </mesh>
+        <mesh scale={0.82}>
+          <sphereGeometry args={[1, 24, 24]} />
+          <meshBasicMaterial color="#3f9dff" transparent opacity={0.055} blending={THREE.AdditiveBlending} depthWrite={false} />
+        </mesh>
+        <CorticalCloud impulseRef={impulseRef} />
+        {linkGeometry.attributes.position ? (
+          <lineSegments geometry={linkGeometry} frustumCulled={false}>
+            <lineBasicMaterial vertexColors transparent opacity={0.24} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
           </lineSegments>
         ) : null}
-        {shown.map((n) => {
-          const pos = nodePositions.get(n.key)!;
-          return <NodeMarker key={n.key} node={n} position={pos} selected={selectedKey === n.key} onSelect={onSelect} />;
-        })}
-        <EventStreams pulse={pulse} nodePositions={nodePositions} />
-        <DustField />
+        <SynapticFlow linkCurves={linkCurves} impulseRef={impulseRef} />
+        <HaloRings pulseRef={impulseRef} />
+        {shown.map((n) => (
+          <NodeMarker key={n.key} node={n} position={nodePositions.get(n.key)!} selected={selectedKey === n.key} onSelect={onSelect} />
+        ))}
+        {targetPos && impulseRef.current > 0.02 ? <PulseRipple position={targetPos} impulseRef={impulseRef} /> : null}
+        <HoloPlatform y={-1.42} radius={3.1} color="#57b9ff" opacity={0.24} />
+        <HoloParticles count={200} radius={4.2} height={3} size={0.028} colorA="#7fdcff" colorB="#b09aff" speed={0.2} seed={77} opacity={0.6} />
       </group>
+      <HoloBloom intensity={0.64} />
     </>
   );
 }
 
-/**
- * The Dreaming Brain — a pixelated particle brain visualising real workspace memory.
- * Every node is a real memory or idea; every pulse is a real brain_event.
- */
+function PulseRipple({ position, impulseRef }: { position: [number, number, number]; impulseRef: React.MutableRefObject<number> }) {
+  const ref = useRef<THREE.Mesh>(null);
+  useFrame((state) => {
+    if (!ref.current) return;
+    const k = 1 + (1 - impulseRef.current) * 3.2;
+    ref.current.scale.setScalar(k);
+    (ref.current.material as THREE.MeshBasicMaterial).opacity = 0.55 * impulseRef.current;
+  });
+  return (
+    <mesh ref={ref} position={position} rotation={[Math.PI / 2, 0, 0]}>
+      <torusGeometry args={[0.11, 0.006, 6, 48]} />
+      <meshBasicMaterial color="#c8f6ff" transparent opacity={0.5} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+    </mesh>
+  );
+}
+
 export default function DreamingBrainScene(props: Props) {
   return (
     <Canvas
       dpr={[1, 1.7]}
-      camera={{ position: [0, 0.25, 4.25], fov: 40, near: 0.1, far: 60 }}
-      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
+      camera={{ position: [0, 0.2, 4.7], fov: 38, near: 0.1, far: 60 }}
+      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
       style={{ touchAction: 'none' }}
       onPointerMissed={() => props.onSelect(null)}
+      aria-label="Interactive 3D neural map of your workspace"
     >
       <SceneContent {...props} />
     </Canvas>

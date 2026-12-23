@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { AmbientField } from '@/components/AmbientField';
 
 export const metadata: Metadata = {
   title: 'AVEL BRAIN — AI Business Operating System',
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#05070b',
+  themeColor: '#04070d',
   width: 'device-width',
   initialScale: 1,
 };
@@ -23,18 +24,5 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
       </body>
     </html>
-  );
-}
-
-function AmbientField() {
-  return (
-    /* Ambient light field */
-    <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-      <div className="absolute inset-0 bg-[#05070b]" />
-      <div className="absolute -top-[28rem] left-1/2 h-[56rem] w-[80rem] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgba(59,139,255,0.22),transparent)] blur-2xl" />
-      <div className="absolute -top-40 right-[-10rem] h-[36rem] w-[36rem] rounded-full bg-[radial-gradient(closest-side,rgba(127,227,255,0.10),transparent)] blur-2xl" />
-      <div className="absolute bottom-[-18rem] left-[-10rem] h-[40rem] w-[40rem] rounded-full bg-[radial-gradient(closest-side,rgba(124,58,237,0.10),transparent)] blur-3xl" />
-      <div className="absolute inset-0 bg-grid opacity-70" />
-    </div>
   );
 }

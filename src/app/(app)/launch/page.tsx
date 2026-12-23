@@ -26,6 +26,93 @@ function statusTone(status: string): 'neutral' | 'blue' | 'green' | 'amber' | 'r
   return 'neutral';
 }
 
+/** Real launch telemetry: ten-stage roadmap dial built from the workspace's actual launch projects. */
+function LaunchDial({ items }: { items: any[] }) {
+  const total = items.length;
+  const tasksTotal = items.reduce((n, l) => n + (Number(l.tasks_total) || 0), 0);
+  const tasksDone = items.reduce((n, l) => n + (Number(l.tasks_done) || 0), 0);
+  const pct = tasksTotal ? Math.round((tasksDone / tasksTotal) * 100) : 0;
+  const reqTotal = items.reduce((n, l) => n + (Number(l.requirements_total) || 0), 0);
+  const docsTotal = items.reduce((n, l) => n + (Number(l.documents_count) || 0), 0);
+  const reached = LAUNCH_STAGES.map((s) => items.filter((l) => (Number(l.current_stage) || 0) >= s.n).length);
+  const R = 56;
+  const C = 2 * Math.PI * R;
+  const arc = 64;
+  const arcC = 2 * Math.PI * arc;
+  return (
+    <div className="glass-subtle flex flex-wrap items-center gap-4 rounded-2xl p-4">
+      <svg viewBox="0 0 160 160" className="h-[148px] w-[148px] shrink-0" role="img" aria-label={`Roadmap dial: ${pct}% of tasks done across ${total} launch project${total === 1 ? '' : 's'}`}>
+        <defs>
+          <radialGradient id="launch-dial-glow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#6fb8ff" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#6fb8ff" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <circle cx="80" cy="80" r="58" fill="url(#launch-dial-glow)" />
+        <circle cx="80" cy="80" r="38" fill="rgba(4,9,17,0.72)" stroke="rgba(255,255,255,0.1)" />
+        <circle cx="80" cy="80" r={arc} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="3" />
+        <circle
+          cx="80"
+          cy="80"
+          r={arc}
+          fill="none"
+          stroke="#7dd3fc"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={`${(pct / 100) * arcC} ${arcC}`}
+          transform="rotate(-90 80 80)"
+          style={{ filter: 'drop-shadow(0 0 5px rgba(125,211,252,0.8))', transition: 'stroke-dasharray 600ms ease' }}
+        />
+        {LAUNCH_STAGES.map((s, i) => {
+          const a = -Math.PI / 2 + (i / LAUNCH_STAGES.length) * Math.PI * 2;
+          const x = 80 + Math.cos(a) * R;
+          const y = 80 + Math.sin(a) * R;
+          const count = reached[i] ?? 0;
+          const lit = count > 0;
+          return (
+            <g key={s.n}>
+              <title>{`${s.n}. ${s.title}: ${count} of ${total} launch${total === 1 ? '' : 'es'} reached`}</title>
+              <circle cx={x} cy={y} r={lit ? 6.4 : 4.6} fill={lit ? '#0d2b4d' : '#080e19'} stroke={lit ? '#7dd3fc' : 'rgba(255,255,255,0.16)'} strokeWidth="1" opacity={lit ? 1 : 0.8} />
+              {lit ? <circle cx={x} cy={y} r="2.1" fill="#bfeaff" /> : null}
+              {lit ? <circle cx={x} cy={y} r="10" fill="none" stroke="#7dd3fc" strokeWidth="0.7" opacity={0.18 + (count / Math.max(1, total)) * 0.45} /> : null}
+            </g>
+          );
+        })}
+        <text x="80" y="77" textAnchor="middle" fontSize="22" fontWeight="600" fill="#e6f2ff" className="font-display tabular-nums">
+          {pct}%
+        </text>
+        <text x="80" y="93" textAnchor="middle" fontSize="7" fill="rgba(163,179,204,0.75)" letterSpacing="1.2" className="font-mono uppercase">
+          Roadmap done
+        </text>
+      </svg>
+      <div className="min-w-[150px] flex-1 space-y-2.5">
+        <p className="hud-label">Launch telemetry</p>
+        <div className="grid grid-cols-2 gap-2 text-[12px]">
+          <div className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2">
+            <p className="font-display text-[18px] font-semibold tabular-nums text-mist-50">{total}</p>
+            <p className="text-[10.5px] text-mist-400">launch project{total === 1 ? '' : 's'}</p>
+          </div>
+          <div className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2">
+            <p className="font-display text-[18px] font-semibold tabular-nums text-mist-50">
+              {tasksDone}/{tasksTotal}
+            </p>
+            <p className="text-[10.5px] text-mist-400">tasks done</p>
+          </div>
+          <div className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2">
+            <p className="font-display text-[18px] font-semibold tabular-nums text-mist-50">{reqTotal}</p>
+            <p className="text-[10.5px] text-mist-400">compliance items</p>
+          </div>
+          <div className="rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2">
+            <p className="font-display text-[18px] font-semibold tabular-nums text-mist-50">{docsTotal}</p>
+            <p className="text-[10.5px] text-mist-400">documents</p>
+          </div>
+        </div>
+        <p className="text-[10.5px] leading-relaxed text-mist-500">Each ring node is a real launch stage reached by your projects.</p>
+      </div>
+    </div>
+  );
+}
+
 export default function LaunchListPage() {
   const router = useRouter();
   const { me, canWrite } = useAuth();
@@ -146,7 +233,7 @@ export default function LaunchListPage() {
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(59,139,255,0.22),transparent_58%),radial-gradient(ellipse_at_bottom_right,rgba(127,227,255,0.10),transparent_55%)]" />
         <div className="pointer-events-none absolute inset-0 opacity-[0.28] [background-image:linear-gradient(rgba(255,255,255,0.07)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.07)_1px,transparent_1px)] [background-size:44px_44px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_78%)]" />
         <div className="relative p-6 sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(340px,470px)] lg:items-start">
             <div className="max-w-2xl">
               <span className="chip border-azure-400/25 bg-azure-500/10 text-azure-200">
                 <Rocket size={12} /> Think. Build. Execute.
@@ -158,34 +245,37 @@ export default function LaunchListPage() {
                 Country of residence, establishment country and sales markets are tracked separately, because each can trigger different obligations. Every legal finding links to its real source and stays labelled by certainty.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-3">
-              <div className="glass-subtle rounded-xl px-3 py-2">
-                <p className="font-display text-lg font-semibold text-mist-50">10</p>
-                <p className="text-mist-400">guided stages</p>
+            {items.length > 0 ? (
+              <LaunchDial items={items} />
+            ) : (
+              <div className="grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-3">
+                <div className="glass-subtle rounded-xl px-3 py-2">
+                  <p className="font-display text-lg font-semibold text-mist-50">10</p>
+                  <p className="text-mist-400">guided stages</p>
+                </div>
+                <div className="glass-subtle rounded-xl px-3 py-2">
+                  <p className="font-display text-lg font-semibold text-mist-50">13</p>
+                  <p className="text-mist-400">document types</p>
+                </div>
+                <div className="glass-subtle col-span-2 rounded-xl px-3 py-2 sm:col-span-1">
+                  <p className="font-display text-lg font-semibold text-mist-50">4</p>
+                  <p className="text-mist-400">certainty labels</p>
+                </div>
               </div>
-              <div className="glass-subtle rounded-xl px-3 py-2">
-                <p className="font-display text-lg font-semibold text-mist-50">13</p>
-                <p className="text-mist-400">document types</p>
-              </div>
-              <div className="glass-subtle col-span-2 rounded-xl px-3 py-2 sm:col-span-1">
-                <p className="font-display text-lg font-semibold text-mist-50">4</p>
-                <p className="text-mist-400">certainty labels</p>
-              </div>
-            </div>
+            )}
           </div>
 
-          <div className="mt-7 overflow-x-auto pb-1">
-            <ol className="flex min-w-[860px] items-center gap-1.5" aria-label="AVEL Launch journey">
-              {LAUNCH_STAGES.map((s, i) => (
-                <li key={s.n} className="flex flex-1 items-center gap-1.5">
-                  <div className="min-w-0 flex-1 rounded-xl border border-white/[0.07] bg-black/20 px-2.5 py-2 backdrop-blur">
-                    <div className="flex items-center gap-1.5">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-azure-400/30 bg-azure-500/15 text-[10px] font-semibold text-azure-200">{s.n}</span>
-                      <span className="truncate text-[11.5px] font-medium text-mist-100">{s.title}</span>
-                    </div>
-                    <p className="mt-1 truncate text-[10.5px] text-mist-500">{s.tagline}</p>
+          <div className="mt-7">
+            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="AVEL Launch journey">
+              {LAUNCH_STAGES.map((s) => (
+                <li key={s.n} className="min-w-0">
+                  <div className="flex h-full min-w-0 items-start gap-2 rounded-xl border border-white/[0.07] bg-black/20 px-2.5 py-2 backdrop-blur transition hover:border-[rgba(var(--env-a),0.3)] hover:bg-white/[0.04]">
+                    <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-azure-400/30 bg-azure-500/15 text-[10px] font-semibold text-azure-200">{s.n}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[11.5px] font-medium text-mist-100">{s.title}</span>
+                      <span className="mt-0.5 block truncate text-[10.5px] text-mist-500">{s.tagline}</span>
+                    </span>
                   </div>
-                  {i < LAUNCH_STAGES.length - 1 ? <span className="h-px w-3 shrink-0 bg-white/15" aria-hidden /> : null}
                 </li>
               ))}
             </ol>
@@ -233,7 +323,7 @@ export default function LaunchListPage() {
               l.sells_worldwide ? 'Worldwide sales' : l.sales_countries?.length ? `Sells: ${l.sales_countries.slice(0, 2).map((c: string) => countryName(c)).join(', ')}${l.sales_countries.length > 2 ? ` +${l.sales_countries.length - 2}` : ''}` : null,
             ].filter(Boolean);
             return (
-              <Link key={l.id} href={`/launch/${l.id}`} className="group block rounded-2xl focus:outline-none">
+              <Link key={l.id} href={`/launch/${l.id}`} className="scroll-reveal group block rounded-2xl focus:outline-none">
                 <Card hover sheen className="flex h-full flex-col rounded-3xl">
                   <div className="flex items-start justify-between gap-3">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-azure-400/25 bg-gradient-to-br from-azure-500/25 to-aurora/10 text-azure-200">

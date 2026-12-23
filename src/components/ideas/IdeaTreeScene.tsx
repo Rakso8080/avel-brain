@@ -1,9 +1,10 @@
 'use client';
 
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { HoloBloom, HoloParticles, HoloPlatform, HoloStudio } from '@/components/three/Holo';
 
 export interface TreeIdea {
   id: string;
@@ -28,15 +29,15 @@ interface Props {
 }
 
 export const STATUS_COLORS: Record<string, string> = {
-  seed: '#fbbf24',
-  exploring: '#38bdf8',
-  validated: '#34d399',
-  building: '#63a6ff',
-  parked: '#94a3b8',
+  seed: '#ffc766',
+  exploring: '#5fc8ff',
+  validated: '#5ee6b4',
+  building: '#83b8ff',
+  parked: '#9fb0c7',
   archived: '#64748b',
 };
 
-const CATEGORY_PALETTE = ['#63a6ff', '#7fe3ff', '#a78bfa', '#34d399', '#fbbf24', '#fb923c', '#f472b6', '#38bdf8', '#93c2ff', '#c4b5fd'];
+const CATEGORY_PALETTE = ['#69c5ff', '#6fe8df', '#b39bff', '#5fe6b4', '#ffc76a', '#ffa179', '#f59ac8', '#5fc8ff', '#93c2ff', '#c4b5fd'];
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -58,215 +59,164 @@ function hashStr(s: string): number {
   return h >>> 0;
 }
 
-interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
+function V(x: number, y: number, z: number) {
+  return new THREE.Vector3(x, y, z);
 }
 
-function bezier(a: Vec3, b: Vec3, c: Vec3, t: number): Vec3 {
+function bezier(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, t: number): THREE.Vector3 {
   const u = 1 - t;
-  return {
-    x: u * u * a.x + 2 * u * t * b.x + t * t * c.x,
-    y: u * u * a.y + 2 * u * t * b.y + t * t * c.y,
-    z: u * u * a.z + 2 * u * t * b.z + t * t * c.z,
-  };
+  return new THREE.Vector3().addScaledVector(a, u * u).addScaledVector(b, 2 * u * t).addScaledVector(c, t * t);
 }
 
 interface CatLayout {
   category: string;
   color: string;
-  start: Vec3;
-  ctrl: Vec3;
-  end: Vec3;
-  cubes: { pos: Vec3; size: number; phase: number }[];
-  ideas: (TreeIdea & { pos: Vec3 })[];
+  start: THREE.Vector3;
+  ctrl: THREE.Vector3;
+  end: THREE.Vector3;
+  ideas: (TreeIdea & { pos: THREE.Vector3 })[];
 }
 
 function buildLayout(ideas: TreeIdea[]) {
   const cats = Array.from(new Set(ideas.map((i) => i.category || 'Uncategorized'))).sort().slice(0, 12);
   const layouts: CatLayout[] = [];
-  const positions = new Map<string, Vec3>();
+  const positions = new Map<string, THREE.Vector3>();
   cats.forEach((category, ci) => {
     const angle = (ci / Math.max(1, cats.length)) * Math.PI * 2 + 0.35;
-    const reach = 1.85 + ((ci * 29) % 40) / 100 * 0.45;
-    const start: Vec3 = { x: 0, y: 0.05, z: 0 };
-    const ctrl: Vec3 = { x: Math.cos(angle) * reach * 0.45, y: 1.05, z: Math.sin(angle) * reach * 0.45 };
-    const end: Vec3 = { x: Math.cos(angle) * reach, y: 1.35 + ((ci * 17) % 3) * 0.2, z: Math.sin(angle) * reach };
+    const reach = 1.72 + (((ci * 29) % 40) / 100) * 0.42;
+    const start = V(0, 0.04, 0);
+    const ctrl = V(Math.cos(angle) * reach * 0.3, 1.32, Math.sin(angle) * reach * 0.3);
+    const end = V(Math.cos(angle) * reach, 1.34 + ((ci * 17) % 3) * 0.2, Math.sin(angle) * reach);
     const rand = mulberry32(hashStr(category) + 11);
-    const cubes: CatLayout['cubes'] = [];
-    for (let i = 0; i < 26; i++) {
-      const t = i / 25;
-      const p = bezier(start, ctrl, end, t);
-      const spread = 0.03 + t * 0.05;
-      cubes.push({
-        pos: { x: p.x + (rand() - 0.5) * spread * 2, y: p.y + (rand() - 0.5) * spread, z: p.z + (rand() - 0.5) * spread * 2 },
-        size: 0.2 - t * 0.12 + rand() * 0.03,
-        phase: rand() * 6.28,
-      });
-    }
     const catIdeas = ideas.filter((i) => (i.category || 'Uncategorized') === category);
-    const perp: Vec3 = { x: -Math.sin(angle), y: 0, z: Math.cos(angle) };
+    const perp = V(-Math.sin(angle), 0, Math.cos(angle));
     const out: CatLayout['ideas'] = [];
     catIdeas.forEach((idea, ii) => {
-      const t = 0.42 + (ii + 0.5) / Math.max(1, catIdeas.length + 0.6) * 0.62;
+      const t = 0.56 + ((ii + 0.5) / Math.max(1, catIdeas.length + 0.6)) * 0.42;
       const p = bezier(start, ctrl, end, t);
-      const side = ((ii % 3) - 1) * 0.2 + (rand() - 0.5) * 0.08;
-      const up = ((ii % 2) * 0.16 + 0.06) + ((ii * 13) % 5) * 0.03;
-      const pos: Vec3 = {
-        x: p.x + perp.x * side + Math.cos(angle) * (t * 0.16),
-        y: p.y + up,
-        z: p.z + perp.z * side + Math.sin(angle) * (t * 0.16),
-      };
+      const side = ((ii % 3) - 1) * 0.17 + (rand() - 0.5) * 0.07;
+      const up = 0.035 + (ii % 2) * 0.075 + ((ii * 13) % 5) * 0.02;
+      const pos = V(p.x + perp.x * side + Math.cos(angle) * ((t - 0.5) * 0.14), p.y + up, p.z + perp.z * side + Math.sin(angle) * ((t - 0.5) * 0.14));
       positions.set(idea.id, pos);
       out.push({ ...idea, pos });
     });
-    layouts.push({ category, color: CATEGORY_PALETTE[ci % CATEGORY_PALETTE.length], start, ctrl, end, cubes, ideas: out });
+    layouts.push({ category, color: CATEGORY_PALETTE[ci % CATEGORY_PALETTE.length], start, ctrl, end, ideas: out });
   });
   return { layouts, positions };
 }
 
+/** Smooth organic branch rendered as a polished, lightly emissive tube. */
 function Branch({ layout, dimmed }: { layout: CatLayout; dimmed: boolean }) {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const geo = useMemo(() => {
+    const curve = new THREE.QuadraticBezierCurve3(layout.start, layout.ctrl, layout.end);
+    return new THREE.TubeGeometry(curve, 32, 0.026, 7, false);
+  }, [layout]);
+  useEffect(() => () => geo.dispose(), [geo]);
   const color = useMemo(() => new THREE.Color(layout.color), [layout.color]);
-
-  useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    layout.cubes.forEach((c, i) => {
-      dummy.position.set(c.pos.x, c.pos.y, c.pos.z);
-      dummy.rotation.set(c.phase, c.phase * 0.6, c.phase * 0.3);
-      dummy.scale.setScalar(c.size);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-  }, [layout, dummy]);
-
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, layout.cubes.length]} frustumCulled={false}>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial color={color} transparent opacity={dimmed ? 0.14 : 0.78} toneMapped={false} />
-    </instancedMesh>
+    <mesh geometry={geo} frustumCulled={false}>
+      <meshPhysicalMaterial
+        color={color}
+        emissive={color}
+        emissiveIntensity={dimmed ? 0.16 : 0.4}
+        roughness={0.2}
+        metalness={0.5}
+        clearcoat={1}
+        clearcoatRoughness={0.12}
+        transparent
+        opacity={dimmed ? 0.16 : 0.88}
+        envMapIntensity={1.2}
+      />
+    </mesh>
   );
 }
 
+function Twig({ from, to, color, dimmed, delay }: { from: THREE.Vector3; to: THREE.Vector3; color: string; dimmed: boolean; delay: number }) {
+  const geo = useMemo(() => {
+    const mid = from.clone().lerp(to, 0.5);
+    mid.y += 0.14;
+    const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
+    return new THREE.TubeGeometry(curve, 12, 0.011, 5, false);
+  }, [from, to]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  return (
+    <mesh geometry={geo} frustumCulled={false}>
+      <meshPhysicalMaterial
+        color={color}
+        emissive={color}
+        emissiveIntensity={dimmed ? 0.12 : 0.62 + delay * 0.22}
+        roughness={0.26}
+        metalness={0.32}
+        clearcoat={0.7}
+        transparent
+        opacity={dimmed ? 0.1 : 0.72}
+      />
+    </mesh>
+  );
+}
+
+/** Rooted, organic glass trunk with a metallic inner light column. */
 function Trunk({ dimmed }: { dimmed: boolean }) {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const cubes = useMemo(() => {
-    const rand = mulberry32(4242);
-    const arr: { x: number; y: number; z: number; s: number; phase: number }[] = [];
-    for (let i = 0; i < 48; i++) {
-      const t = i / 47;
-      const y = -1.05 + t * 1.15;
-      const radius = 0.34 - t * 0.2;
-      const a = rand() * Math.PI * 2;
-      arr.push({ x: Math.cos(a) * radius * (0.5 + rand() * 0.6), y, z: Math.sin(a) * radius * (0.5 + rand() * 0.6), s: 0.17 - t * 0.07 + rand() * 0.03, phase: rand() * 6.28 });
-    }
-    return arr;
-  }, []);
-
-  useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    cubes.forEach((c, i) => {
-      dummy.position.set(c.x, c.y, c.z);
-      dummy.rotation.set(c.phase, c.phase * 0.5, 0);
-      dummy.scale.setScalar(c.s);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+  const geos = useMemo(() => {
+    const trunkCurve = new THREE.CatmullRomCurve3([V(0, -1.18, 0), V(0.04, -0.78, 0.03), V(-0.03, -0.4, -0.02), V(0.02, -0.05, 0.02), V(0, 0.12, 0)]);
+    const trunk = new THREE.TubeGeometry(trunkCurve, 24, 0.105, 10, false);
+    const inner = new THREE.TubeGeometry(trunkCurve, 24, 0.036, 8, false);
+    const roots = Array.from({ length: 5 }, (_, i) => {
+      const a = (i / 5) * Math.PI * 2 + 0.5;
+      const rootCurve = new THREE.CatmullRomCurve3([V(0, -1.12, 0), V(Math.cos(a) * 0.28, -1.16, Math.sin(a) * 0.28), V(Math.cos(a) * 0.58, -1.19, Math.sin(a) * 0.58)]);
+      return new THREE.TubeGeometry(rootCurve, 12, 0.044, 6, false);
     });
-    mesh.instanceMatrix.needsUpdate = true;
-  }, [cubes, dummy]);
-
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, cubes.length]} frustumCulled={false}>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial color="#9cc8ff" transparent opacity={dimmed ? 0.28 : 0.9} toneMapped={false} />
-    </instancedMesh>
-  );
-}
-
-function Ground() {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const dots = useMemo(() => {
-    const arr: { x: number; z: number; s: number; phase: number }[] = [];
-    for (let i = 0; i < 140; i++) {
-      const ring = i < 60 ? 1.3 : i < 110 ? 2.2 : 3.0;
-      const a = (i / 140) * Math.PI * 2 * 3 + i * 0.7;
-      arr.push({ x: Math.cos(a) * ring, z: Math.sin(a) * ring, s: 0.028 + (i % 4) * 0.01, phase: a });
-    }
-    return arr;
+    return { trunk, inner, roots };
   }, []);
-
-  useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    dots.forEach((d, i) => {
-      dummy.position.set(d.x, -1.12, d.z);
-      dummy.scale.setScalar(d.s);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-  }, [dots, dummy]);
-
+  useEffect(
+    () => () => {
+      geos.trunk.dispose();
+      geos.inner.dispose();
+      geos.roots.forEach((g) => g.dispose());
+    },
+    [geos]
+  );
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, dots.length]} frustumCulled={false}>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial color="#3b6fb8" transparent opacity={0.45} toneMapped={false} />
-    </instancedMesh>
+    <group>
+      <mesh geometry={geos.trunk}>
+        <meshPhysicalMaterial color="#0c2233" roughness={0.18} metalness={0.5} clearcoat={1} iridescence={0.7} envMapIntensity={1.4} transparent opacity={dimmed ? 0.35 : 0.94} />
+      </mesh>
+      <mesh geometry={geos.inner}>
+        <meshPhysicalMaterial color="#8fe4ff" emissive="#4cb8ff" emissiveIntensity={dimmed ? 0.5 : 1.7} roughness={0.2} metalness={0.2} transparent opacity={dimmed ? 0.3 : 0.92} />
+      </mesh>
+      {geos.roots.map((g, i) => (
+        <mesh key={i} geometry={g}>
+          <meshPhysicalMaterial color="#7fd4ff" emissive="#3f9dff" emissiveIntensity={0.7} roughness={0.3} metalness={0.5} transparent opacity={dimmed ? 0.16 : 0.7} />
+        </mesh>
+      ))}
+    </group>
   );
 }
 
-function Spores() {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
-  const spores = useMemo(() => {
-    const rand = mulberry32(991);
-    return Array.from({ length: 70 }, () => ({ a: rand() * 6.28, r: 0.7 + rand() * 2.5, base: -1 + rand() * 2.2, speed: 0.06 + rand() * 0.12, s: 0.012 + rand() * 0.022, phase: rand() * 6.28 }));
-  }, []);
-
-  useFrame((state) => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    const t = state.clock.elapsedTime;
-    for (let i = 0; i < spores.length; i++) {
-      const s = spores[i];
-      const y = ((s.base + t * s.speed + 1.3) % 2.6) - 1.3;
-      dummy.position.set(Math.cos(s.a + t * 0.05) * s.r, y + 0.2, Math.sin(s.a + t * 0.05) * s.r);
-      dummy.scale.setScalar(s.s);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  });
-
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, spores.length]} frustumCulled={false}>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial color="#a9d2ff" transparent opacity={0.5} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-    </instancedMesh>
-  );
-}
-
-function Leaf({ idea, selected, dimmed, onSelect }: { idea: TreeIdea & { pos: Vec3 }; selected: boolean; dimmed: boolean; onSelect: (id: string | null) => void }) {
+function Leaf({ idea, selected, dimmed, onSelect }: { idea: TreeIdea & { pos: THREE.Vector3 }; selected: boolean; dimmed: boolean; onSelect: (id: string | null) => void }) {
   const ref = useRef<THREE.Mesh>(null);
+  const halo = useRef<THREE.Mesh>(null);
+  const ring = useRef<THREE.Mesh>(null);
   const color = useMemo(() => new THREE.Color(STATUS_COLORS[idea.status] || '#63a6ff'), [idea.status]);
-  const base = 0.075 + Math.min(10, idea.score ?? 4) * 0.008;
+  const base = 0.078 + Math.min(10, idea.score ?? 4) * 0.0085;
+  const delay = (hashStr(idea.id) % 100) / 100;
 
   useFrame((state, dt) => {
     const mesh = ref.current;
     if (!mesh) return;
-    const target = selected ? 1.8 + Math.sin(state.clock.elapsedTime * 4) * 0.08 : dimmed ? 0.72 : 1;
+    const t = state.clock.elapsedTime;
+    const target = selected ? 1.65 + Math.sin(t * 4) * 0.06 : dimmed ? 0.74 : 1;
     const s = THREE.MathUtils.lerp(mesh.scale.x, target, Math.min(1, dt * 6));
     mesh.scale.setScalar(s);
-    mesh.rotation.y += dt * (selected ? 1.2 : 0.35);
-    mesh.rotation.x += dt * 0.2;
-    mesh.position.y = idea.pos.y + Math.sin(state.clock.elapsedTime * 1.2 + hashStr(idea.id) % 10) * 0.015;
+    mesh.rotation.y += dt * (selected ? 1.0 : 0.3);
+    mesh.rotation.x += dt * 0.16;
+    // Group already sits at idea.pos; offset only the gentle hover here.
+    mesh.position.y = Math.sin(t * 1.15 + delay * 6.28) * 0.02;
+    if (halo.current) {
+      const mat = halo.current.material as THREE.MeshBasicMaterial;
+      mat.opacity = selected ? 0.3 + Math.sin(t * 4) * 0.06 : dimmed ? 0.03 : 0.09;
+    }
+    if (ring.current) ring.current.rotation.z += dt * 0.8;
   });
 
   return (
@@ -285,86 +235,158 @@ function Leaf({ idea, selected, dimmed, onSelect }: { idea: TreeIdea & { pos: Ve
           document.body.style.cursor = 'auto';
         }}
       >
-        <boxGeometry args={[base, base, base]} />
-        <meshBasicMaterial color={color} transparent opacity={dimmed ? 0.16 : 0.98} toneMapped={false} />
+        <icosahedronGeometry args={[base, 1]} />
+        <meshPhysicalMaterial
+          color={color}
+          emissive={color}
+          emissiveIntensity={selected ? 2.3 : dimmed ? 0.25 : 1.25}
+          roughness={0.12}
+          metalness={0.32}
+          clearcoat={1}
+          clearcoatRoughness={0.06}
+          iridescence={0.85}
+          envMapIntensity={1.5}
+          transparent
+          opacity={dimmed ? 0.28 : 0.97}
+        />
+      </mesh>
+      <mesh ref={halo} scale={1.65}>
+        <sphereGeometry args={[base, 12, 12]} />
+        <meshBasicMaterial color={color} transparent opacity={0.1} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </mesh>
       {selected ? (
-        <mesh scale={base * 3.2}>
-          <boxGeometry args={[1, 1, 1]} />
-          <meshBasicMaterial color={color} wireframe transparent opacity={0.35} toneMapped={false} />
-        </mesh>
+        <>
+          <mesh ref={ring} scale={base * 2.6}>
+            <icosahedronGeometry args={[1, 1]} />
+            <meshBasicMaterial color="#ffffff" wireframe transparent opacity={0.35} toneMapped={false} />
+          </mesh>
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[base * 3.4, 0.004, 6, 42]} />
+            <meshBasicMaterial color="#ffffff" transparent opacity={0.7} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+          </mesh>
+        </>
       ) : null}
     </group>
   );
 }
 
-function TreeContent({ ideas, links, categoryFilter, selectedId, onSelect }: Props) {
-  const { layouts, positions } = useMemo(() => buildLayout(ideas), [ideas]);
-
-  const linkPositions = useMemo(() => {
-    const out: number[] = [];
+/** Real idea-to-idea connections drawn as living, flowing arcs above the canopy. */
+function IdeaLinks({ links, positions }: { links: TreeLink[]; positions: Map<string, THREE.Vector3> }) {
+  const geo = useMemo(() => {
+    const pts: number[] = [];
+    const cols: number[] = [];
+    const c1 = new THREE.Color('#7fe8ff');
+    const c2 = new THREE.Color('#b7a2ff');
+    const tmp = new THREE.Color();
+    const segs = 16;
     for (const l of links) {
       const a = positions.get(l.source);
       const b = positions.get(l.target);
-      if (a && b) out.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      if (!a || !b) continue;
+      const mid = a.clone().lerp(b, 0.5);
+      mid.y += 0.35 + a.distanceTo(b) * 0.12;
+      let prev: THREE.Vector3 | null = null;
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const p = bezier(a, mid, b, t);
+        if (prev) {
+          pts.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
+          tmp.copy(c1).lerp(c2, t);
+          cols.push(tmp.r * 0.75, tmp.g * 0.75, tmp.b * 0.75, tmp.r * 0.75, tmp.g * 0.75, tmp.b * 0.75);
+        }
+        prev = p;
+      }
     }
-    return new Float32Array(out);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    return g;
   }, [links, positions]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  if (!geo.attributes.position) return null;
+  return (
+    <lineSegments geometry={geo} frustumCulled={false}>
+      <lineBasicMaterial vertexColors transparent opacity={0.32} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+    </lineSegments>
+  );
+}
 
+function TreeContent({ ideas, links, categoryFilter, selectedId, onSelect }: Props) {
+  const { layouts, positions } = useMemo(() => buildLayout(ideas), [ideas]);
   const rootRef = useRef<THREE.Group>(null);
+
+  const twigs = useMemo(() => {
+    let budget = 140;
+    const out: { key: string; from: THREE.Vector3; to: THREE.Vector3; color: string; dimmed: boolean; delay: number }[] = [];
+    for (const l of layouts) {
+      l.ideas.forEach((idea, idx) => {
+        if (budget <= 0) return;
+        budget--;
+        const t = 0.56 + ((idx + 0.5) / Math.max(1, l.ideas.length + 0.6)) * 0.42;
+        const p = bezier(l.start, l.ctrl, l.end, t);
+        out.push({ key: `twig-${idea.id}`, from: p, to: idea.pos, color: l.color, dimmed: !!categoryFilter && categoryFilter !== l.category, delay: t });
+      });
+    }
+    return out;
+  }, [layouts, categoryFilter]);
+
   useFrame((state) => {
-    if (rootRef.current) rootRef.current.position.y = Math.sin(state.clock.elapsedTime * 0.5) * 0.025;
+    if (rootRef.current) {
+      rootRef.current.position.y = Math.sin(state.clock.elapsedTime * 0.45) * 0.022;
+      rootRef.current.rotation.y = Math.sin(state.clock.elapsedTime * 0.11) * 0.035;
+    }
   });
 
   return (
     <>
+      <HoloStudio primary="#4fe0cc" secondary="#a78cff" warm="#ffcf8f" />
       <OrbitControls
         enablePan={false}
         enableDamping
-        dampingFactor={0.08}
-        target={[0, 0.35, 0]}
-        minDistance={3.2}
-        maxDistance={10}
-        minPolarAngle={Math.PI * 0.15}
-        maxPolarAngle={Math.PI * 0.52}
-        autoRotate
-        autoRotateSpeed={0.42}
-        rotateSpeed={0.65}
+        dampingFactor={0.075}
+        target={[0, 0.64, 0]}
+        minDistance={3.8}
+        maxDistance={11}
+        minPolarAngle={Math.PI * 0.16}
+        maxPolarAngle={Math.PI * 0.55}
+        autoRotate={!selectedId}
+        autoRotateSpeed={0.28}
+        rotateSpeed={0.62}
       />
       <group ref={rootRef}>
         <Trunk dimmed={!!categoryFilter} />
         {layouts.map((l) => (
-          <Branch key={l.category} layout={l} dimmed={!!categoryFilter && categoryFilter !== l.category} />
+          <group key={l.category}>
+            <Branch layout={l} dimmed={!!categoryFilter && categoryFilter !== l.category} />
+          </group>
         ))}
-        {linkPositions.length > 0 ? (
-          <lineSegments key={`tree-links-${linkPositions.length}`}>
-            <bufferGeometry>
-              <bufferAttribute attach="attributes-position" args={[linkPositions, 3]} />
-            </bufferGeometry>
-            <lineBasicMaterial color="#7fe3ff" transparent opacity={0.3} toneMapped={false} />
-          </lineSegments>
-        ) : null}
+        {twigs.map((tw) => (
+          <Twig key={tw.key} from={tw.from} to={tw.to} color={tw.color} dimmed={tw.dimmed} delay={tw.delay} />
+        ))}
+        <IdeaLinks links={links} positions={positions} />
         {layouts.map((l) =>
           l.ideas.map((idea) => (
             <Leaf key={idea.id} idea={idea} selected={selectedId === idea.id} dimmed={!!categoryFilter && categoryFilter !== l.category} onSelect={onSelect} />
           ))
         )}
-        <Ground />
-        <Spores />
+        <HoloPlatform y={-1.2} radius={2.6} color="#58d6c2" opacity={0.17} />
+        <HoloParticles count={240} radius={3.8} height={3.4} size={0.03} colorA="#8ff2e0" colorB="#c0a4ff" speed={0.16} seed={811} opacity={0.6} />
       </group>
+      <HoloBloom intensity={0.66} />
     </>
   );
 }
 
-/** The Idea Tree — a pixelated 3D tree of the workspace's real idea library. */
+/** The Idea Tree — a living 3D tree of the workspace's real idea library. */
 export default function IdeaTreeScene(props: Props) {
   return (
     <Canvas
       dpr={[1, 1.7]}
-      camera={{ position: [0, 1.9, 5.9], fov: 42, near: 0.1, far: 60 }}
-      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
+      camera={{ position: [0, 2.05, 6.6], fov: 40, near: 0.1, far: 60 }}
+      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
       style={{ touchAction: 'none' }}
       onPointerMissed={() => props.onSelect(null)}
+      aria-label="Interactive 3D idea tree"
     >
       <TreeContent {...props} />
     </Canvas>

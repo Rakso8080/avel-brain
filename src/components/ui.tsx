@@ -181,7 +181,7 @@ export function Card({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   function onMove(e: React.MouseEvent<HTMLDivElement>) {
-    if (!sheen || !ref.current) return;
+    if (!ref.current) return;
     const rect = ref.current.getBoundingClientRect();
     ref.current.style.setProperty('--mx', `${e.clientX - rect.left}px`);
     ref.current.style.setProperty('--my', `${e.clientY - rect.top}px`);
@@ -189,9 +189,9 @@ export function Card({
   return (
     <div
       ref={ref}
-      onMouseMove={onMove}
+      onMouseMove={sheen || hover ? onMove : undefined}
       onClick={onClick}
-      className={clsx('glass rounded-2xl', padded && 'p-5', hover && 'glass-hover', sheen && 'sheen', onClick && 'cursor-pointer', className)}
+      className={clsx('glass rounded-2xl', padded && 'p-5', (hover || onClick) && 'glass-hover', (sheen || hover) && 'sheen', onClick && 'cursor-pointer', className)}
     >
       {children}
     </div>
@@ -575,15 +575,15 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
-        {eyebrow ? <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-azure-300/80">{eyebrow}</div> : null}
-        <h1 className="font-display text-[26px] font-semibold leading-tight tracking-[-0.025em] text-mist-50 sm:text-[30px]">{title}</h1>
-        {description ? <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-mist-300">{description}</p> : null}
+    <header className="page-head flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0 max-w-4xl">
+        {eyebrow ? <div className="page-eyebrow">{eyebrow}</div> : null}
+        <h1 className="page-title">{title}</h1>
+        {description ? <p className="mt-3 max-w-2xl text-[13.5px] leading-relaxed text-mist-300 sm:text-sm">{description}</p> : null}
         {children}
       </div>
-      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
-    </div>
+      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2 pb-0.5">{actions}</div> : null}
+    </header>
   );
 }
 
@@ -603,23 +603,31 @@ export function StatCard({
   onClick?: () => void;
 }) {
   const accents: Record<string, string> = {
-    blue: 'text-azure-300 border-azure-400/20 bg-azure-500/10',
-    cyan: 'text-cyan-300 border-cyan-400/20 bg-cyan-400/10',
-    green: 'text-emerald-300 border-emerald-400/20 bg-emerald-400/10',
-    violet: 'text-violet-300 border-violet-400/20 bg-violet-400/10',
-    amber: 'text-amber-300 border-amber-400/20 bg-amber-400/10',
+    blue: 'text-azure-200 border-azure-400/25 bg-azure-500/12 shadow-[0_0_24px_-8px_rgba(104,176,255,0.7)]',
+    cyan: 'text-cyan-200 border-cyan-400/25 bg-cyan-400/12 shadow-[0_0_24px_-8px_rgba(111,228,255,0.7)]',
+    green: 'text-emerald-200 border-emerald-400/25 bg-emerald-400/12 shadow-[0_0_24px_-8px_rgba(91,232,194,0.7)]',
+    violet: 'text-violet-200 border-violet-400/25 bg-violet-400/12 shadow-[0_0_24px_-8px_rgba(169,151,255,0.7)]',
+    amber: 'text-amber-200 border-amber-400/25 bg-amber-400/12 shadow-[0_0_24px_-8px_rgba(255,190,126,0.7)]',
+  };
+  const line: Record<string, string> = {
+    blue: 'via-azure-400',
+    cyan: 'via-cyan-300',
+    green: 'via-emerald-300',
+    violet: 'via-violet-300',
+    amber: 'via-amber-300',
   };
   return (
-    <Card hover={!!onClick} sheen={!!onClick} onClick={onClick} className="group relative overflow-hidden">
-      <div className="flex items-start justify-between gap-3">
+    <Card hover={!!onClick} sheen onClick={onClick} className="scroll-reveal group relative overflow-hidden rounded-2xl">
+      <span className={clsx('pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent to-transparent opacity-70', line[accent])} />
+      <div className="relative flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-mist-400">{label}</p>
-          <p className="mt-2 font-display text-[26px] font-semibold leading-none tracking-tight text-mist-50 tabular-nums">{value}</p>
-          {sub ? <div className="mt-2 text-xs text-mist-400">{sub}</div> : null}
+          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-mist-400">{label}</p>
+          <p className="mt-3 font-display text-[34px] font-semibold leading-none tracking-[-0.04em] text-mist-50 tabular-nums">{value}</p>
+          {sub ? <div className="mt-2.5 text-[11.5px] leading-relaxed text-mist-400">{sub}</div> : null}
         </div>
         {Icon ? (
-          <span className={clsx('flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border', accents[accent])}>
-            <Icon size={16} />
+          <span className={clsx('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border', accents[accent])}>
+            <Icon size={17} />
           </span>
         ) : null}
       </div>

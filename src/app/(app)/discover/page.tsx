@@ -23,6 +23,7 @@ import clsx from 'clsx';
 import { api, errorMessage, formatDate, relativeTime, useApi } from '@/lib/client';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, InfoNote, Input, Modal, PageHeader, Select, Skeleton, Textarea, toneForStatus, useToast } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
+import { OpportunityRadar } from '@/components/discover/OpportunityRadar';
 
 const REL_TONE: Record<string, 'green' | 'blue' | 'amber' | 'red' | 'neutral'> = { high: 'green', medium: 'amber', low: 'neutral' };
 const CONF_TONE: Record<string, 'green' | 'blue' | 'amber' | 'neutral'> = { high: 'green', medium: 'blue', low: 'amber' };
@@ -221,36 +222,65 @@ export default function DiscoverPage() {
         </div>
       ) : null}
 
-      {/* Run research */}
-      <Card className="mb-5 rounded-3xl">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-azure-400/25 bg-azure-500/10 text-azure-200">
-            <Radar size={18} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="font-display text-[15px] font-semibold tracking-tight text-mist-50">Run a market scan</h2>
-            <p className="mt-0.5 text-[12.5px] leading-relaxed text-mist-400">Describe a market, customer problem or technology to investigate. The radar searches the web, reads the top sources and extracts opportunities with citations.</p>
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void startQuery();
-                }}
-                placeholder="e.g. Tools for independent dental clinics in Europe · AI automation for property managers · Nordic B2B fintech trends"
-                disabled={!canWrite}
-                maxLength={600}
-              />
-              <Button variant="primary" icon={Radar} loading={runBusy} disabled={!canWrite || !ready?.search_configured || !ready?.ai_configured} onClick={startQuery}>
-                Research
-              </Button>
+      {/* Opportunity radar + market scan */}
+      <div className="mb-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <Card className="rounded-3xl" padded={false}>
+          <div className="relative overflow-hidden rounded-3xl p-5 sm:p-6">
+            <div className="pointer-events-none absolute -left-20 -top-24 h-64 w-64 rounded-full bg-[rgba(var(--env-a),0.14)] blur-3xl" />
+            <div className="relative flex items-start gap-3.5">
+              <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[rgba(var(--env-a),0.3)] bg-[rgba(var(--env-a),0.12)] text-[rgb(var(--env-a))] shadow-[0_0_30px_-10px_rgba(var(--env-a),0.8)]">
+                <Radar size={19} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="hud-label">Market scan</p>
+                <h2 className="mt-1 font-display text-[21px] font-semibold tracking-[-0.025em] text-mist-50 sm:text-[25px]">Send the radar into a market.</h2>
+                <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-mist-400">Describe a market, customer problem or technology. The radar searches the web, reads the top sources and extracts opportunities with citations.</p>
+                <div className="prompt-shell mt-4 flex flex-col gap-2 p-1.5 sm:flex-row sm:items-center sm:pl-4">
+                  <Input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void startQuery();
+                    }}
+                    placeholder="e.g. Tools for independent dental clinics in Europe…"
+                    disabled={!canWrite}
+                    maxLength={600}
+                    className="border-0 bg-transparent shadow-none focus:shadow-none"
+                  />
+                  <Button variant="primary" icon={Radar} loading={runBusy} disabled={!canWrite || !ready?.search_configured || !ready?.ai_configured} onClick={startQuery}>
+                    Research
+                  </Button>
+                </div>
+                {canWrite && (!ready?.search_configured || !ready?.ai_configured) ? (
+                  <p className="mt-2 text-[11.5px] text-mist-500">Research is disabled until both web search and an AI provider are connected.</p>
+                ) : null}
+                <div className="mt-5 grid grid-cols-3 gap-2 border-t border-white/[0.055] pt-4">
+                  {[
+                    ['Findings', oppCounts.all ?? 0, 'Sourced opportunities'],
+                    ['Saved', oppCounts.saved ?? 0, 'Kept for action'],
+                    ['Scans', runs.length, 'Research runs recorded'],
+                  ].map(([l, v, sub]) => (
+                    <div key={String(l)}>
+                      <p className="font-display text-[24px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-mist-50">{v}</p>
+                      <p className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-mist-400">{l}</p>
+                      <p className="mt-0.5 text-[10px] text-mist-500">{sub}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-            {canWrite && (!ready?.search_configured || !ready?.ai_configured) ? (
-              <p className="mt-2 text-[11.5px] text-mist-500">Research is disabled until both web search and an AI provider are connected.</p>
-            ) : null}
           </div>
-        </div>
-      </Card>
+        </Card>
+        <Card className="rounded-3xl">
+          <OpportunityRadar
+            opportunities={opportunities}
+            counts={oppCounts}
+            activeRuns={activeRuns}
+            filter={oppFilter}
+            onFilter={(status) => setOppFilter(status)}
+          />
+        </Card>
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         {/* Opportunity feed */}

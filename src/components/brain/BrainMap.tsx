@@ -203,8 +203,8 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
       <div className="min-w-0">
         <Card padded={false} className="relative overflow-hidden rounded-3xl">
           {/* Visualisation canvas */}
-          <div className="relative h-[420px] w-full sm:h-[500px]">
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(40,96,200,0.20),transparent_65%)]" />
+          <div className="relative h-[460px] w-full sm:h-[560px]">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(var(--env-a),0.14),transparent_64%)]" />
             {use3d ? (
               <SceneErrorBoundary onError={() => setSceneFailed(true)}>
                 <DreamingBrainScene nodes={nodes} links={links} pulse={pulse} selectedKey={selectedKey} onSelect={onSelect} />
@@ -241,7 +241,7 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
 
             {use3d ? (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/[0.06] bg-ink-900/60 px-3 py-1 text-[10.5px] text-mist-400 backdrop-blur">
-                Drag to rotate · Scroll to zoom · Click a node to inspect
+                Drag to orbit · Scroll to zoom · Click a node to inspect · Pulses are real brain events
               </div>
             ) : null}
 

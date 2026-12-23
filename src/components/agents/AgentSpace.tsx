@@ -88,8 +88,8 @@ export function AgentSpace({
   return (
     <div className="space-y-3">
       <div className="glass relative overflow-hidden rounded-3xl">
-        <div className="relative h-[440px] w-full sm:h-[520px]">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(40,96,200,0.18),transparent_62%)]" />
+        <div className="relative h-[460px] w-full sm:h-[560px]">
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(var(--env-a),0.14),transparent_64%)]" />
           {use3d ? (
             <SpaceBoundary onError={() => setFailed(true)}>
               <AgentSpaceScene agents={agents} selectedId={selectedId} onSelect={select} halted={halted} />

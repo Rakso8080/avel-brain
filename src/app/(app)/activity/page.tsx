@@ -50,6 +50,80 @@ function actionLabel(action?: string | null): string {
   return (action || 'event').replace(/\./g, ' · ').replace(/_/g, ' ');
 }
 
+/** Real chronologial pulse: every loaded event is a selectable signal on a time rail. */
+function TimeMachineRail({ items, tz }: { items: any[]; tz: string }) {
+  const ordered = useMemo(() => [...items].reverse(), [items]);
+  if (ordered.length === 0) return null;
+  const first = ordered[0];
+  const last = ordered[ordered.length - 1];
+  return (
+    <div className="glass relative mb-5 overflow-hidden rounded-2xl px-4 pb-3 pt-4 sm:px-5">
+      <span aria-hidden className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[rgba(var(--env-a),0.55)] to-transparent" />
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="page-eyebrow">Business Time Machine</p>
+          <p className="mt-1.5 text-[12.5px] text-mist-300">
+            Chronological pulse of the {ordered.length} events in view. Select a signal to open its record.
+          </p>
+        </div>
+        <div className="flex items-center gap-3 font-mono text-[9px] uppercase tracking-[0.14em] text-mist-500">
+          {(['user', 'agent', 'system'] as const).map((k) => {
+            const meta = ACTOR_META[k];
+            return (
+              <span key={k} className="inline-flex items-center gap-1.5">
+                <span className={clsx('h-1.5 w-1.5 rounded-full', meta.dot)} />
+                {meta.label}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+      <div className="relative mt-5">
+        <span aria-hidden className="absolute inset-x-2 top-1/2 h-px bg-gradient-to-r from-transparent via-white/15 to-transparent" />
+        <div className="relative flex items-center">
+          {ordered.map((item, idx) => {
+            const meta = ACTOR_META[item.actor_type] ?? ACTOR_META.system;
+            const href = entityLink(item.entity_type, item.entity_id, item.meta);
+            const label = item.summary || actionLabel(item.action);
+            const dot = (
+              <span
+                className={clsx(
+                  'relative block rounded-full ring-2 ring-[#050a13] transition-transform duration-200 group-hover:scale-150',
+                  meta.dot
+                )}
+                style={{ width: idx % 3 === 0 ? 9 : 6, height: idx % 3 === 0 ? 9 : 6, boxShadow: '0 0 12px currentColor' }}
+              >
+                <span className="sr-only">{label}</span>
+              </span>
+            );
+            const cell = (
+              <span
+                className="group relative flex h-7 flex-1 items-center justify-center outline-none"
+                title={`${label} · ${formatDate(item.created_at, { timeZone: tz, withTime: true })}`}
+              >
+                {dot}
+              </span>
+            );
+            return href ? (
+              <Link key={item.id} href={href} aria-label={label} className="flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md transition hover:bg-white/[0.04]">
+                {cell}
+              </Link>
+            ) : (
+              <span key={item.id} className="flex min-w-0 flex-1 items-center justify-center">
+                {cell}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-1.5 flex justify-between gap-3 font-mono text-[9px] uppercase tracking-[0.12em] text-mist-600">
+        <span>Oldest · {formatDate(first.created_at, { timeZone: tz, withTime: true })}</span>
+        <span>Latest · {formatDate(last.created_at, { timeZone: tz, withTime: true })}</span>
+      </div>
+    </div>
+  );
+}
+
 export default function ActivityPage() {
   const { me } = useAuth();
   const [actor, setActor] = useState<string>('all');
@@ -111,6 +185,8 @@ export default function ActivityPage() {
           </Button>
         }
       />
+
+      {allItems.length > 0 ? <TimeMachineRail items={allItems} tz={tz} /> : null}
 
       <div className="mb-5 flex flex-wrap items-center gap-1.5">
         {(

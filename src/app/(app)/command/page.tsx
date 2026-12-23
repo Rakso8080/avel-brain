@@ -28,6 +28,7 @@ import { IDEA_STATUS_LABELS, type IdeaStatus } from '@/lib/types';
 import { AvelMark } from '@/components/Brand';
 import { useAuth } from '@/components/AuthProvider';
 import { Badge, Button, Card, EmptyState, ErrorState, InfoNote, Markdown, PageHeader, Progress, Skeleton, StatCard, useToast } from '@/components/ui';
+import { CommandDeck } from '@/components/command/CommandDeck';
 
 const QUICK_PROMPTS = [
   'What should I work on today?',
@@ -62,6 +63,13 @@ export default function CommandCenterPage() {
   const counts = o?.counts;
   const tz = me.workspace.timezone;
   const firstName = (o?.user?.name ?? me.user.name).split(' ')[0];
+  const orbitCounts = {
+    ideas: Number(counts?.ideas ?? 0),
+    projects: Number(counts?.projects_active ?? 0),
+    knowledge: Number(counts?.memories ?? 0) + Number(counts?.documents ?? 0),
+    agents: Number(counts?.agents ?? 0),
+    running: Number(counts?.active_runs ?? 0),
+  };
 
   const activeProjects = useMemo(
     () => (projects.data?.projects ?? []).filter((p) => p.status === 'active' && !p.archived_at).slice(0, 5),
@@ -110,7 +118,7 @@ export default function CommandCenterPage() {
         title={
           <span className="inline-flex flex-wrap items-center gap-2">
             {greeting(tz)}, {firstName}
-            <span className="text-azure-300/80">.</span>
+            <span className="text-spectral">.</span>
           </span>
         }
         description={`This is what is happening across ${me.workspace.name} right now.`}
@@ -126,58 +134,73 @@ export default function CommandCenterPage() {
         }
       />
 
-      {/* Quick AI bar */}
-      <div className="glass-strong relative mb-6 overflow-hidden rounded-3xl p-5 sm:p-6">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-azure-500/20 blur-3xl" />
-        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center">
-          <div className="flex items-center gap-3 lg:w-[300px] lg:shrink-0">
-            <AvelMark size={44} />
-            <div>
-              <p className="font-display text-[15px] font-semibold tracking-tight text-mist-50">Ask your Business Brain</p>
-              <p className="mt-0.5 text-[12px] leading-snug text-mist-400">It knows your ideas, projects, documents and decisions.</p>
+      {/* Command stage: live workspace core + grounded conversational entry */}
+      <section className="command-stage mb-6">
+        <div className="relative z-10 grid items-center gap-2 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
+          <div className="relative p-5 pt-6 sm:p-7 lg:p-8">
+            <div className="flex items-center gap-3">
+              <AvelMark size={34} />
+              <div>
+                <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.24em] text-[rgba(var(--env-a),0.85)]">Business Brain · live workspace</p>
+                <p className="mt-1 text-[12px] text-mist-400">Grounded in ideas, projects, documents and decisions.</p>
+              </div>
             </div>
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-ink-950/60 p-1.5 pl-4 transition focus-within:border-azure-400/50 focus-within:shadow-[0_0_0_3px_rgba(59,139,255,0.14)]">
+            <h2 className="mt-5 max-w-lg font-display text-[27px] font-semibold leading-[1.04] tracking-[-0.035em] text-mist-50 sm:text-[34px]">
+              What should we move <span className="text-spectral">forward</span> today?
+            </h2>
+            <div className="prompt-shell mt-5 flex items-center gap-2 p-1.5 pl-4">
               <input
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') ask();
                 }}
-                placeholder="e.g. Which idea should I focus on this week?"
-                className="min-w-0 flex-1 bg-transparent py-2 text-[14px] text-mist-50 placeholder:text-mist-500 focus:outline-none"
+                placeholder="Ask your Business Brain…"
+                className="min-w-0 flex-1 bg-transparent py-2.5 text-[14px] text-mist-50 placeholder:text-mist-500 focus:outline-none"
                 maxLength={2000}
+                aria-label="Ask your Business Brain"
               />
               <Button variant="primary" icon={Sparkles} onClick={() => ask()} disabled={!prompt.trim()}>
                 Ask
               </Button>
             </div>
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <div className="mt-3 flex flex-wrap gap-1.5">
               {QUICK_PROMPTS.map((p) => (
                 <button
                   key={p}
                   onClick={() => ask(p)}
-                  className="rounded-full border border-white/[0.07] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-mist-300 transition hover:border-azure-400/30 hover:bg-azure-500/10 hover:text-azure-100"
+                  className="rounded-full border border-white/[0.075] bg-white/[0.03] px-2.5 py-1 text-[11px] text-mist-300 transition hover:border-[rgba(var(--env-a),0.4)] hover:bg-[rgba(var(--env-a),0.1)] hover:text-mist-50"
                 >
                   {p}
                 </button>
               ))}
             </div>
+            {o?.ai_configured === false ? (
+              <div className="mt-4">
+                <InfoNote tone="amber">
+                  No AI provider is connected yet. The Brain, agents and analysis stay off until you connect one.{' '}
+                  <Link href="/settings/ai" className="font-medium underline">
+                    Connect an AI provider
+                  </Link>
+                  .
+                </InfoNote>
+              </div>
+            ) : null}
+          </div>
+          <div className="relative min-w-0 px-3 pb-3 pt-1 lg:px-4 lg:pb-2">
+            {o ? (
+              <CommandDeck counts={orbitCounts} halted={!!o.halted} />
+            ) : (
+              <div className="flex h-[330px] items-center justify-center sm:h-[380px] lg:h-[430px]">
+                <Skeleton className="h-64 w-64 rounded-full" />
+              </div>
+            )}
+            <p className="pointer-events-none absolute right-4 top-3 z-10 hidden font-mono text-[9px] uppercase tracking-[0.2em] text-mist-500 lg:block">
+              {o?.halted ? 'Agent system halted' : counts?.active_runs > 0 ? `${counts.active_runs} active run${counts.active_runs === 1 ? '' : 's'}` : 'Core idle · real data'}
+            </p>
           </div>
         </div>
-        {o?.ai_configured === false ? (
-          <div className="relative mt-4">
-            <InfoNote tone="amber">
-              No AI provider is connected yet. The Brain, agents and analysis stay off until you connect one.{' '}
-              <Link href="/settings/ai" className="font-medium underline">
-                Connect an AI provider
-              </Link>
-              .
-            </InfoNote>
-          </div>
-        ) : null}
-      </div>
+      </section>
 
       {/* Stats */}
       {!o ? (

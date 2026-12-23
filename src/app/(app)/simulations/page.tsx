@@ -135,6 +135,7 @@ export default function SimulationsPage() {
   const [loadedFrom, setLoadedFrom] = useState<string | null>(null);
   const [simTab, setSimTab] = useState<'base' | 'best' | 'worst'>('base');
   const [chartMetric, setChartMetric] = useState<'cash' | 'cumulative_profit' | 'revenue'>('cash');
+  const [compareOverlay, setCompareOverlay] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
@@ -300,6 +301,17 @@ export default function SimulationsPage() {
     ];
   }, [scenario, chartMetric]);
   const chartLabels = useMemo(() => (scenario ? scenario.months.map((m) => `M${m.month}`) : []), [scenario]);
+  const canOverlay = chartMetric !== 'revenue';
+  const overlayActive = compareOverlay && canOverlay;
+  const overlaySeries = useMemo(() => {
+    if (!results?.scenarios?.length) return [];
+    const colors: Record<string, string> = { base: '#7dd3fc', best: '#5ee6b4', worst: '#ffc266' };
+    return results.scenarios.map((s) => ({
+      name: s.label || SCENARIO_META[s.scenario]?.label || s.scenario,
+      color: colors[s.scenario] ?? '#7dd3fc',
+      values: s.months.map((m) => (chartMetric === 'cash' ? m.cash : m.cumulative_profit)),
+    }));
+  }, [results, chartMetric]);
 
   const simulations: any[] = savedApi.data?.simulations ?? [];
   const ideas: any[] = (ideasApi.data?.ideas ?? []).filter((i: any) => !i.archived_at);
@@ -646,29 +658,50 @@ export default function SimulationsPage() {
                   {/* Chart */}
                   <Card className="rounded-2xl">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="font-display text-[14px] font-semibold text-mist-50">{scenario.label} — monthly projection</h2>
-                      <div className="flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5">
-                        {(
-                          [
-                            ['cash', 'Cash'],
-                            ['cumulative_profit', 'Cumulative profit'],
-                            ['revenue', 'Revenue vs costs'],
-                          ] as const
-                        ).map(([m, l]) => (
-                          <button
-                            key={m}
-                            onClick={() => setChartMetric(m)}
-                            className={clsx('rounded-full px-2.5 py-1 text-[11px] font-medium transition', chartMetric === m ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-200')}
-                          >
-                            {l}
-                          </button>
-                        ))}
+                      <h2 className="font-display text-[14px] font-semibold text-mist-50">
+                        {overlayActive ? 'Scenario overlay — base, best and worst' : `${scenario.label} — monthly projection`}
+                      </h2>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5">
+                          {(
+                            [
+                              ['cash', 'Cash'],
+                              ['cumulative_profit', 'Cumulative profit'],
+                              ['revenue', 'Revenue vs costs'],
+                            ] as const
+                          ).map(([m, l]) => (
+                            <button
+                              key={m}
+                              onClick={() => setChartMetric(m)}
+                              aria-pressed={chartMetric === m}
+                              className={clsx('rounded-full px-2.5 py-1 text-[11px] font-medium transition', chartMetric === m ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-200')}
+                            >
+                              {l}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCompareOverlay((v) => !v)}
+                          disabled={!canOverlay}
+                          aria-pressed={overlayActive}
+                          title={canOverlay ? 'Overlay all three scenarios on one chart' : 'Overlay is available for cash and cumulative profit'}
+                          className={clsx(
+                            'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40',
+                            overlayActive ? 'border-emerald-400/40 bg-emerald-500/12 text-emerald-100' : 'border-white/[0.08] bg-white/[0.03] text-mist-300 hover:border-white/20 hover:text-mist-50'
+                          )}
+                        >
+                          <span className={clsx('h-1.5 w-1.5 rounded-full', overlayActive ? 'bg-emerald-300' : 'bg-mist-600')} />
+                          Overlay scenarios
+                        </button>
                       </div>
                     </div>
-                    <LineChart series={chartSeries} labels={chartLabels} height={240} formatY={(n) => money(n, currency, true)} />
+                    <LineChart series={overlayActive ? overlaySeries : chartSeries} labels={chartLabels} height={240} formatY={(n) => money(n, currency, true)} />
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[11px] text-mist-500">
-                        {scenario.months.length} months projected from your assumptions. Break-even month: {monthLabel(scenario.metrics.cumulative_break_even_month).toLowerCase()}.
+                        {overlayActive
+                          ? `All three real scenarios computed from the same assumptions over ${scenario.months.length} months. Break-even (${scenario.label.toLowerCase()}): ${monthLabel(scenario.metrics.cumulative_break_even_month).toLowerCase()}.`
+                          : `${scenario.months.length} months projected from your assumptions. Break-even month: ${monthLabel(scenario.metrics.cumulative_break_even_month).toLowerCase()}.`}
                       </p>
                       <button onClick={() => setShowTable((v) => !v)} className="inline-flex items-center gap-1 text-[11.5px] font-medium text-azure-300 hover:text-azure-200">
                         {showTable ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
