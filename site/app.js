@@ -79,6 +79,14 @@
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     wand: '<path d="m15 4 5 5L7 22H2v-5Z"/><path d="m13 6 5 5"/><path d="M19 2v3M22 5h-3"/>',
     link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+    orbit: '<circle cx="12" cy="12" r="2.2"/><ellipse cx="12" cy="12" rx="9.5" ry="4.2" transform="rotate(-28 12 12)"/><ellipse cx="12" cy="12" rx="9.5" ry="4.2" transform="rotate(32 12 12)"/>',
+    list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/>',
+    fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+    alert: '<path d="M12 3 2.5 20h19Z"/><path d="M12 10v4M12 17.2v.2"/>',
+    chevron: '<path d="m9 6 6 6-6 6"/>',
   };
   function svgIcon(name, size = 17) {
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -137,6 +145,7 @@
       simulations: [],
       activity: [],
       chat: [],
+      briefing: null,
       usage: { requests: 0, input_tokens: 0, output_tokens: 0 },
     };
   }
@@ -336,7 +345,9 @@
       input_tokens: Math.max(0, Math.round(numOr(us.input_tokens, 0))),
       output_tokens: Math.max(0, Math.round(numOr(us.output_tokens, 0))),
     };
-    return { version: 1, workspace, settings, ideas, projects, tasks, notes, simulations, activity, chat, usage };
+    const br = parsed.briefing && typeof parsed.briefing === 'object' && !Array.isArray(parsed.briefing) ? parsed.briefing : null;
+    const briefing = br && typeof br.text === 'string' && br.text.trim() ? { text: txt(br.text, 4000), model: txt(br.model, 200), at: txt(br.at, 40), sig: txt(br.sig, 120) } : null;
+    return { version: 1, workspace, settings, ideas, projects, tasks, notes, simulations, activity, chat, briefing, usage };
   }
   function loadState() {
     try {
@@ -375,6 +386,7 @@
   function logActivity(action, summary) {
     state.activity.unshift({ id: uid(), action, summary, at: now() });
     state.activity = state.activity.slice(0, 200);
+    if (window.AvelViz) window.AvelViz.emit({ action, summary });
   }
 
   const locale = () => (state.workspace.language === 'nb' ? 'nb-NO' : 'en-US');
@@ -1059,7 +1071,15 @@
           state.settings.fallback = newFallback;
           dirty = true;
         }
-        if (dirty) save();
+        let logged = false;
+        if (switched && firstFailed) {
+          logActivity('ai.failover', `Switched to ${conn.label}. ${firstFailed} was out of tokens or busy.`);
+          logged = true;
+        } else if (switched && conn.id === pool[0].id) {
+          logActivity('ai.recovered', `Back on ${conn.label}.`);
+          logged = true;
+        }
+        if (dirty || logged) save();
         if (switched) {
           const old = pool.find((c) => c.id === preferred);
           if (firstFailed) toast(`AI switched to ${conn.label}. ${firstFailed} is out of tokens or busy.`, 4500);
@@ -1080,7 +1100,6 @@
         setCooldown(conn.id, failoverSeconds(err));
       }
     }
-    updateAiChips();
     const base = lastErr && lastErr.message ? String(lastErr.message) : 'The AI request failed.';
     const waits = pool.map((c) => cooldownLeft(c.id)).filter((n) => n > 0);
     const left = waits.length ? Math.min(...waits) : 0;
@@ -1089,6 +1108,9 @@
     else if (state.settings.auto === false) hint = ' Turn Auto on to switch to free AI or backup keys automatically.';
     else if (left && left <= 600) hint = ` Next connection ready in about ${left} s.`;
     else hint = ' Add another API key in Settings to switch without waiting.';
+    logActivity('ai.error', `AI request failed: ${base}`.slice(0, 180));
+    save();
+    updateAiChips();
     throw new Error(`${base}${hint}`);
   }
   function aiRequest(opts = {}) {
@@ -1372,22 +1394,20 @@
 
   /* ───────────────────────────── shell & router ───────────────────────────── */
 
-  const NAV = [
-    ['', 'Dashboard', 'home'],
-    ['brain', 'Central Brain', 'brain'],
-    ['ideas', 'Ideas', 'bulb'],
-    ['projects', 'Projects', 'folder'],
-    ['knowledge', 'Knowledge', 'book'],
-    ['analytics', 'Analytics', 'pulse'],
-    ['simulator', 'Simulator', 'chart'],
-    ['settings', 'Settings', 'gear'],
+  const NAV_GROUPS = [
+    ['Overview', [['', 'Command Center', 'home'], ['brain', 'Central Brain', 'brain']]],
+    ['Intelligence', [['ideas', 'Ideas', 'bulb'], ['projects', 'Projects', 'folder'], ['knowledge', 'Knowledge', 'book']]],
+    ['Systems', [['activity', 'AI Activity', 'orbit'], ['analytics', 'Analytics', 'pulse'], ['simulator', 'Simulator', 'chart']]],
+    ['Workspace', [['settings', 'Settings', 'gear']]],
   ];
+  const NAV = NAV_GROUPS.reduce((all, [, items]) => all.concat(items), []);
   const VIEW_TITLES = {
-    '': 'Dashboard',
+    '': 'Command Center',
     brain: 'Central Brain',
     ideas: 'Ideas',
     projects: 'Projects',
     knowledge: 'Knowledge',
+    activity: 'AI Activity',
     analytics: 'Analytics',
     simulator: 'Simulator',
     settings: 'Settings',
@@ -1402,25 +1422,25 @@
     else location.hash = target;
   }
   function renderShell() {
+    if (window.AvelViz) window.AvelViz.disposeAll();
     const active = currentRoute();
     const app = $('#app');
     app.innerHTML = `<div class="layout">
       <aside class="sidebar" id="sidebar">
-        <div class="brand"><div class="brand-mark">${svgIcon('spark', 19)}</div><div><div class="brand-name">AVEL BRAIN</div><div class="brand-sub">Local Edition</div></div></div>
-        <div class="nav-label">Workspace</div>
-        ${NAV.map(([key, label, ic]) => `<a class="nav-item ${active === key ? 'active' : ''}" href="#/${key}">${svgIcon(ic)}<span>${label}</span></a>`).join('')}
-        <div class="sidebar-foot">Data stays in this browser.<br>AI Auto-Pilot: your key first, free AI as fallback.</div>
+        <div class="brand"><div class="brand-mark">${svgIcon('spark', 19)}</div><div><div class="brand-name">AVEL BRAIN</div><div class="brand-sub">Avel Agency · Local</div></div></div>
+        ${NAV_GROUPS.map(([group, items]) => `<div class="nav-group">${group}</div>${items.map(([key, label, ic]) => `<a class="nav-item ${active === key ? 'active' : ''}" href="#/${key}"${active === key ? ' aria-current="page"' : ''}>${svgIcon(ic)}<span>${label}</span></a>`).join('')}`).join('')}
+        <div class="sidebar-foot"><strong>THINK. BUILD. EXECUTE.</strong><br>Data stays in this browser. AI Auto-Pilot uses your key first and free AI as fallback.</div>
       </aside>
       <div class="nav-backdrop" id="nav-backdrop"></div>
       <div class="content">
         <header class="topbar">
           <div style="display:flex;align-items:center;gap:8px">
             <button class="btn btn-icon menu-btn" id="menu-btn" aria-label="Menu">${svgIcon('menu')}</button>
-            <h2>${esc(VIEW_TITLES[active] || 'Dashboard')}</h2>
+            <h2>${esc(VIEW_TITLES[active] || 'Command Center')}</h2>
           </div>
           <div class="topbar-right"><button class="btn btn-sm search-btn" id="open-palette" aria-label="Search workspace">${svgIcon('search', 14)}<span class="sb-label">Search…</span><kbd>⌘K</kbd></button><span class="chip ws-chip">${esc(state.workspace.name || 'Workspace')}</span><a class="chip ${aiConfigured() ? 'green' : 'rose'} ai-chip" id="ai-chip" href="#/settings" title="${state.settings.auto === false ? 'Auto mode is off. Open Settings to turn it on.' : 'AI switches automatically when a provider runs out of tokens.'}">${svgIcon('spark', 12)} <span>${esc(aiStatusLabel())}</span></a></div>
         </header>
-        <main class="main" id="main"></main>
+        <main class="main view-in" id="main"></main>
       </div>
     </div>`;
     const menuBtn = $('#menu-btn');
@@ -1437,6 +1457,7 @@
       ideas: viewIdeas,
       projects: viewProjects,
       knowledge: viewKnowledge,
+      activity: viewActivity,
       analytics: viewAnalytics,
       simulator: viewSimulator,
       settings: viewSettings,
@@ -1446,6 +1467,7 @@
   function renderRoute() {
     closeModal();
     document.body.classList.remove('nav-open');
+    if (window.AvelViz) window.AvelViz.disposeAll();
     if (!state.workspace.onboarded) {
       renderOnboarding();
       return;
@@ -1453,227 +1475,513 @@
     renderShell();
   }
 
-  /* ───────────────────────────── dashboard ───────────────────────────── */
+  /* ── insight helpers: shared by the Command Center, Idea Universe and AI Activity ── */
 
+  const TAU = Math.PI * 2;
+  const STOP_WORDS = new Set(['that', 'this', 'with', 'from', 'they', 'them', 'their', 'there', 'these', 'those', 'have', 'has', 'had', 'will', 'would', 'could', 'should', 'about', 'into', 'over', 'under', 'after', 'before', 'between', 'through', 'during', 'without', 'within', 'your', 'yours', 'ours', 'also', 'more', 'most', 'less', 'least', 'very', 'much', 'many', 'some', 'any', 'each', 'every', 'other', 'another', 'such', 'than', 'then', 'when', 'where', 'which', 'while', 'what', 'who', 'whom', 'whose', 'why', 'how', 'for', 'and', 'not', 'but', 'you', 'are', 'can', 'was', 'were', 'been', 'being', 'its', 'our', 'out', 'off', 'too', 'just', 'only', 'like', 'make', 'makes', 'made', 'using', 'used', 'use', 'need', 'needs', 'needed', 'onto', 'per', 'via', 'the', 'an', 'of', 'to', 'in', 'on', 'at', 'by', 'is', 'be', 'as', 'or', 'if', 'do', 'does', 'did', 'so', 'up', 'no', 'yes', 'all', 'one', 'two', 'new', 'get', 'got', 'let', 'may', 'might', 'must', 'shall', 'here', 'now', 'kan', 'og', 'til', 'med', 'fra', 'som', 'det', 'den', 'dei', 'ein', 'eit', 'eller', 'men', 'blir', 'vere', 'har', 'hadde', 'skal', 'vil', 'må', 'på', 'av', 'om', 'ved', 'mot', 'over', 'under', 'etter', 'før', 'mellom', 'gjennom', 'uten', 'innen', 'også', 'mer', 'mest', 'mindre', 'minst', 'veldig', 'mye', 'mange', 'noen', 'alle', 'hver', 'annen', 'andre', 'slik', 'enn', 'da', 'når', 'hvor', 'hvem', 'hvis', 'meg', 'deg', 'seg', 'oss', 'dykk', 'deira', 'vår', 'vårt', 'våre', 'ditt', 'dine', 'sin', 'sitt', 'sine']);
+  function wordsOf(text) {
+    const out = new Set();
+    for (const w of String(text || '').toLowerCase().replace(/[^a-z0-9æøåäöü]+/g, ' ').split(' ')) {
+      if (w.length >= 4 && !STOP_WORDS.has(w)) out.add(w);
+    }
+    return out;
+  }
+  function ideaFullText(i) {
+    return [i.name, i.category, i.description, i.problem, i.solution, i.target_audience, i.business_model].filter(Boolean).join(' ');
+  }
+  function noteFullText(n) {
+    return [n.title, n.content].filter(Boolean).join(' ');
+  }
+  function projectFullText(p) {
+    return [p.name, p.description].filter(Boolean).join(' ');
+  }
+  function sharedWords(a, b) {
+    const A = a instanceof Set ? a : wordsOf(a);
+    const B = b instanceof Set ? b : wordsOf(b);
+    const hit = [];
+    for (const w of A) if (B.has(w)) hit.push(w);
+    return hit;
+  }
+  function similarIdeas(idea, max = 4) {
+    const base = wordsOf(ideaFullText(idea));
+    return state.ideas
+      .filter((o) => o.id !== idea.id)
+      .map((o) => ({ idea: o, words: sharedWords(base, wordsOf(ideaFullText(o))) }))
+      .filter((x) => x.words.length >= 2)
+      .sort((a, b) => b.words.length - a.words.length)
+      .slice(0, max);
+  }
+  function dueInfo(dateStr) {
+    if (!dateStr) return null;
+    const d = new Date(dateStr + 'T00:00:00');
+    if (isNaN(d.getTime())) return null;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const days = Math.round((d.getTime() - start.getTime()) / 86400000);
+    return {
+      days,
+      overdue: days < 0,
+      soon: days >= 0 && days <= 14,
+      label: days < 0 ? `${Math.abs(days)} d overdue` : days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : `Due in ${days} d`,
+    };
+  }
+  function taskSummary() {
+    const done = state.tasks.filter((t) => t.done).length;
+    const total = state.tasks.length;
+    return { done, total, open: total - done, pct: total ? Math.round((done / total) * 100) : 0 };
+  }
+  function projectProgress(p) {
+    const tasks = state.tasks.filter((t) => t.projectId === p.id);
+    const done = tasks.filter((t) => t.done).length;
+    return { tasks, done, total: tasks.length, open: tasks.length - done, pct: tasks.length ? Math.round((done / tasks.length) * 100) : 0 };
+  }
   function statTile(label, value, sub) {
     return `<div class="glass stat"><div class="k">${esc(label)}</div><div class="v">${esc(String(value))}</div><div class="s">${esc(sub)}</div></div>`;
   }
-  function insightBars() {
-    if (!state.ideas.length && !state.tasks.length) return `<div class="hint">Insights appear when you add ideas and projects.</div>`;
-    const counts = IDEA_STATUSES.map(([k, label]) => ({ label, n: state.ideas.filter((i) => (i.status || 'seed') === k).length })).filter((x) => x.n > 0);
-    const max = Math.max(1, ...counts.map((c) => c.n));
-    const done = state.tasks.filter((t) => t.done).length;
-    const open = state.tasks.length - done;
-    return (
-      counts
-        .map(
-          (c) =>
-            `<div class="dim" style="grid-template-columns:96px 1fr 28px;margin-bottom:7px"><span>${esc(c.label)}</span><span class="bar"><i style="width:${Math.round((c.n / max) * 100)}%"></i></span><span class="val">${c.n}</span></div>`
-        )
-        .join('') + (state.tasks.length ? `<div class="hint" style="margin-top:8px">Tasks: ${done} done, ${open} open.</div>` : '')
-    );
+  function ringStyle(pct, color) {
+    const p = clamp(Math.round(pct), 0, 100);
+    return `background: conic-gradient(${color || '#7be2ff'} 0 ${p}%, rgba(140,178,232,0.14) ${p}% 100%)`;
   }
-  function viewDashboard(main) {
+  function workspaceSig() {
     const s = state;
-    const openTasks = s.tasks.filter((t) => !t.done).length;
+    const times = [];
+    for (const i of s.ideas) times.push(i.updatedAt || i.createdAt || '');
+    for (const p of s.projects) times.push(p.createdAt || '');
+    for (const t of s.tasks) times.push(t.createdAt || '');
+    for (const n of s.notes) times.push(n.updatedAt || n.createdAt || '');
+    for (const sim of s.simulations) times.push(sim.at || '');
+    const latest = times.sort().pop() || '';
     const analyzed = s.ideas.filter((i) => i.analysis).length;
-    const suggestions = [];
-    if (!aiConfigured()) {
-      suggestions.push({ title: 'Turn AI on', text: 'Paste an API key in Settings, or turn Auto on to use free AI.', link: '#/settings', cta: 'Open settings' });
-    } else if (!mainConnection() && !backupConnections().length) {
-      suggestions.push({ title: 'Free AI is on — add a key for more', text: 'Free AI is shared and slow (about 1 reply per 45 s, 100 a day). Your own key is faster, and free AI stays as the backup.', link: '#/settings', cta: 'Add a key' });
+    return [s.ideas.length, analyzed, s.projects.length, s.tasks.filter((t) => t.done).length, s.tasks.length, s.notes.length, s.simulations.length, s.chat.length, latest].join('|').slice(0, 118);
+  }
+  const DIM_ORDER = ['market_opportunity', 'competition', 'differentiation', 'demand', 'profitability', 'scalability', 'capital_requirements', 'execution_complexity', 'risks'];
+  const DIM_SHORT = { market_opportunity: 'Market', competition: 'Compete', differentiation: 'Moat', demand: 'Demand', profitability: 'Profit', scalability: 'Scale', capital_requirements: 'Capital', execution_complexity: 'Execution', risks: 'Risk' };
+  function radarSvg(dimensions, label) {
+    const dims = DIM_ORDER.map((key) => {
+      const d = (dimensions || []).find((x) => x && x.key === key);
+      return d ? { key, score: clamp(Number(d.score) || 0, 0, 10) } : null;
+    }).filter(Boolean);
+    if (dims.length < 3) return '';
+    const W = 246;
+    const H = 230;
+    const cx = W / 2;
+    const cy = 112;
+    const R = 68;
+    const n = dims.length;
+    const pt = (i, f) => {
+      const a = -Math.PI / 2 + (i / n) * TAU;
+      return [cx + Math.cos(a) * R * f, cy + Math.sin(a) * R * f];
+    };
+    const ring = (f) => dims.map((_, i) => pt(i, f).map((v) => v.toFixed(1)).join(',')).join(' ');
+    const shape = dims.map((d, i) => pt(i, d.score / 10).map((v) => v.toFixed(1)).join(',')).join(' ');
+    const labelTxt = dims.map((d) => `${DIM_SHORT[d.key] || d.key} ${d.score}/10`).join(' · ');
+    let out = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label || 'Dimension radar')}: ${esc(labelTxt)}"><title>${esc(labelTxt)}</title>`;
+    for (const f of [0.25, 0.5, 0.75, 1]) out += `<polygon class="radar-grid" points="${ring(f)}"/>`;
+    for (let i = 0; i < n; i++) {
+      const [ax, ay] = pt(i, 1);
+      out += `<line class="radar-axis" x1="${cx}" y1="${cy}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}"/>`;
     }
-    if (s.ideas.length === 0) {
-      suggestions.push({ title: 'Capture your first idea', text: 'Write down one idea. You can analyze it with AI afterwards.', link: '#/ideas', cta: 'New idea' });
-    } else if (analyzed < s.ideas.length) {
-      suggestions.push({
-        title: `Analyze ${s.ideas.length - analyzed} idea${s.ideas.length - analyzed === 1 ? '' : 's'}`,
-        text: 'Structured analysis shows strengths, risks and next steps. It needs a connected AI provider.',
-        link: '#/ideas',
-        cta: 'Open ideas',
-      });
+    out += `<polygon class="radar-shape" points="${shape}"/>`;
+    dims.forEach((d, i) => {
+      const [px, py] = pt(i, d.score / 10);
+      out += `<circle class="radar-point" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="2.1"/>`;
+      const a = -Math.PI / 2 + (i / n) * TAU;
+      const [lx, ly] = pt(i, 1.28);
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      const anchor = Math.abs(cos) < 0.25 ? 'middle' : cos > 0 ? 'start' : 'end';
+      const yOff = sin < -0.5 ? -4 : sin > 0.6 ? 8 : 3;
+      out += `<text class="radar-label" x="${lx.toFixed(1)}" y="${(ly + yOff).toFixed(1)}" text-anchor="${anchor}">${esc(DIM_SHORT[d.key] || d.key)}</text>`;
+    });
+    out += '</svg>';
+    return out;
+  }
+  function basisCounts() {
+    const c = { evidence: 0, assumption: 0, estimate: 0 };
+    for (const i of state.ideas) {
+      const a = i.analysis;
+      if (!a || !Array.isArray(a.dimensions)) continue;
+      for (const d of a.dimensions) {
+        const b = d && d.basis;
+        if (b && c[b] != null) c[b] += 1;
+      }
     }
-    if (s.projects.length === 0) {
-      suggestions.push({ title: 'Plan your first project', text: 'Create a project and break it into small tasks.', link: '#/projects', cta: 'Open projects' });
+    return c;
+  }
+  function averageDims() {
+    const sum = {};
+    const count = {};
+    for (const i of state.ideas) {
+      const a = i.analysis;
+      if (!a || !Array.isArray(a.dimensions)) continue;
+      for (const d of a.dimensions) {
+        const k = d && d.key;
+        if (!DIM_ORDER.includes(k)) continue;
+        sum[k] = (sum[k] || 0) + clamp(Number(d.score) || 0, 0, 10);
+        count[k] = (count[k] || 0) + 1;
+      }
     }
-    if (s.notes.length === 0) {
-      suggestions.push({ title: 'Add business knowledge', text: 'Save notes or text files. The Brain uses them as context.', link: '#/knowledge', cta: 'Add note' });
+    return DIM_ORDER.filter((k) => count[k]).map((k) => ({ key: k, score: Math.round((sum[k] / count[k]) * 10) / 10 }));
+  }
+  function notesLinkedCount() {
+    const other = state.ideas.map((i) => wordsOf(ideaFullText(i))).concat(state.projects.map((p) => wordsOf(projectFullText(p))));
+    let linked = 0;
+    for (const n of state.notes) {
+      const nw = wordsOf(noteFullText(n));
+      if (other.some((set) => sharedWords(nw, set).length >= 2)) linked += 1;
     }
-    if (!suggestions.length) {
-      suggestions.push({ title: 'Ask the Brain what to focus on', text: 'It reads your ideas, projects and notes to answer with your own context.', link: '#/brain', cta: 'Open Brain' });
-    }
-    main.innerHTML = `
-      <section class="hero">
-        <span class="eyebrow">${esc(s.workspace.currency)} · ${s.workspace.language === 'nb' ? 'Norsk' : 'English'} · Private workspace</span>
-        <h1>Good to see you,<br>${esc(s.workspace.owner || 'there')}.</h1>
-        <p>Your ideas, projects and knowledge — on the record. AI reads your workspace and answers with your own context.</p>
-        <div class="hero-cta">
-          <a class="btn btn-primary" href="#/ideas">${svgIcon('plus', 15)} New idea</a>
-          <a class="hero-link" href="#/brain">Ask the Brain <svg class="arr" viewBox="0 0 64 10" width="46" height="8" aria-hidden="true"><path d="M0 5h62M57 1l5 4-5 4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></a>
-        </div>
-      </section>
-      <div class="grid stats">
-        ${statTile('Ideas', s.ideas.length, `${analyzed} analyzed`)}
-        ${statTile('Projects', s.projects.length, `${openTasks} open task${openTasks === 1 ? '' : 's'}`)}
-        ${statTile('Knowledge', s.notes.length, 'saved notes')}
-        ${statTile('AI requests', s.usage.requests, `${num(s.usage.input_tokens + s.usage.output_tokens)} tokens`)}
-      </div>
-      <div class="grid two-col">
-        <div>
-          <div class="section-title">Suggested next steps</div>
-          <div class="glass card">
-            ${suggestions
-              .map(
-                (sg) =>
-                  `<div class="suggestion"><div><strong>${esc(sg.title)}</strong><span>${esc(sg.text)}</span></div><a class="btn btn-sm" href="${sg.link}">${esc(sg.cta)}</a></div>`
-              )
-              .join('')}
-          </div>
-          <div class="section-title">Quick actions</div>
-          <div class="glass card" style="display:flex;gap:9px;flex-wrap:wrap">
-            <a class="btn btn-primary" href="#/ideas">${svgIcon('plus', 15)} New idea</a>
-            <a class="btn" href="#/projects">${svgIcon('plus', 15)} New project</a>
-            <a class="btn" href="#/knowledge">${svgIcon('plus', 15)} Add note</a>
-            <a class="btn" href="#/brain">${svgIcon('spark', 15)} Ask Brain</a>
-            <a class="btn" href="#/analytics">${svgIcon('pulse', 15)} Analytics</a>
-          </div>
-          <p class="hint" style="margin-top:10px">Tip: press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> to search ideas, projects, notes and tasks from anywhere.</p>
-        </div>
-        <div>
-          <div class="section-title">Recent activity</div>
-          <div class="glass card">
-            ${
-              s.activity.length
-                ? s.activity
-                    .slice(0, 8)
-                    .map(
-                      (a) =>
-                        `<div class="list-item"><div><div style="font-size:13.5px">${esc(a.summary)}</div><div class="hint">${esc(relTime(a.at))}</div></div><span class="chip">${esc(String(a.action || '').split('.')[0])}</span></div>`
-                    )
-                    .join('')
-                : `<div class="hint">No activity yet. Your actions appear here.</div>`
-            }
-          </div>
-          <div class="section-title">Workspace insights</div>
-          <div class="glass card">${insightBars()}<canvas id="brain-canvas" class="insight-map" aria-hidden="true"></canvas></div>
-        </div>
-      </div>`;
-    drawBrainCanvas($('#brain-canvas'));
+    return linked;
+  }
+  function vizColor(kind) {
+    if (window.AvelViz) return window.AvelViz.kindColor(kind);
+    return ({ idea: '#8fd6ff', project: '#96a9ff', note: '#67f0d0', concept: '#ffce7a', worker: '#7fb6ff', provider: '#9fe9c9', hub: '#ffffff' })[kind] || '#8fd6ff';
   }
 
-  function drawBrainCanvas(canvas) {
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-    const resize = () => {
-      const r = canvas.getBoundingClientRect();
-      canvas.width = Math.max(1, Math.round(r.width * dpr));
-      canvas.height = Math.max(1, Math.round(r.height * dpr));
-    };
-    resize();
-    const nodes = [];
-    state.ideas.slice(0, 7).forEach((i) => nodes.push({ id: i.id, type: 'idea' }));
-    state.projects.slice(0, 5).forEach((p) => nodes.push({ id: p.id, type: 'project' }));
-    state.notes.slice(0, 4).forEach((n) => nodes.push({ id: n.id, type: 'note' }));
-    const colors = { idea: '#f2f3f3', project: '#b6c6dc', note: '#cfc8ec' };
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const hash = (s) => {
-      let h = 0;
-      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-      return h;
-    };
-    let raf = 0;
-    const draw = (t) => {
-      if (!canvas.isConnected) return;
-      const w = canvas.width;
-      const h = canvas.height;
-      ctx.clearRect(0, 0, w, h);
-      const cx = w / 2;
-      const cy = h / 2;
-      const base = Math.min(w, h) * 0.36;
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, base * 1.35);
-      g.addColorStop(0, 'rgba(238,243,251,0.85)');
-      g.addColorStop(0.35, 'rgba(170,190,222,0.30)');
-      g.addColorStop(1, 'rgba(120,140,175,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, base * 1.35, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(cx, cy, base * 0.12, 0, Math.PI * 2);
-      ctx.fill();
-      const n = nodes.length;
-      nodes.forEach((node, i) => {
-        const hv = hash(node.id);
-        const ang = (i / Math.max(1, n)) * Math.PI * 2 + ((hv % 100) / 100) * 0.9 + t * 0.00004 * ((hv % 5) + 1);
-        const rad = base * (0.72 + ((hv >> 3) % 35) / 100);
-        const x = cx + Math.cos(ang) * rad;
-        const y = cy + Math.sin(ang) * rad * 0.82;
-        ctx.strokeStyle = 'rgba(220,232,250,0.24)';
-        ctx.lineWidth = Math.max(1, dpr * 0.7);
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-        const r = Math.max(2.5 * dpr, base * 0.055 + (hv % 3) * dpr);
-        const pulse = reduce ? 0.9 : 0.72 + 0.28 * Math.sin(t * 0.0016 + i);
-        ctx.fillStyle = 'rgba(255,255,255,0.06)';
-        ctx.beginPath();
-        ctx.arc(x, y, r * 2.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = pulse;
-        ctx.fillStyle = colors[node.type];
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      });
-      if (!reduce) raf = requestAnimationFrame(draw);
-    };
-    if (reduce) {
-      draw(0);
-    } else {
-      raf = requestAnimationFrame(draw);
-      const watch = setInterval(() => {
-        if (!canvas.isConnected) {
-          clearInterval(watch);
-          cancelAnimationFrame(raf);
-        }
-      }, 1500);
+  function commandState() {
+    const s = state;
+    const ts = taskSummary();
+    const analyzed = s.ideas.filter((i) => i.analysis);
+    const scored = analyzed.slice().sort((a, b) => Number(b.analysis.overall_score) - Number(a.analysis.overall_score));
+    const pool = connectionPool();
+    const aiOn = aiConfigured();
+    const hasOwnKey = pool.some((c) => !c.free);
+    const cooling = pool.filter((c) => cooldownLeft(c.id) > 0);
+    const unanalyzed = s.ideas.length - analyzed.length;
+    const alerts = [];
+    if (!aiOn) alerts.push({ tone: 'rose', text: 'AI is off. Turn Auto on or add a key in Settings.', href: '#/settings', cta: 'Open settings' });
+    else if (!hasOwnKey) alerts.push({ tone: '', text: 'Free AI is on (shared, about 1 reply per 45 s). Add a key for more speed and tokens.', href: '#/settings', cta: 'Add a key' });
+    if (cooling.length) alerts.push({ tone: 'amber', text: `${cooling.map((c) => c.label).join(', ')} cooling down: next ready in ${Math.min(...cooling.map((c) => cooldownLeft(c.id)))} s.`, href: '#/activity', cta: 'AI Activity' });
+    const recentErr = s.activity.find((a) => a.action === 'ai.error' && Date.now() - new Date(a.at).getTime() < 86400000);
+    if (recentErr) alerts.push({ tone: 'amber', text: `An AI request failed in the last 24 h: ${recentErr.summary}`, href: '#/activity', cta: 'Details' });
+    for (const p of s.projects) {
+      const pr = projectProgress(p);
+      const due = dueInfo(p.targetDate);
+      if (due && pr.open > 0 && due.overdue) alerts.push({ tone: 'rose', text: `${p.name} is ${due.label} with ${pr.open} open task${pr.open === 1 ? '' : 's'}.`, href: '#/projects', cta: 'Open project' });
+      else if (due && pr.open > 0 && due.soon) alerts.push({ tone: 'amber', text: `${p.name} is ${due.label.toLowerCase()} with ${pr.open} open task${pr.open === 1 ? '' : 's'}.`, href: '#/projects', cta: 'Open project' });
     }
+    const low = analyzed.find((i) => Number(i.analysis.overall_score) < 4);
+    if (low) alerts.push({ tone: 'amber', text: `“${low.name}” scored ${low.analysis.overall_score}/10. Review the risks before you build.`, href: '#/ideas', cta: 'Open idea' });
+    if (aiOn && unanalyzed > 0) alerts.push({ tone: '', text: `${unanalyzed} idea${unanalyzed === 1 ? '' : 's'} have no AI analysis yet.`, href: '#/ideas', cta: 'Analyze' });
+    if (!alerts.length) alerts.push({ tone: 'green', text: 'No alerts. Your workspace is in order.', href: '', cta: '' });
+
+    const priorities = [];
+    const seen = new Set();
+    const addP = (p) => {
+      if (seen.has(p.title) || priorities.length >= 4) return;
+      seen.add(p.title);
+      priorities.push(p);
+    };
+    if (!aiOn) addP({ icon: 'spark', tone: 'rose', title: 'Turn AI on', text: 'Paste a key in Settings or turn Auto on to use free AI.', href: '#/settings' });
+    for (const p of s.projects) {
+      const pr = projectProgress(p);
+      const due = dueInfo(p.targetDate);
+      if (due && due.overdue && pr.open > 0) addP({ icon: 'clock', tone: 'rose', title: `Finish ${p.name}`, text: `${due.label}. ${pr.open} task${pr.open === 1 ? '' : 's'} still open.`, href: '#/projects' });
+    }
+    for (const p of s.projects) {
+      const pr = projectProgress(p);
+      const due = dueInfo(p.targetDate);
+      if (due && !due.overdue && due.soon && pr.open > 0) addP({ icon: 'clock', tone: 'amber', title: `Move ${p.name} forward`, text: `${due.label}. ${pr.done}/${pr.total} tasks done.`, href: '#/projects' });
+    }
+    for (const p of s.projects) {
+      if (projectProgress(p).total === 0) addP({ icon: 'target', tone: '', title: `Break down ${p.name}`, text: 'No tasks yet. Add steps, or let Plan with AI propose them.', href: '#/projects' });
+    }
+    if (aiOn && unanalyzed > 0) addP({ icon: 'spark', tone: '', title: `Analyze ${unanalyzed} idea${unanalyzed === 1 ? '' : 's'}`, text: 'A 9-dimension analysis shows strengths, risks and next steps. Each score shows its basis.', href: '#/ideas' });
+    const openTasks = s.tasks.filter((t) => !t.done);
+    if (openTasks.length) {
+      const t = openTasks[0];
+      const p = s.projects.find((x) => x.id === t.projectId);
+      addP({ icon: 'target', tone: 'green', title: `Next task: ${t.title}`, text: p ? `In ${p.name}.` : 'Open task.', href: '#/projects' });
+    }
+    if (!s.ideas.length) addP({ icon: 'bulb', tone: '', title: 'Capture your first idea', text: 'Write one idea in your own words. Then let AI analyze it.', href: '#/ideas' });
+    if (!s.projects.length) addP({ icon: 'folder', tone: '', title: 'Start a project', text: 'Turn an idea into tasks you can finish.', href: '#/projects' });
+    if (!s.notes.length) addP({ icon: 'book', tone: '', title: 'Add business knowledge', text: 'Save notes. The Brain uses them as context for its answers.', href: '#/knowledge' });
+    if (!priorities.length) addP({ icon: 'brain', tone: '', title: 'Ask the Brain what to focus on', text: 'It reads your ideas, projects and notes to answer with your own context.', href: '#/brain' });
+    return { analyzed, scored, unanalyzed, ts, alerts, priorities, aiOn, hasOwnKey, cooling };
+  }
+
+  function briefingHtml(cs) {
+    const b = state.briefing;
+    if (!cs.aiOn) {
+      return `<div class="card-head"><h3>${svgIcon('spark', 17)} Daily briefing</h3><span class="chip">AI off</span></div><div class="briefing-empty">Turn AI on to let the Brain write a short briefing from your workspace: what changed, what needs attention and what to do next. <a href="#/settings" class="link-btn">Open settings</a></div>`;
+    }
+    if (!b) {
+      return `<div class="card-head"><h3>${svgIcon('spark', 17)} Daily briefing</h3><span class="chip blue">AI generated</span></div><div class="briefing-empty">Let the Brain read your ideas, projects, tasks and notes, then write a short briefing for today: what matters now, the main risks and three next actions. It makes one real AI request and uses only your workspace data.</div><div class="briefing-actions"><button class="btn btn-primary" type="button" id="gen-briefing">${svgIcon('spark', 15)} Generate briefing</button></div>`;
+    }
+    const outdated = b.sig !== workspaceSig();
+    return `<div class="card-head"><h3>${svgIcon('spark', 17)} Daily briefing</h3><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="chip blue">AI generated</span>${outdated ? '<span class="chip amber">Workspace changed since this briefing</span>' : ''}</div></div>
+      <div class="briefing-body">${mdToHtml(b.text)}</div>
+      <div class="briefing-meta"><span>Model: ${esc(b.model || 'AI')}</span><span>·</span><span>${esc(fmtDate(b.at))}</span><span>·</span><span>Built only from the data saved in this browser.</span></div>
+      <div class="briefing-actions"><button class="btn btn-sm" type="button" id="gen-briefing">${svgIcon('refresh', 13)} ${outdated ? 'Refresh briefing' : 'Write a new briefing'}</button></div>`;
+  }
+  function mountBriefing(cs) {
+    const cardEl = $('#briefing-card');
+    if (!cardEl) return;
+    const bind = () => {
+      const btn = $('#gen-briefing', cardEl);
+      if (!btn) return;
+      btn.addEventListener('click', async () => {
+        if (!aiConfigured()) return;
+        btn.disabled = true;
+        btn.innerHTML = `<span class="spinner"></span> Reading your workspace…`;
+        try {
+          const res = await aiRequest({
+            system: 'You are the chief of staff inside AVEL BRAIN, a private business workspace. Write a short daily briefing for the owner. Use ONLY the workspace data given. Never invent numbers, customers or market facts; call assumptions assumptions. Be concrete and brief. Use plain text with short headings and bullet lists. Maximum about 170 words.',
+            messages: [{ role: 'user', content: `${buildBrainContext()}\n\nWrite the daily briefing for ${new Date().toLocaleDateString(locale(), { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Structure: What matters now · Risks to watch · Next 3 actions.` }],
+            temperature: 0.4,
+            maxTokens: 700,
+          });
+          const snap = JSON.stringify(state);
+          state.briefing = { text: String(res.text || '').trim().slice(0, 4000), model: res.model || '', at: now(), sig: workspaceSig() };
+          logActivity('briefing.created', 'Daily briefing generated');
+          if (!save(snap)) {
+            renderShell();
+            return;
+          }
+          toast('Briefing ready');
+          renderShell();
+        } catch (err) {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = `${svgIcon('refresh', 13)} Try again`;
+          }
+          toast(err && err.message ? err.message : 'Could not write the briefing.', 5000);
+        }
+      });
+    };
+    cardEl.innerHTML = briefingHtml(cs);
+    bind();
+  }
+
+  function brainData() {
+    const nodes = [];
+    const links = [];
+    const ideas = state.ideas
+      .slice()
+      .sort((a, b) => (b.analysis ? 1 : 0) - (a.analysis ? 1 : 0) || new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0))
+      .slice(0, 5);
+    const projects = state.projects.slice(0, 3);
+    const notes = state.notes.slice(0, 4);
+    for (const i of ideas) nodes.push({ id: 'idea:' + i.id, kind: 'idea', refId: i.id, label: i.name, sub: `${i.category || 'General'}${i.analysis ? ' · ' + i.analysis.overall_score + '/10' : ' · not analyzed'}` });
+    for (const p of projects) {
+      const pr = projectProgress(p);
+      nodes.push({ id: 'project:' + p.id, kind: 'project', refId: p.id, label: p.name, sub: `${pr.done}/${pr.total} tasks done` });
+    }
+    for (const n of notes) nodes.push({ id: 'note:' + n.id, kind: 'note', refId: n.id, label: n.title, sub: 'Knowledge note' });
+    const ids = new Set(nodes.map((n) => n.id));
+    for (const p of projects) if (p.ideaId && ids.has('project:' + p.id) && ids.has('idea:' + p.ideaId)) links.push({ a: 'project:' + p.id, b: 'idea:' + p.ideaId });
+    const words = {};
+    for (const i of ideas) words['idea:' + i.id] = wordsOf(ideaFullText(i));
+    for (const n of notes) words['note:' + n.id] = wordsOf(noteFullText(n));
+    const keys = Object.keys(words);
+    let added = 0;
+    for (let a = 0; a < keys.length && added < 8; a++) {
+      for (let b = a + 1; b < keys.length && added < 8; b++) {
+        if (sharedWords(words[keys[a]], words[keys[b]]).length >= 2) {
+          links.push({ a: keys[a], b: keys[b] });
+          added += 1;
+        }
+      }
+    }
+    return { nodes, links };
+  }
+
+  /* ───────────────────────────── dashboard ───────────────────────────── */
+
+  function viewDashboard(main) {
+    const s = state;
+    const cs = commandState();
+    const ts = cs.ts;
+    const ideaPct = s.ideas.length ? Math.round((cs.analyzed.length / s.ideas.length) * 100) : 0;
+    const linkedNotes = notesLinkedCount();
+    const notePct = s.notes.length ? Math.round((linkedNotes / s.notes.length) * 100) : 0;
+    const tokens = s.usage.input_tokens + s.usage.output_tokens;
+    const statusCounts = IDEA_STATUSES.map(([k, label]) => ({ label, n: s.ideas.filter((i) => (i.status || 'seed') === k).length })).filter((x) => x.n > 0);
+    const statusMax = Math.max(1, ...statusCounts.map((c) => c.n));
+    const recentNotes = s.notes.slice().sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0)).slice(0, 4);
+    const aiEvents = s.activity.filter((a) => /^(ai\.|idea\.analyzed|idea\.studio|idea\.combined|project\.planned|brain\.chat|brain\.clear|briefing\.|simulation\.saved)/.test(a.action || '')).slice(0, 6);
+    const dateStr = new Date().toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' });
+    const brainSnap = brainData();
+    main.innerHTML = `<header class="cmd-hero">
+        <div>
+          <span class="eyebrow">Command Center · ${esc(dateStr)}</span>
+          <h1>Good to see you,<br><span>${esc(s.workspace.owner || 'there')}.</span></h1>
+          <div class="cmd-tagline"><b>Think.</b> <b>Build.</b> <b>Execute.</b> <span>·</span> <span>${esc(s.workspace.name || 'Workspace')}</span></div>
+        </div>
+        <div class="cmd-side-info">
+          <div class="cmd-actions"><a class="btn btn-primary" href="#/ideas">${svgIcon('plus', 15)} New idea</a><a class="btn" href="#/brain">${svgIcon('spark', 15)} Ask the Brain</a></div>
+        </div>
+      </header>
+      <section class="glass brain-card" aria-label="Dreaming Brain">
+        <div class="brain-layout">
+          <div class="brain-stage">
+            <div class="brain-hud"><span class="eyebrow">Dreaming Brain</span><h3>Your workspace, alive.</h3><p>Voxels react when you add ideas, analyze, plan or ask the Brain. Nodes are your real ideas, projects and notes.</p></div>
+            <div class="brain-tools"><button class="btn btn-icon" type="button" data-brain-zoom="in" aria-label="Zoom in">${svgIcon('plus', 15)}</button><button class="btn btn-icon" type="button" data-brain-zoom="out" aria-label="Zoom out"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button><button class="btn btn-icon" type="button" data-brain-zoom="reset" aria-label="Reset view">${svgIcon('fit', 14)}</button></div>
+            <div id="dream-brain" class="brain-viz"></div>
+            <div class="brain-foot">
+              <div class="brain-chips" id="brain-chips" role="group" aria-label="Brain nodes">${brainSnap.nodes.length ? brainSnap.nodes.map((n) => `<button type="button" class="brain-chip" data-brain-node="${esc(n.id)}"><i style="background:${vizColor(n.kind)}"></i><span>${esc(n.label)}</span></button>`).join('') : '<span class="brain-hint">Add an idea, project or note to light up nodes.</span>'}</div>
+              <span class="brain-hint">Drag to rotate · Click, then scroll to zoom · Click a node</span>
+            </div>
+          </div>
+          <aside class="brain-inspector" id="brain-inspect" aria-live="polite"></aside>
+        </div>
+      </section>
+      <section class="kpi-strip" aria-label="Business overview">
+        <div class="glass metric"><div class="ring" style="${ringStyle(ideaPct)}"><b>${ideaPct}%</b></div><div class="metric-body"><div class="k">Ideas</div><div class="v">${s.ideas.length}</div><div class="s">${cs.analyzed.length} analyzed · ${ideaPct}% coverage</div></div></div>
+        <div class="glass metric"><div class="ring" style="${ringStyle(ts.pct, '#8fd2ff')}"><b>${ts.total ? ts.pct + '%' : '—'}</b></div><div class="metric-body"><div class="k">Execution</div><div class="v">${ts.total ? ts.pct + '%' : '—'}</div><div class="s">${ts.done}/${ts.total} tasks done · ${ts.open} open</div></div></div>
+        <div class="glass metric"><div class="ring" style="${ringStyle(notePct, '#67f0d0')}"><b>${notePct}%</b></div><div class="metric-body"><div class="k">Knowledge</div><div class="v">${s.notes.length}</div><div class="s">${linkedNotes} of ${s.notes.length} notes share words with ideas</div></div></div>
+        <div class="glass metric"><div class="metric-orb" aria-hidden="true">${svgIcon('spark', 18)}</div><div class="metric-body"><div class="k">AI requests</div><div class="v">${num(s.usage.requests)}</div><div class="s">${num(tokens)} tokens · ${esc(aiStatusLabel())}</div></div></div>
+      </section>
+      <div class="cmd-grid">
+        <div class="cmd-col">
+          <div class="glass briefing" id="briefing-card"></div>
+          <div class="section-title">Priorities</div>
+          <div class="glass card" style="margin-bottom:14px"><div class="priority-list">${cs.priorities.map((p) => `<a class="priority" href="${p.href}"><span class="priority-ic ${p.tone}">${svgIcon(p.icon, 15)}</span><span class="priority-main"><strong>${esc(p.title)}</strong><span>${esc(p.text)}</span></span><span class="priority-arrow">${svgIcon('chevron', 14)}</span></a>`).join('')}</div></div>
+          <div class="section-title">Top AI scores</div>
+          <div class="glass card" style="margin-bottom:14px">${cs.scored.length ? `<div class="idea-mini">${cs.scored.slice(0, 5).map((i) => `<div class="idea-mini-row"><span class="im-name" role="button" tabindex="0" data-open-idea="${esc(i.id)}">${esc(i.name)}</span><span class="im-score">${esc(String(i.analysis.overall_score))}/10</span><div class="im-bar"><i style="width:${clamp(Number(i.analysis.overall_score) * 10, 0, 100)}%"></i></div></div>`).join('')}</div><div class="hint" style="margin-top:10px">Sorted by the overall score from real AI analyses in this browser. Open an idea to read each dimension and its basis.</div>` : `<div class="empty" style="padding:18px"><strong>No AI scores yet.</strong>Open an idea and click “Analyze with AI” to see where it is strong and where it is risky.</div>`}</div>
+          <div class="section-title">Momentum</div>
+          <div class="glass card">${statusCounts.length ? `<div class="mini-bars">${statusCounts.map((c) => `<div class="mini-bar-row"><span class="bl">${esc(c.label)}</span><span class="bt"><i style="width:${Math.round((c.n / statusMax) * 100)}%"></i></span><span class="bv">${c.n}</span></div>`).join('')}</div>` : `<div class="hint">The idea pipeline appears when you add ideas.</div>`}<div class="hint" style="margin-top:12px">${s.projects.length} project${s.projects.length === 1 ? '' : 's'} · ${ts.open} open task${ts.open === 1 ? '' : 's'} · ${s.notes.length} note${s.notes.length === 1 ? '' : 's'} in memory.</div></div>
+        </div>
+        <div class="cmd-col">
+          <div class="section-title">Needs attention</div>
+          <div class="glass card" style="margin-bottom:14px"><div class="alert-list">${cs.alerts.map((a) => `<div class="alert ${a.tone}"><i></i><span>${esc(a.text)}${a.href ? ' <a href="' + a.href + '">' + esc(a.cta) + ' →</a>' : ''}</span></div>`).join('')}</div></div>
+          <div class="section-title">AI activity</div>
+          <div class="glass card" style="margin-bottom:14px">${aiEvents.length ? `<div class="feed-list">${aiEvents.map((a) => `<div class="feed-item"><i class="feed-dot ${a.action === 'ai.error' ? 'err' : a.action.startsWith('ai.') ? 'ai' : ''}"></i><div class="feed-main"><div class="ft">${esc(a.summary)}</div><div class="fs">${esc(relTime(a.at))}</div></div></div>`).join('')}</div><div class="hint" style="margin-top:10px"><a href="#/activity" class="link-btn">Open AI Activity Universe →</a></div>` : `<div class="hint">No AI activity yet. Ask the Brain, analyze an idea or plan a project, and every step shows up here. <a href="#/activity" class="link-btn">Open AI Activity →</a></div>`}</div>
+          <div class="section-title">Recent knowledge</div>
+          <div class="glass card" style="margin-bottom:14px">${recentNotes.length ? recentNotes.map((n) => `<button type="button" class="insp-link" data-open-note="${esc(n.id)}" style="margin-bottom:7px"><span style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${esc(n.title)}</span><span>${esc(relTime(n.updatedAt || n.createdAt))}</span></button>`).join('') : `<div class="hint">No notes yet. Save customer notes, market facts or decisions so the Brain can use them as context. <a href="#/knowledge" class="link-btn">Add note →</a></div>`}</div>
+          <div class="section-title">Quick actions</div>
+          <div class="glass card"><div class="quick-actions"><a class="btn btn-sm" href="#/ideas">${svgIcon('plus', 14)} New idea</a><a class="btn btn-sm" href="#/projects">${svgIcon('folder', 14)} Projects</a><a class="btn btn-sm" href="#/knowledge">${svgIcon('book', 14)} Add note</a><a class="btn btn-sm" href="#/analytics">${svgIcon('pulse', 14)} Analytics</a></div><p class="tip-line">Tip: press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> to search ideas, projects, notes and actions from anywhere.</p></div>
+        </div>
+      </div>`;
+
+    mountBriefing(cs);
+
+    const chipEls = $$('#brain-chips [data-brain-node]', main);
+    const inspEl = $('#brain-inspect', main);
+    function nodeById(id) {
+      return brainSnap.nodes.find((n) => n.id === id) || null;
+    }
+    function drawInspector(node) {
+      chipEls.forEach((c) => c.classList.toggle('active', !!node && c.dataset.brainNode === node.id));
+      if (!inspEl) return;
+      if (!node) {
+        const latest = state.activity.slice(0, 3);
+        inspEl.innerHTML = `<span class="insp-kicker">Live workspace</span><div class="insp-title">${esc(state.workspace.name || 'Workspace')}</div><p class="insp-sub">${brainSnap.nodes.length ? 'Select a glowing node on the brain, or a chip under it, to inspect a real idea, project or note.' : 'No nodes yet. Add an idea, project or note and it appears on the brain.'}</p><div class="insp-meta"><span class="chip blue">${state.ideas.length} ideas</span><span class="chip violet">${state.projects.length} projects</span><span class="chip cyan">${state.notes.length} notes</span></div><div class="insp-sep"></div><span class="insp-kicker">Recent activity</span><div class="insp-activity">${latest.length ? latest.map((a) => `<div><b>${esc(String(a.action || '').split('.')[0])}</b> · ${esc(a.summary)} <span style="color:var(--faint)">· ${esc(relTime(a.at))}</span></div>`).join('') : '<div>No activity yet. Your actions appear here.</div>'}</div>`;
+        return;
+      }
+      const ref = node.kind === 'idea' ? state.ideas.find((i) => i.id === node.refId) : node.kind === 'project' ? state.projects.find((p) => p.id === node.refId) : state.notes.find((n) => n.id === node.refId);
+      if (!ref) {
+        drawInspector(null);
+        return;
+      }
+      const rel = brainSnap.links
+        .filter((l) => l.a === node.id || l.b === node.id)
+        .map((l) => nodeById(l.a === node.id ? l.b : l.a))
+        .filter(Boolean);
+      const kicker = node.kind === 'idea' ? 'Idea' : node.kind === 'project' ? 'Project' : 'Knowledge note';
+      let meta = '';
+      let text = '';
+      let action = '';
+      let title = '';
+      if (node.kind === 'idea') {
+        title = ref.name;
+        meta = `<span class="chip blue">${esc(ref.category || 'General')}</span><span class="chip">${esc(statusLabel(ref.status))}</span>${ref.analysis ? `<span class="chip cyan">${esc(String(ref.analysis.overall_score))}/10</span>` : '<span class="chip">Not analyzed</span>'}`;
+        text = ref.description || 'No description yet.';
+        action = `<button class="btn btn-primary btn-sm" type="button" data-open-idea="${esc(ref.id)}">Open idea</button>`;
+      } else if (node.kind === 'project') {
+        const pr = projectProgress(ref);
+        title = ref.name;
+        meta = `<span class="chip violet">${pr.done}/${pr.total} tasks</span>${ref.targetDate ? `<span class="chip">${esc(ref.targetDate)}</span>` : ''}`;
+        text = ref.description || 'No description yet.';
+        action = `<button class="btn btn-primary btn-sm" type="button" data-go-projects>Open project</button>`;
+      } else {
+        title = ref.title;
+        meta = `<span class="chip cyan">${esc(num(String(ref.content || '').length))} chars</span><span class="chip">${esc(relTime(ref.updatedAt || ref.createdAt))}</span>`;
+        text = String(ref.content || '').replace(/\s+/g, ' ').slice(0, 240);
+        action = `<button class="btn btn-primary btn-sm" type="button" data-open-note="${esc(ref.id)}">Open note</button>`;
+      }
+      inspEl.innerHTML = `<span class="insp-kicker">${esc(kicker)}</span><div class="insp-title">${esc(title)}</div><div class="insp-meta">${meta}</div><p class="insp-sub">${esc(text)}</p>${rel.length ? `<div class="insp-sep"></div><span class="insp-kicker">Connected by shared words</span><div class="insp-list">${rel.map((r) => `<button type="button" class="insp-link" data-brain-node="${esc(r.id)}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.label)}</span><span>${esc(r.kind)}</span></button>`).join('')}</div>` : ''}<div class="insp-actions">${action}</div>`;
+    }
+    const brain = window.AvelViz ? window.AvelViz.mountBrain($('#dream-brain', main), { nodes: brainSnap.nodes, links: brainSnap.links, onSelect: (node) => drawInspector(node) }) : null;
+    function selectBrainNode(id, face) {
+      const n = nodeById(id);
+      if (!n) return;
+      if (brain) brain.select(id, face);
+      else drawInspector(n);
+    }
+    chipEls.forEach((c) => c.addEventListener('click', () => selectBrainNode(c.dataset.brainNode, true)));
+    inspEl.addEventListener('click', (e) => {
+      const n = e.target.closest('[data-brain-node]');
+      if (n) selectBrainNode(n.dataset.brainNode, true);
+    });
+    $$('[data-brain-zoom]', main).forEach((b) =>
+      b.addEventListener('click', () => {
+        if (!brain) return;
+        if (b.dataset.brainZoom === 'in') brain.zoomBy(1.18);
+        else if (b.dataset.brainZoom === 'out') brain.zoomBy(1 / 1.18);
+        else brain.resetView();
+      })
+    );
+    main.addEventListener('click', (e) => {
+      const oi = e.target.closest('[data-open-idea]');
+      if (oi) {
+        ideaDetail(oi.dataset.openIdea, () => renderShell());
+        return;
+      }
+      const on = e.target.closest('[data-open-note]');
+      if (on) {
+        noteReader(on.dataset.openNote, () => renderShell());
+        return;
+      }
+      if (e.target.closest('[data-go-projects]')) go('projects');
+    });
+    main.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches && e.target.matches('[data-open-idea]')) {
+        e.preventDefault();
+        ideaDetail(e.target.dataset.openIdea, () => renderShell());
+      }
+    });
+    drawInspector(null);
   }
 
   /* ───────────────────────────── ideas ───────────────────────────── */
 
   let ideasQuery = '';
+  let ideasView = 'universe';
+  let ideasCat = '';
+  let ideasStatus = '';
+  const VERDICT_LABELS = { promising: 'Promising', promising_with_risks: 'Promising with risks', weak: 'Weak', insufficient_info: 'Needs more info' };
+  function hooksHash(str) {
+    let h = 2166136261;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
   function analysisHtml(a) {
-    const verdictLabel = {
-      promising: 'Promising',
-      promising_with_risks: 'Promising with risks',
-      weak: 'Weak',
-      insufficient_info: 'Needs more info',
-    };
-    const list = (title, items) => (items && items.length ? `<div class="section-title" style="margin:14px 0 4px">${esc(title)}</div><ul class="clean">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
-    return `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
-      <div class="score-hero"><span class="big">${esc(String(a.overall_score))}<small>/10</small></span><div><strong style="font-family:var(--display);font-size:15px;display:block">AI analysis</strong><span class="verdict ${esc(a.verdict)}">${esc(verdictLabel[a.verdict] || a.verdict)}</span></div></div>
-      ${a.summary ? `<p style="font-size:13.5px;color:#dbe5f3">${esc(a.summary)}</p>` : ''}
-      <div class="dims">
-        ${(a.dimensions || [])
-          .map((d) => {
-            const key = String(d.key).replace(/_/g, ' ');
-            const basis = ['evidence', 'assumption', 'estimate'].includes(d.basis) ? d.basis : 'estimate';
-            const score = clamp(Number(d.score) || 0, 0, 10);
-            return `<div class="dim-row"><div class="dim"><span style="text-transform:capitalize;color:var(--muted)">${esc(key)}</span><span class="bar"><i style="width:${clamp(score * 10, 0, 100)}%"></i></span><span class="val">${esc(String(d.score))}</span></div>${d.assessment ? `<div class="dim-note"><span class="basis ${basis}">${basis}</span>${esc(d.assessment)}</div>` : ''}</div>`;
-          })
-          .join('')}
+    const list = (title, items) => (items && items.length ? `<div class="an-block"><div class="an-block-title">${esc(title)}</div><ul class="clean">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '');
+    const dims = (a.dimensions || [])
+      .map((d) => {
+        const key = String(d.key).replace(/_/g, ' ');
+        const basis = ['evidence', 'assumption', 'estimate'].includes(d.basis) ? d.basis : 'estimate';
+        const score = clamp(Number(d.score) || 0, 0, 10);
+        return `<div class="dim-row"><div class="dim"><span style="text-transform:capitalize;color:var(--muted)">${esc(key)}</span><span class="bar"><i style="width:${clamp(score * 10, 0, 100)}%"></i></span><span class="val">${esc(String(d.score))}</span></div>${d.assessment ? `<div class="dim-note"><span class="basis ${basis}">${basis}</span>${esc(d.assessment)}</div>` : ''}</div>`;
+      })
+      .join('');
+    const radar = radarSvg(a.dimensions, 'Analysis radar');
+    const bc = { evidence: 0, assumption: 0, estimate: 0 };
+    for (const d of a.dimensions || []) if (d && bc[d.basis] != null) bc[d.basis] += 1;
+    return `<div class="analysis">
+      <div class="an-top">
+        <div class="an-score"><span class="big">${esc(String(a.overall_score))}<small>/10</small></span><div><strong>AI analysis</strong><span class="verdict ${esc(a.verdict)}">${esc(VERDICT_LABELS[a.verdict] || a.verdict)}</span><div class="an-basis-sum"><span class="basis evidence">${bc.evidence} evidence</span><span class="basis assumption">${bc.assumption} assumption</span><span class="basis estimate">${bc.estimate} estimate</span></div></div></div>
+        ${radar ? `<div class="an-radar">${radar}<div class="hint" style="text-align:center">The 9 dimension scores returned by the model. Overall score is their mean.</div></div>` : ''}
       </div>
-      <div class="hint" style="margin-top:10px">Basis labels: <span class="basis evidence">evidence</span> stated in the idea · <span class="basis assumption">assumption</span> untested belief · <span class="basis estimate">estimate</span> model estimate.</div>
-      ${list('Strengths', a.strengths)}
-      ${list('Weaknesses', a.weaknesses)}
-      ${list('Next steps', a.next_steps)}
-      <div class="hint" style="margin-top:12px">Model: ${esc(a.model || 'unknown')} · ${esc(fmtDate(a.analyzed_at))}</div>
+      ${a.summary ? `<p class="an-summary">${esc(a.summary)}</p>` : ''}
+      <div class="dims">${dims}</div>
+      <div class="hint" style="margin-top:10px">Basis labels: <span class="basis evidence">evidence</span> stated in the idea · <span class="basis assumption">assumption</span> untested belief · <span class="basis estimate">estimate</span> from the model. Read each assessment for direction.</div>
+      <div class="an-cols">${list('Strengths', a.strengths)}${list('Weaknesses', a.weaknesses)}${list('Next steps', a.next_steps)}</div>
+      <div class="hint" style="margin-top:12px">Model: ${esc(a.model || 'unknown')} · ${esc(fmtDate(a.analyzed_at))} · Overall score = mean of ${(a.dimensions || []).length} dimension scores.</div>
     </div>`;
   }
 
@@ -1872,52 +2180,415 @@
     });
   }
 
+  function ideaCategories() {
+    return Array.from(new Set(state.ideas.map((i) => (i.category || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+  }
+  function ideaFilters() {
+    const q = ideasQuery.trim().toLowerCase();
+    return (i) => {
+      if (ideasCat) {
+        const c = (i.category || '').trim();
+        if (ideasCat === '__none' ? c !== '' : c !== ideasCat) return false;
+      }
+      if (ideasStatus && (i.status || 'seed') !== ideasStatus) return false;
+      if (q && ![i.name, i.description, i.category, i.problem, i.solution].some((v) => String(v || '').toLowerCase().includes(q))) return false;
+      return true;
+    };
+  }
+  function universeData() {
+    const pass = ideaFilters();
+    const nodes = [];
+    const links = [];
+    const cats = ideaCategories();
+    const uncat = state.ideas.some((i) => !(i.category || '').trim());
+    const catNames = cats.concat(uncat ? ['General'] : []);
+    const hubId = 'hub';
+    nodes.push({ id: hubId, kind: 'hub', title: state.workspace.name || 'Workspace', label: true, pos: [0, 0, 0], size: 8.5, color: '#dfeaff' });
+    const catPos = {};
+    catNames.forEach((cat, idx) => {
+      const th = (idx / Math.max(1, catNames.length)) * TAU + 0.5;
+      const pos = [Math.cos(th) * 3.7, Math.sin(th * 2 + 0.7) * 0.85, Math.sin(th) * 3.7];
+      const id = 'cat:' + cat;
+      catPos[cat] = pos;
+      const activeCount = state.ideas.filter((i) => ((i.category || '').trim() || 'General') === cat && pass(i)).length;
+      nodes.push({ id, kind: 'concept', custom: 'category', refId: cat, title: cat, label: catNames.length <= 6, pos, size: 6.4, color: '#9cc4ff', dim: state.ideas.length > 0 && activeCount === 0 });
+      links.push({ a: hubId, b: id });
+    });
+    const sorted = state.ideas
+      .slice()
+      .sort((a, b) => (Number(b.analysis && b.analysis.overall_score) || 0) - (Number(a.analysis && a.analysis.overall_score) || 0) || new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+    const listed = sorted.slice(0, 48);
+    const perCat = {};
+    const kwIdeas = {};
+    listed.forEach((i) => {
+      const cat = (i.category || '').trim() || 'General';
+      const idx = (perCat[cat] = (perCat[cat] || 0) + 1) - 1;
+      const base = catPos[cat] || [0, 0, 0];
+      const u = idx * 2.399963 + (hooksHash(i.id) % 628) / 100;
+      const rad = 0.7 + 0.42 * Math.sqrt(idx + 0.5);
+      const pos = [base[0] + Math.cos(u) * rad, base[1] + (idx % 3 - 1) * 0.42 + Math.sin(u * 1.7) * 0.18, base[2] + Math.sin(u) * rad];
+      const score = i.analysis ? Number(i.analysis.overall_score) || 0 : 0;
+      nodes.push({ id: 'idea:' + i.id, kind: 'idea', refId: i.id, title: i.name, label: false, pos, size: 4.1 + (score / 10) * 3, color: '#8fd6ff', dim: !pass(i) });
+      links.push({ a: 'cat:' + cat, b: 'idea:' + i.id, kind: 'curve' });
+      for (const w of wordsOf(ideaFullText(i))) (kwIdeas[w] = kwIdeas[w] || []).push('idea:' + i.id);
+    });
+    const topKw = Object.entries(kwIdeas)
+      .filter(([, ids]) => ids.length >= 2)
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+      .slice(0, 3);
+    topKw.forEach(([w, ids], idx) => {
+      const mean = [0, 1.45 + idx * 0.28, 0];
+      for (const id of ids) {
+        const n = nodes.find((x) => x.id === id);
+        if (!n) continue;
+        mean[0] += n.pos[0] / ids.length;
+        mean[2] += n.pos[2] / ids.length;
+      }
+      mean[0] = mean[0] * 0.42 + Math.cos(idx * 2.1 + 0.5) * 2.5;
+      mean[2] = mean[2] * 0.42 + Math.sin(idx * 2.1 + 0.5) * 2.5;
+      nodes.push({ id: 'kw:' + w, kind: 'concept', custom: 'keyword', refId: w, title: w, label: true, pos: mean, size: 4.2 + Math.min(1.8, ids.length * 0.35), color: '#ffce7a', dim: false });
+      ids.slice(0, 6).forEach((id) => links.push({ a: 'kw:' + w, b: id, kind: 'curve' }));
+    });
+    const ideaWordSets = listed.map((i) => ({ i, w: wordsOf(ideaFullText(i)) }));
+    const pairs = [];
+    for (let a = 0; a < ideaWordSets.length; a++) {
+      for (let b = a + 1; b < ideaWordSets.length; b++) {
+        const sw = sharedWords(ideaWordSets[a].w, ideaWordSets[b].w).length;
+        if (sw >= 3) pairs.push({ a: 'idea:' + ideaWordSets[a].i.id, b: 'idea:' + ideaWordSets[b].i.id, w: sw });
+      }
+    }
+    pairs.sort((x, y) => y.w - x.w).slice(0, 10).forEach((p) => links.push({ a: p.a, b: p.b, kind: 'curve' }));
+    state.projects.forEach((p, idx) => {
+      const ideaNode = p.ideaId ? nodes.find((n) => n.id === 'idea:' + p.ideaId) : null;
+      let pos;
+      if (ideaNode) pos = [ideaNode.pos[0] * 1.18, ideaNode.pos[1] + 0.55, ideaNode.pos[2] * 1.18 + 0.25];
+      else {
+        const th = (idx / Math.max(1, state.projects.length)) * TAU + 1.1;
+        pos = [Math.cos(th) * 5.2, Math.sin(th * 1.6) * 0.7, Math.sin(th) * 5.2];
+      }
+      nodes.push({ id: 'proj:' + p.id, kind: 'project', refId: p.id, title: p.name, pos, size: 5, color: '#96a9ff', dim: false });
+      if (ideaNode) links.push({ a: 'idea:' + p.ideaId, b: 'proj:' + p.id });
+      else links.push({ a: hubId, b: 'proj:' + p.id, kind: 'curve' });
+    });
+    const noteList = state.notes.slice(0, 12);
+    noteList.forEach((n, idx) => {
+      const th = (idx / Math.max(1, noteList.length)) * TAU + 0.2;
+      const rad = 1.75 + (idx % 2) * 0.5;
+      const pos = [Math.cos(th) * rad, 0.35 + (idx % 3 - 1) * 0.35, Math.sin(th) * rad];
+      nodes.push({ id: 'note:' + n.id, kind: 'note', refId: n.id, title: n.title, pos, size: 4.4, color: '#67f0d0', dim: false });
+      const nw = wordsOf(noteFullText(n));
+      let linked = 0;
+      for (const x of ideaWordSets) {
+        if (linked < 2 && sharedWords(nw, x.w).length >= 2) {
+          links.push({ a: 'note:' + n.id, b: 'idea:' + x.i.id, kind: 'curve' });
+          linked += 1;
+        }
+      }
+      if (!linked) links.push({ a: hubId, b: 'note:' + n.id, kind: 'curve' });
+    });
+    return { nodes, links, radius: 5.5 };
+  }
   function viewIdeas(main) {
-    main.innerHTML = `<div class="page-head"><div><h1>Ideas</h1><p>Capture ideas, analyze them with AI, run the idea studio and combine two ideas.</p></div><div class="page-actions"><button class="btn" id="combine-ideas-btn" ${state.ideas.length < 2 ? 'disabled' : ''}>${svgIcon('link', 15)} Combine</button><button class="btn btn-primary" id="new-idea-btn">${svgIcon('plus', 15)} New idea</button></div></div><div class="toolbar"><input class="input" id="ideas-search" placeholder="Search ideas…" value="${esc(ideasQuery)}" aria-label="Search ideas"></div><div id="ideas-list"></div>`;
-    const list = $('#ideas-list', main);
-    const draw = () => {
-      const combineBtn = $('#combine-ideas-btn', main);
-      if (combineBtn) combineBtn.disabled = state.ideas.length < 2;
-      const q = ideasQuery.trim().toLowerCase();
-      const items = state.ideas
-        .filter((i) => !q || [i.name, i.description, i.category, i.problem, i.solution].some((v) => String(v || '').toLowerCase().includes(q)))
-        .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
-      if (!items.length) {
-        list.innerHTML = `<div class="empty"><strong>${state.ideas.length ? 'No ideas match your search.' : 'No ideas yet.'}</strong>${state.ideas.length ? 'Try another word.' : 'Click “New idea” and describe it in your own words.'}</div>`;
+    let graph = null;
+    let snap = null;
+    let selectedId = '';
+    const cats = ideaCategories();
+    if (ideasCat && ideasCat !== '__none' && !cats.includes(ideasCat)) ideasCat = '';
+    main.innerHTML = `<div class="page-head"><div><h1>Ideas</h1><p>Explore your ideas as a living universe, or switch to a clean list. Connections come from shared words in your own workspace.</p></div><div class="page-actions"><div class="segmented" role="tablist" aria-label="Ideas view"><button type="button" role="tab" data-ideas-view="universe" class="${ideasView === 'universe' ? 'active' : ''}" aria-selected="${ideasView === 'universe'}">${svgIcon('orbit', 14)} Universe</button><button type="button" role="tab" data-ideas-view="list" class="${ideasView === 'list' ? 'active' : ''}" aria-selected="${ideasView === 'list'}">${svgIcon('list', 14)} List</button></div><button class="btn" id="combine-ideas-btn" ${state.ideas.length < 2 ? 'disabled' : ''}>${svgIcon('link', 15)} Combine</button><button class="btn btn-primary" id="new-idea-btn">${svgIcon('plus', 15)} New idea</button></div></div>
+      <div class="toolbar ideas-toolbar"><input class="input" id="ideas-search" placeholder="Search ideas…" value="${esc(ideasQuery)}" aria-label="Search ideas"><select class="input" id="ideas-cat" aria-label="Filter by category"><option value="">All categories</option>${cats.map((c) => `<option value="${esc(c)}" ${ideasCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}${state.ideas.some((i) => !(i.category || '').trim()) ? `<option value="__none" ${ideasCat === '__none' ? 'selected' : ''}>General</option>` : ''}</select><select class="input" id="ideas-status" aria-label="Filter by status"><option value="">All statuses</option>${IDEA_STATUSES.map(([k, label]) => `<option value="${k}" ${ideasStatus === k ? 'selected' : ''}>${label}</option>`).join('')}</select><span class="toolbar-count" id="ideas-count" aria-live="polite"></span></div>
+      <div id="ideas-root"></div>`;
+    const root = $('#ideas-root', main);
+    const countEl = $('#ideas-count', main);
+    const viewBtns = $$('[data-ideas-view]', main);
+    const nodeTitle = (n) => n.title || n.refId || n.id;
+    const updateCount = () => {
+      const pass = ideaFilters();
+      const n = state.ideas.filter(pass).length;
+      countEl.textContent = `${n} of ${state.ideas.length} idea${state.ideas.length === 1 ? '' : 's'}`;
+    };
+    const refreshCatOptions = () => {
+      const sel = $('#ideas-cat', main);
+      if (!sel) return;
+      const list = ideaCategories();
+      if (ideasCat && ideasCat !== '__none' && !list.includes(ideasCat)) ideasCat = '';
+      sel.innerHTML = `<option value="">All categories</option>${list.map((c) => `<option value="${esc(c)}" ${ideasCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}${state.ideas.some((i) => !(i.category || '').trim()) ? `<option value="__none" ${ideasCat === '__none' ? 'selected' : ''}>General</option>` : ''}`;
+    };
+    const neighborsOf = (node) => {
+      if (!snap) return [];
+      return snap.links
+        .filter((l) => l.a === node.id || l.b === node.id)
+        .map((l) => snap.nodes.find((x) => x.id === (l.a === node.id ? l.b : l.a)))
+        .filter(Boolean);
+    };
+    const linkBtn = (n) => `<button type="button" class="insp-link" data-node-id="${esc(n.id)}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${esc(nodeTitle(n))}</span><span>${esc(n.custom === 'category' ? 'category' : n.kind)}</span></button>`;
+    const openNode = (node) => {
+      if (!node) return;
+      const refresh = () => {
+        if (ideasView === 'universe' && graph && document.body.contains(root)) syncUniverse();
+        else if (ideasView === 'list' && document.body.contains(root)) renderAll();
+      };
+      if (node.kind === 'idea') ideaDetail(node.refId, refresh);
+      else if (node.kind === 'project') go('projects');
+      else if (node.kind === 'note') noteReader(node.refId, refresh);
+    };
+    const updateActiveNodeRows = () => {
+      $$('.un-node', root).forEach((b) => b.classList.toggle('active', b.dataset.nodeId === selectedId));
+    };
+    const drawUniverseSide = (node) => {
+      const box = $('#universe-inspect', root);
+      if (!box || !snap) return;
+      updateActiveNodeRows();
+      if (!node) {
+        const nIdeas = snap.nodes.filter((n) => n.kind === 'idea').length;
+        const shown = state.ideas.filter(ideaFilters()).length;
+        const top = snap.nodes
+          .filter((n) => n.kind === 'idea')
+          .map((n) => ({ n, idea: state.ideas.find((i) => i.id === n.refId) }))
+          .filter((x) => x.idea && x.idea.analysis)
+          .sort((a, b) => Number(b.idea.analysis.overall_score) - Number(a.idea.analysis.overall_score))
+          .slice(0, 4);
+        box.innerHTML = `<span class="insp-kicker">Idea Universe</span><div class="insp-title">${esc(state.workspace.name || 'Workspace')}</div><p class="insp-sub">${state.ideas.length} ideas · ${state.projects.length} projects · ${state.notes.length} notes. ${shown} idea${shown === 1 ? '' : 's'} match your filters; dimmed nodes are filtered out. Links show project links and ideas that share words (2 or more).</p><div class="insp-meta"><span class="chip blue">${nIdeas} idea nodes</span><span class="chip violet">${snap.nodes.length - nIdeas} linked nodes</span></div><div class="insp-sep"></div><span class="insp-kicker">Top AI scores</span><div class="insp-list">${top.length ? top.map((x) => linkBtn(x.n)).join('') : '<div class="hint">No AI analyses yet. Open an idea and analyze it to see scores here.</div>'}</div>`;
         return;
       }
-      list.innerHTML = `<div class="grid cards">${items
+      let title = nodeTitle(node);
+      let kicker = 'Idea';
+      let meta = '';
+      let text = '';
+      let action = '';
+      let extra = '';
+      if (node.kind === 'idea') {
+        const i = state.ideas.find((x) => x.id === node.refId);
+        if (!i) {
+          drawUniverseSide(null);
+          return;
+        }
+        title = i.name;
+        meta = `<span class="chip blue">${esc(i.category || 'General')}</span><span class="chip">${esc(statusLabel(i.status))}</span>${i.analysis ? `<span class="chip cyan">${esc(String(i.analysis.overall_score))}/10</span>` : '<span class="chip">Not analyzed</span>'}`;
+        text = i.description || 'No description yet.';
+        const sim = similarIdeas(i, 3);
+        extra = sim.length ? `<div class="insp-sep"></div><span class="insp-kicker">Similar ideas</span><div class="insp-note">${sim.map((x) => `${esc(x.idea.name)} <span style="color:var(--faint)">(${x.words.length} shared words)</span>`).join('<br>')}</div>` : '';
+        action = `<button type="button" class="btn btn-primary btn-sm" data-open-node="${esc(node.id)}">Open idea</button>`;
+      } else if (node.kind === 'project') {
+        const p = state.projects.find((x) => x.id === node.refId);
+        if (!p) {
+          drawUniverseSide(null);
+          return;
+        }
+        const pr = projectProgress(p);
+        title = p.name;
+        kicker = 'Project';
+        meta = `<span class="chip violet">${pr.done}/${pr.total} tasks · ${pr.pct}%</span>${p.targetDate ? `<span class="chip">${esc(p.targetDate)}</span>` : ''}`;
+        text = p.description || 'No description yet.';
+        action = `<button type="button" class="btn btn-primary btn-sm" data-open-node="${esc(node.id)}">Open project</button>`;
+      } else if (node.kind === 'note') {
+        const n = state.notes.find((x) => x.id === node.refId);
+        if (!n) {
+          drawUniverseSide(null);
+          return;
+        }
+        title = n.title;
+        kicker = 'Knowledge note';
+        meta = `<span class="chip cyan">${esc(num(String(n.content || '').length))} chars</span><span class="chip">${esc(relTime(n.updatedAt || n.createdAt))}</span>`;
+        text = String(n.content || '').replace(/\s+/g, ' ').slice(0, 220);
+        action = `<button type="button" class="btn btn-primary btn-sm" data-open-node="${esc(node.id)}">Open note</button>`;
+      } else if (node.custom === 'category') {
+        const members = state.ideas.filter((i) => ((i.category || '').trim() || 'General') === node.refId);
+        title = node.refId;
+        kicker = 'Category';
+        meta = `<span class="chip blue">${members.length} idea${members.length === 1 ? '' : 's'}</span>`;
+        text = members.length ? members.slice(0, 8).map((i) => i.name).join(' · ') : 'No ideas in this category.';
+      } else if (node.custom === 'keyword') {
+        const members = state.ideas.filter((i) => wordsOf(ideaFullText(i)).has(node.refId));
+        title = node.refId;
+        kicker = 'Concept · shared word';
+        meta = `<span class="chip amber">${members.length} idea${members.length === 1 ? '' : 's'}</span>`;
+        text = 'This word appears in several ideas. It is one reason those idea nodes are connected by shared words.';
+        extra = members.length ? `<div class="insp-sep"></div><span class="insp-kicker">Ideas with this word</span><div class="insp-note">${members.slice(0, 8).map((i) => esc(i.name)).join('<br>')}</div>` : '';
+      } else {
+        title = state.workspace.name || 'Workspace';
+        kicker = 'Workspace center';
+        text = 'The center of your universe. Categories, ideas, projects and notes orbit it.';
+        meta = `<span class="chip blue">${state.ideas.length} ideas</span><span class="chip violet">${state.projects.length} projects</span><span class="chip cyan">${state.notes.length} notes</span>`;
+      }
+      const rel = neighborsOf(node);
+      box.innerHTML = `<span class="insp-kicker">${esc(kicker)}</span><div class="insp-title">${esc(title)}</div><div class="insp-meta">${meta}</div><p class="insp-sub">${esc(text)}</p>${extra}${rel.length ? `<div class="insp-sep"></div><span class="insp-kicker">Connections (${rel.length})</span><div class="insp-list">${rel.slice(0, 8).map(linkBtn).join('')}</div>` : ''}<div class="insp-actions">${action}</div>`;
+    };
+    const updateNodesList = () => {
+      const el = $('#universe-nodes', root);
+      if (!el || !snap) return;
+      const order = { idea: 0, project: 1, note: 2, concept: 3, hub: 4 };
+      const list = snap.nodes.slice().sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9));
+      el.innerHTML =
+        list
+          .slice(0, 40)
+          .map((n) => `<button type="button" class="un-node ${selectedId === n.id ? 'active' : ''} ${n.dim ? 'dim' : ''}" data-node-id="${esc(n.id)}"><i style="background:${esc(n.color || vizColor(n.kind))}"></i><span>${esc(nodeTitle(n))}</span><em>${esc(n.custom === 'category' ? 'category' : n.kind)}</em></button>`)
+          .join('') + (list.length > 40 ? `<div class="hint">+ ${list.length - 40} more nodes in the graph.</div>` : '');
+    };
+    const selectNode = (id) => {
+      const n = snap && snap.nodes.find((x) => x.id === id);
+      if (!n) return;
+      selectedId = id;
+      if (graph) graph.select(id);
+      drawUniverseSide(n);
+    };
+    function syncUniverse() {
+      refreshCatOptions();
+      if (!graph) {
+        updateCount();
+        return;
+      }
+      snap = universeData();
+      graph.setData(snap);
+      if (selectedId && !snap.nodes.some((n) => n.id === selectedId)) selectedId = '';
+      graph.select(selectedId);
+      drawUniverseSide(selectedId ? snap.nodes.find((n) => n.id === selectedId) : null);
+      updateNodesList();
+      updateCount();
+      const omitted = $('#graph-omitted', root);
+      if (omitted) omitted.textContent = state.ideas.length > 48 ? `Showing 48 of ${state.ideas.length} ideas` : state.notes.length > 12 ? `Showing 12 of ${state.notes.length} notes` : '';
+    }
+    function mountUniverse() {
+      if (!state.ideas.length && !state.projects.length && !state.notes.length) {
+        if (graph) {
+          graph.destroy();
+          graph = null;
+        }
+        snap = null;
+        root.innerHTML = `<div class="glass empty universe-empty"><strong>Your universe is empty.</strong>Create your first idea. Categories, projects and notes will appear as connected nodes around it.<div style="margin-top:14px"><button class="btn btn-primary" id="empty-new-idea">${svgIcon('plus', 15)} New idea</button></div></div>`;
+        const b = $('#empty-new-idea', root);
+        if (b) b.addEventListener('click', () => ideaForm(null, () => renderAll()));
+        updateCount();
+        return;
+      }
+      root.innerHTML = `<div class="glass universe-card">
+        <div class="universe-stage">
+          <div class="universe-tools"><button class="btn btn-icon" type="button" data-idea-zoom="in" aria-label="Zoom in">${svgIcon('plus', 15)}</button><button class="btn btn-icon" type="button" data-idea-zoom="out" aria-label="Zoom out"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button><button class="btn btn-icon" type="button" data-idea-zoom="reset" aria-label="Reset view">${svgIcon('fit', 14)}</button></div>
+          <div id="idea-graph" class="idea-graph"></div>
+          <div class="graph-legend" aria-hidden="true"><span><i style="background:${vizColor('hub')}"></i>Workspace</span><span><i style="background:${vizColor('concept')}"></i>Category / concept</span><span><i style="background:${vizColor('idea')}"></i>Idea</span><span><i style="background:${vizColor('project')}"></i>Project</span><span><i style="background:${vizColor('note')}"></i>Note</span></div>
+          <div class="graph-foot-hint"><span>Drag to rotate · Click, then scroll to zoom · Double-click to open · Arrow keys and + / − work after focus</span><span id="graph-omitted"></span></div>
+        </div>
+        <aside class="universe-side"><div id="universe-inspect" aria-live="polite"></div><div class="side-sep"></div><span class="insp-kicker">All nodes</span><div id="universe-nodes" class="universe-nodes"></div></aside>
+      </div>`;
+      snap = universeData();
+      graph = window.AvelViz
+        ? window.AvelViz.mountGraph($('#idea-graph', root), {
+            data: snap,
+            ariaLabel: 'Idea Universe: 3D map of ideas, projects and notes',
+            zoom: 1.28,
+            onSelect: (n) => {
+              selectedId = n ? n.id : '';
+              drawUniverseSide(n || null);
+            },
+            onOpen: (n) => openNode(n),
+          })
+        : null;
+      $$('[data-idea-zoom]', root).forEach((b) =>
+        b.addEventListener('click', () => {
+          if (!graph) return;
+          if (b.dataset.ideaZoom === 'in') graph.zoomBy(1.18);
+          else if (b.dataset.ideaZoom === 'out') graph.zoomBy(1 / 1.18);
+          else graph.resetView();
+        })
+      );
+      drawUniverseSide(null);
+      updateNodesList();
+      updateCount();
+      const omitted = $('#graph-omitted', root);
+      if (omitted) omitted.textContent = state.ideas.length > 48 ? `Showing 48 of ${state.ideas.length} ideas` : state.notes.length > 12 ? `Showing 12 of ${state.notes.length} notes` : '';
+    }
+    function renderList() {
+      refreshCatOptions();
+      const pass = ideaFilters();
+      const items = state.ideas.filter(pass).sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+      updateCount();
+      if (!items.length) {
+        root.innerHTML = `<div class="empty"><strong>${state.ideas.length ? 'No ideas match your filters.' : 'No ideas yet.'}</strong>${state.ideas.length ? 'Try another word or clear a filter.' : 'Click “New idea” and describe it in your own words.'}</div>`;
+        return;
+      }
+      root.innerHTML = `<div class="grid cards">${items
         .map((i) => {
           const a = i.analysis;
           return `<article class="glass idea-card" data-id="${esc(i.id)}" tabindex="0" role="button" aria-label="Open idea ${esc(i.name)}">
-            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span class="chip blue">${esc(i.category || 'General')}</span><span class="chip">${esc(statusLabel(i.status))}</span></div>
+            <div class="idea-card-top"><span class="chip blue">${esc(i.category || 'General')}</span><span class="chip">${esc(statusLabel(i.status))}</span></div>
             <h3>${esc(i.name)}</h3>
             <div class="desc">${esc(i.description || 'No description yet.')}</div>
-            <div class="meta"><span>${esc(relTime(i.updatedAt))}</span>${a ? `<span class="score">${esc(String(a.overall_score))}/10</span>` : '<span>Not analyzed</span>'}</div>
+            ${a ? `<div class="idea-card-score"><span class="num">${esc(String(a.overall_score))}<small>/10</small></span><span class="bar"><i style="width:${clamp(Number(a.overall_score) * 10, 0, 100)}%"></i></span><span class="verdict ${esc(a.verdict)}">${esc(VERDICT_LABELS[a.verdict] || a.verdict)}</span></div>` : ''}
+            <div class="meta"><span>${esc(relTime(i.updatedAt))}</span>${a ? '' : '<span>Not analyzed</span>'}</div>
           </article>`;
         })
         .join('')}</div>`;
-    };
-    $('#new-idea-btn', main).addEventListener('click', () => ideaForm(null, draw));
-    $('#combine-ideas-btn', main).addEventListener('click', () => combineIdeas(draw));
+      $$('.idea-card', root).forEach((card) => {
+        card.addEventListener('click', () => ideaDetail(card.dataset.id, () => renderAll()));
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            ideaDetail(card.dataset.id, () => renderAll());
+          }
+        });
+      });
+    }
+    function renderAll() {
+      refreshCatOptions();
+      const combineBtn = $('#combine-ideas-btn', main);
+      if (combineBtn) combineBtn.disabled = state.ideas.length < 2;
+      viewBtns.forEach((b) => {
+        const on = b.dataset.ideasView === ideasView;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      if (ideasView === 'list') {
+        if (graph) {
+          graph.destroy();
+          graph = null;
+        }
+        snap = null;
+        renderList();
+        return;
+      }
+      if (graph && $('#idea-graph', root) && (state.ideas.length || state.projects.length || state.notes.length)) {
+        syncUniverse();
+        return;
+      }
+      mountUniverse();
+    }
+    viewBtns.forEach((b) =>
+      b.addEventListener('click', () => {
+        if (ideasView === b.dataset.ideasView) return;
+        ideasView = b.dataset.ideasView;
+        selectedId = '';
+        renderAll();
+      })
+    );
+    $('#new-idea-btn', main).addEventListener('click', () => ideaForm(null, () => renderAll()));
+    $('#combine-ideas-btn', main).addEventListener('click', () => combineIdeas(() => renderAll()));
     $('#ideas-search', main).addEventListener('input', (e) => {
       ideasQuery = e.target.value;
-      draw();
+      if (ideasView === 'list') renderList();
+      else syncUniverse();
     });
-    list.addEventListener('click', (e) => {
-      const card = e.target.closest('.idea-card');
-      if (card) ideaDetail(card.dataset.id, draw);
+    $('#ideas-cat', main).addEventListener('change', (e) => {
+      ideasCat = e.target.value;
+      if (ideasView === 'list') renderList();
+      else syncUniverse();
     });
-    list.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        const card = e.target.closest('.idea-card');
-        if (card) {
-          e.preventDefault();
-          ideaDetail(card.dataset.id, draw);
-        }
+    $('#ideas-status', main).addEventListener('change', (e) => {
+      ideasStatus = e.target.value;
+      if (ideasView === 'list') renderList();
+      else syncUniverse();
+    });
+    main.addEventListener('click', (e) => {
+      const nb = e.target.closest('[data-node-id]');
+      if (nb) {
+        selectNode(nb.dataset.nodeId);
+        return;
+      }
+      const on = e.target.closest('[data-open-node]');
+      if (on) {
+        const n = snap && snap.nodes.find((x) => x.id === on.dataset.openNode);
+        if (n) openNode(n);
       }
     });
-    draw();
+    renderAll();
   }
 
   function ideaForm(id, done) {
@@ -1997,12 +2668,19 @@
         `<div class="modal-head"><div><h3>${esc(idea.name)}</h3><div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap"><span class="chip blue">${esc(idea.category || 'General')}</span><span class="chip">${esc(statusLabel(idea.status))}</span><span class="chip">Updated ${esc(relTime(idea.updatedAt))}</span></div></div><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
         <div>${rows.length ? `<dl class="kv">${rows.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd>`).join('')}</dl>` : '<div class="hint">No description yet. Click Edit to add details for a better analysis.</div>'}
         ${a ? analysisHtml(a) : `<div class="note info" style="margin-top:14px">No AI analysis yet. ${aiConfigured() ? 'Click “Analyze with AI” for a structured 9-dimension analysis.' : 'Connect an AI provider in Settings to analyze this idea.'}</div>`}
+        ${(() => {
+          const sim = similarIdeas(idea, 4);
+          return sim.length
+            ? `<div class="sim-wrap"><div class="an-block-title">Similar ideas <span class="hint" style="font-weight:400">found by shared words in your workspace</span></div><div class="sim-list">${sim.map((x) => `<button type="button" class="sim-item" data-open-idea="${esc(x.idea.id)}"><span class="sim-name">${esc(x.idea.name)}</span><span class="sim-words">${esc(x.words.slice(0, 3).join(', '))}${x.idea.analysis ? ' · ' + esc(String(x.idea.analysis.overall_score)) + '/10' : ''}</span></button>`).join('')}</div></div>`
+            : '';
+        })()}
         ${studioHtml(idea)}
         <div id="analysis-error" class="note err" style="display:none;margin-top:12px"></div></div>
         <div class="modal-foot"><button class="btn btn-danger" id="idea-del">${svgIcon('trash', 14)} Delete</button><span style="flex:1"></span><button class="btn" id="idea-project">${svgIcon('folder', 14)} ${linkedProject(idea) ? 'Open project' : 'Convert to project'}</button><button class="btn" id="idea-edit">Edit</button><button class="btn btn-primary" id="idea-analyze" ${aiConfigured() ? '' : 'disabled'}>${svgIcon('spark', 14)} ${a ? 'Analyze again' : 'Analyze with AI'}</button></div>`,
         { wide: true }
       );
       $('#modal-root').dataset.ideaId = id;
+      $$('[data-open-idea]', $('#modal-root')).forEach((b) => b.addEventListener('click', () => ideaDetail(b.dataset.openIdea, refresh)));
       $('#idea-project').addEventListener('click', () => convertIdeaToProject(idea));
       $$('[data-studio]', $('#modal-root')).forEach((b) => b.addEventListener('click', () => runStudio(id, b.dataset.studio, refresh, render)));
       $$('[data-studio-del]', $('#modal-root')).forEach((b) =>
@@ -2151,24 +2829,20 @@
         list.innerHTML = `<div class="empty"><strong>No projects yet.</strong>Create a project and break it into small tasks.</div>`;
         return;
       }
-      list.innerHTML = state.projects
+      list.innerHTML = `<div class="project-grid">${state.projects
         .map((p) => {
-          const tasks = state.tasks.filter((t) => t.projectId === p.id);
-          const done = tasks.filter((t) => t.done).length;
-          const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+          const pr = projectProgress(p);
+          const tasks = pr.tasks;
+          const done = pr.done;
+          const pct = pr.pct;
+          const due = dueInfo(p.targetDate);
           return `<article class="glass project-card" data-id="${esc(p.id)}">
             <div class="project-head">
-              <div><h3>${esc(p.name)}</h3>${p.description ? `<div style="font-size:13px;margin-top:4px;color:var(--muted)">${esc(p.description)}</div>` : ''}</div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                <span class="chip">${tasks.length ? `${done}/${tasks.length} tasks` : 'No tasks'}</span>
-                ${p.targetDate ? `<span class="chip blue">Target ${esc(p.targetDate)}</span>` : ''}
-                ${p.ideaId ? '<span class="chip violet">From idea</span>' : ''}
-                <button class="btn btn-sm" data-plan-project="${esc(p.id)}" ${aiConfigured() ? '' : 'disabled title="Connect an AI provider in Settings to plan with AI"'}>${svgIcon('spark', 13)} Plan with AI</button>
-                <button class="btn btn-sm btn-danger" data-del-project="${esc(p.id)}">${svgIcon('trash', 13)} Delete</button>
-              </div>
+              <div class="project-title-wrap"><div class="ring ring-sm" style="${ringStyle(pct, '#8fd2ff')}"><b>${tasks.length ? pct + '%' : '—'}</b></div><div><h3>${esc(p.name)}</h3>${p.description ? `<div style="font-size:13px;margin-top:4px;color:var(--muted)">${esc(p.description)}</div>` : ''}<div class="project-chips"><span class="chip">${tasks.length ? `${done}/${tasks.length} tasks` : 'No tasks'}</span>${due ? `<span class="chip ${due.overdue ? 'rose' : due.soon ? 'amber' : 'blue'}">${esc(due.label)}${p.targetDate ? ' · ' + esc(p.targetDate) : ''}</span>` : ''}${p.ideaId ? '<span class="chip violet">From idea</span>' : ''}</div></div></div>
+              <div class="project-actions"><button class="btn btn-sm" data-plan-project="${esc(p.id)}" ${aiConfigured() ? '' : 'disabled title="Connect an AI provider in Settings to plan with AI"'}>${svgIcon('spark', 13)} Plan with AI</button><button class="btn btn-sm btn-danger" data-del-project="${esc(p.id)}">${svgIcon('trash', 13)} Delete</button></div>
             </div>
             <div class="progress"><i style="width:${pct}%"></i></div>
-            <div style="font-size:12px;color:var(--faint);margin-bottom:8px">${pct}% complete</div>
+            <div style="font-size:12px;color:var(--faint);margin-bottom:8px">${tasks.length ? pct + '% complete' : 'No tasks yet'}</div>
             ${tasks
               .map(
                 (t) =>
@@ -2178,7 +2852,7 @@
             <form class="add-task" data-add-task="${esc(p.id)}"><input class="input" name="title" placeholder="Add a task…" maxlength="180" required autocomplete="off"><button class="btn btn-sm" type="submit">Add</button></form>
           </article>`;
         })
-        .join('');
+        .join('')}</div>`;
     };
     $('#new-project-btn', main).addEventListener('click', () => projectForm(draw));
     list.addEventListener('submit', (e) => {
@@ -2359,11 +3033,160 @@
   /* ───────────────────────────── knowledge ───────────────────────────── */
 
   let notesQuery = '';
+  let kgOpen = true;
+  function knowledgeData() {
+    const nodes = [];
+    const links = [];
+    const hubId = 'hub';
+    nodes.push({ id: hubId, kind: 'hub', title: state.workspace.name || 'Workspace', label: true, pos: [0, 0, 0], size: 7.5, color: '#dfeaff' });
+    const ideaList = state.ideas.slice(0, 16);
+    const ideaPos = {};
+    const ideaWords = {};
+    ideaList.forEach((i, idx) => {
+      const th = (idx / Math.max(1, ideaList.length)) * TAU + 0.3;
+      const rad = 2.0 + (idx % 2) * 0.35;
+      const pos = [Math.cos(th) * rad, Math.sin(idx * 1.3) * 0.35, Math.sin(th) * rad];
+      ideaPos[i.id] = pos;
+      ideaWords[i.id] = wordsOf(ideaFullText(i));
+      nodes.push({ id: 'idea:' + i.id, kind: 'idea', refId: i.id, title: i.name, pos, size: 4.2, color: '#8fd6ff', dim: false });
+      links.push({ a: hubId, b: 'idea:' + i.id, kind: 'curve' });
+    });
+    const noteList = state.notes.slice(0, 24);
+    noteList.forEach((n, idx) => {
+      const th = (idx / Math.max(1, noteList.length)) * TAU + 0.9;
+      const rad = 3.9 + (idx % 2) * 0.35;
+      const pos = [Math.cos(th) * rad, Math.sin(idx * 1.6 + 0.5) * 0.55, Math.sin(th) * rad];
+      nodes.push({ id: 'note:' + n.id, kind: 'note', refId: n.id, title: n.title, label: noteList.length <= 8, pos, size: 4.6, color: '#67f0d0', dim: false });
+      links.push({ a: hubId, b: 'note:' + n.id, kind: 'curve' });
+      const nw = wordsOf(noteFullText(n));
+      let linked = 0;
+      for (const i of ideaList) {
+        if (linked < 3 && sharedWords(nw, ideaWords[i.id]).length >= 2) {
+          links.push({ a: 'note:' + n.id, b: 'idea:' + i.id, kind: 'curve' });
+          linked += 1;
+        }
+      }
+      for (const p of state.projects) {
+        if (linked < 4 && sharedWords(nw, wordsOf(projectFullText(p))).length >= 2) {
+          links.push({ a: 'note:' + n.id, b: 'proj:' + p.id, kind: 'curve' });
+          linked += 1;
+        }
+      }
+    });
+    state.projects.forEach((p, idx) => {
+      let pos;
+      if (p.ideaId && ideaPos[p.ideaId]) pos = [ideaPos[p.ideaId][0] * 1.25, ideaPos[p.ideaId][1] + 0.6, ideaPos[p.ideaId][2] * 1.25];
+      else {
+        const th = (idx / Math.max(1, state.projects.length)) * TAU + 2.0;
+        pos = [Math.cos(th) * 5.1, Math.sin(idx * 1.4) * 0.6, Math.sin(th) * 5.1];
+      }
+      nodes.push({ id: 'proj:' + p.id, kind: 'project', refId: p.id, title: p.name, pos, size: 4.8, color: '#96a9ff', dim: false });
+      links.push({ a: hubId, b: 'proj:' + p.id, kind: 'curve' });
+      if (p.ideaId && ideaPos[p.ideaId]) links.push({ a: 'idea:' + p.ideaId, b: 'proj:' + p.id });
+    });
+    return { nodes, links };
+  }
   function viewKnowledge(main) {
-    main.innerHTML = `<div class="page-head"><div><h1>Knowledge</h1><p>Notes and text files the Brain uses as context. Stored only in this browser.</p></div><div class="page-actions"><button class="btn btn-primary" id="new-note-btn">${svgIcon('plus', 15)} Add note</button></div></div>
-      <div class="toolbar"><input class="input" id="notes-search" placeholder="Search notes…" value="${esc(notesQuery)}" aria-label="Search notes"><span class="chip">${state.notes.length} note${state.notes.length === 1 ? '' : 's'}</span><span class="chip amber">Storage used ${esc(storageKb())} KB</span></div>
+    const hasData = () => !!(state.notes.length || state.ideas.length || state.projects.length);
+    main.innerHTML = `<div class="page-head"><div><h1>Knowledge</h1><p>An interconnected memory. Notes, ideas and projects link by shared words and real project links. Stored only in this browser.</p></div><div class="page-actions"><button class="btn btn-primary" id="new-note-btn">${svgIcon('plus', 15)} Add note</button></div></div>
+      <div class="glass knowledge-map" id="knowledge-map" ${hasData() && kgOpen ? '' : 'hidden'}>
+        <div class="kg-stage">
+          <div class="universe-tools"><button class="btn btn-icon" type="button" data-kg-zoom="in" aria-label="Zoom in">${svgIcon('plus', 15)}</button><button class="btn btn-icon" type="button" data-kg-zoom="out" aria-label="Zoom out"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button><button class="btn btn-icon" type="button" data-kg-zoom="reset" aria-label="Reset view">${svgIcon('fit', 14)}</button></div>
+          <div id="knowledge-graph" class="kg-graph"></div>
+          <div class="kg-hint">Drag to rotate · Click, then scroll to zoom · Double-click to open · Links = shared words or project links</div>
+        </div>
+        <aside class="kg-side"><div id="kg-inspect" aria-live="polite"></div></aside>
+      </div>
+      <div class="toolbar"><input class="input" id="notes-search" placeholder="Search notes…" value="${esc(notesQuery)}" aria-label="Search notes"><span class="chip" id="notes-count-chip">${state.notes.length} note${state.notes.length === 1 ? '' : 's'}</span><span class="chip amber">Storage used ${esc(storageKb())} KB</span><button class="btn btn-sm" id="kg-toggle" type="button" aria-pressed="${kgOpen}">${svgIcon('orbit', 13)} <span>${kgOpen ? 'Hide map' : 'Show map'}</span></button></div>
       <div id="notes-list"></div>`;
     const list = $('#notes-list', main);
+    let graph = null;
+    let kgSnap = null;
+    let selectedId = '';
+    const openKgNode = (node) => {
+      if (!node) return;
+      const refresh = () => {
+        if (!document.body.contains(main)) return;
+        draw();
+        syncKg();
+      };
+      if (node.kind === 'note') noteReader(node.refId, refresh);
+      else if (node.kind === 'idea') ideaDetail(node.refId, refresh);
+      else if (node.kind === 'project') go('projects');
+    };
+    const drawKg = (node) => {
+      const box = $('#kg-inspect', main);
+      if (!box || !kgSnap) return;
+      if (!node) {
+        const linked = notesLinkedCount();
+        box.innerHTML = `<span class="insp-kicker">Knowledge network</span><div class="insp-title">How your knowledge connects</div><p class="insp-sub">Each note, idea and project is a node. Links show project links and shared words (2 or more) between notes and ideas or projects. Select a node to inspect it, or double-click to open it.</p><div class="insp-meta"><span class="chip cyan">${state.notes.length} notes</span><span class="chip blue">${state.ideas.length} ideas</span><span class="chip violet">${state.projects.length} projects</span></div><div class="hint" style="margin-top:10px">${state.notes.length ? `${linked} of ${state.notes.length} notes share words with an idea or project.` : 'Add notes so the Brain can use your business knowledge as context.'}</div>`;
+        return;
+      }
+      const ref = node.kind === 'note' ? state.notes.find((n) => n.id === node.refId) : node.kind === 'idea' ? state.ideas.find((i) => i.id === node.refId) : state.projects.find((p) => p.id === node.refId);
+      if (!ref) {
+        drawKg(null);
+        return;
+      }
+      const rel = kgSnap.links
+        .filter((l) => l.a === node.id || l.b === node.id)
+        .map((l) => kgSnap.nodes.find((n) => n.id === (l.a === node.id ? l.b : l.a)))
+        .filter(Boolean);
+      const title = node.kind === 'note' ? ref.title : ref.name;
+      const kicker = node.kind === 'note' ? 'Knowledge note' : node.kind === 'idea' ? 'Idea' : 'Project';
+      const snippet = node.kind === 'note' ? String(ref.content || '').replace(/\s+/g, ' ').slice(0, 180) : ref.description || 'No description yet.';
+      const action = `<button type="button" class="btn btn-primary btn-sm" data-kg-open="${esc(node.id)}">Open ${node.kind === 'note' ? 'note' : node.kind === 'idea' ? 'idea' : 'project'}</button>`;
+      box.innerHTML = `<span class="insp-kicker">${esc(kicker)}</span><div class="insp-title">${esc(title)}</div><p class="insp-sub">${esc(snippet)}</p>${rel.length ? `<div class="insp-sep"></div><span class="insp-kicker">Connections (${rel.length})</span><div class="insp-list">${rel.slice(0, 6).map((n) => `<button type="button" class="insp-link" data-kg-node="${esc(n.id)}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${esc(n.title)}</span><span>${esc(n.kind)}</span></button>`).join('')}</div>` : ''}<div class="insp-actions">${action}</div>`;
+    };
+    const mountKg = () => {
+      const map = $('#knowledge-map', main);
+      if (!map) return;
+      const show = kgOpen && hasData();
+      map.hidden = !show;
+      if (!show) {
+        if (graph) {
+          graph.destroy();
+          graph = null;
+        }
+        kgSnap = null;
+        return;
+      }
+      if (graph && $('#knowledge-graph', main)) return;
+      kgSnap = knowledgeData();
+      graph = window.AvelViz
+        ? window.AvelViz.mountGraph($('#knowledge-graph', main), {
+            data: kgSnap,
+            ariaLabel: 'Knowledge network: map of notes, ideas and projects',
+            yaw: -0.3,
+            pitch: 0.34,
+            zoom: 1.28,
+            onSelect: (n) => {
+              selectedId = n ? n.id : '';
+              drawKg(n || null);
+            },
+            onOpen: (n) => openKgNode(n),
+          })
+        : null;
+      drawKg(selectedId ? kgSnap.nodes.find((n) => n.id === selectedId) || null : null);
+    };
+    const syncKg = () => {
+      const map = $('#knowledge-map', main);
+      if (!map) return;
+      const chip = $('#notes-count-chip', main);
+      if (chip) chip.textContent = `${state.notes.length} note${state.notes.length === 1 ? '' : 's'}`;
+      if (!kgOpen || !hasData()) {
+        mountKg();
+        return;
+      }
+      if (!graph) {
+        mountKg();
+        return;
+      }
+      kgSnap = knowledgeData();
+      graph.setData(kgSnap);
+      if (selectedId && !kgSnap.nodes.some((n) => n.id === selectedId)) selectedId = '';
+      graph.select(selectedId);
+      drawKg(selectedId ? kgSnap.nodes.find((n) => n.id === selectedId) || null : null);
+    };
     const draw = () => {
       const q = notesQuery.trim().toLowerCase();
       const items = state.notes
@@ -2380,14 +3203,52 @@
         )
         .join('')}</div>`;
     };
-    $('#new-note-btn', main).addEventListener('click', () => noteForm(draw));
+    $('#new-note-btn', main).addEventListener('click', () => noteForm(() => {
+      draw();
+      syncKg();
+    }));
     $('#notes-search', main).addEventListener('input', (e) => {
       notesQuery = e.target.value;
       draw();
     });
+    const toggle = $('#kg-toggle', main);
+    toggle.addEventListener('click', () => {
+      kgOpen = !kgOpen;
+      toggle.setAttribute('aria-pressed', String(kgOpen));
+      toggle.innerHTML = `${svgIcon('orbit', 13)} <span>${kgOpen ? 'Hide map' : 'Show map'}</span>`;
+      syncKg();
+    });
+    main.addEventListener('click', (e) => {
+      const zn = e.target.closest('[data-kg-zoom]');
+      if (zn) {
+        if (!graph) return;
+        if (zn.dataset.kgZoom === 'in') graph.zoomBy(1.18);
+        else if (zn.dataset.kgZoom === 'out') graph.zoomBy(1 / 1.18);
+        else graph.resetView();
+        return;
+      }
+      const kn = e.target.closest('[data-kg-node]');
+      if (kn) {
+        const n = kgSnap && kgSnap.nodes.find((x) => x.id === kn.dataset.kgNode);
+        if (n) {
+          selectedId = n.id;
+          if (graph) graph.select(n.id);
+          drawKg(n);
+        }
+        return;
+      }
+      const ko = e.target.closest('[data-kg-open]');
+      if (ko) {
+        const n = kgSnap && kgSnap.nodes.find((x) => x.id === ko.dataset.kgOpen);
+        if (n) openKgNode(n);
+      }
+    });
     const openFrom = (e) => {
       const card = e.target.closest('.note-card');
-      if (card) noteReader(card.dataset.id, draw);
+      if (card) noteReader(card.dataset.id, () => {
+        draw();
+        syncKg();
+      });
     };
     list.addEventListener('click', openFrom);
     list.addEventListener('keydown', (e) => {
@@ -2397,6 +3258,7 @@
       }
     });
     draw();
+    mountKg();
   }
   function noteForm(done, editId) {
     const existing = editId ? state.notes.find((n) => n.id === editId) : null;
@@ -2736,6 +3598,213 @@
 
   /* ───────────────────────────── analytics ───────────────────────────── */
 
+  /* ───────────────────────────── AI activity ───────────────────────────── */
+
+  function aiWorkerDefs() {
+    return [
+      { key: 'brain', name: 'Central Brain', role: 'Answers questions with your workspace as context. It also writes the daily briefing.', actions: ['brain.chat', 'briefing.created'], icon: 'brain', ai: true },
+      { key: 'analyst', name: 'Idea Analyst', role: 'Runs the 9-dimension idea analysis and combines two ideas into one concept.', actions: ['idea.analyzed', 'idea.combined'], icon: 'spark', ai: true },
+      { key: 'studio', name: 'Idea Studio', role: 'Writes improvements, alternatives, critiques and business models for an idea.', actions: ['idea.studio'], icon: 'wand', ai: true },
+      { key: 'planner', name: 'Project Planner', role: 'Proposes a short task list for a project. You choose which tasks to add.', actions: ['project.planned'], icon: 'folder', ai: true },
+      { key: 'pilot', name: 'AI Auto-Pilot', role: 'Routes every AI call: your main key first, backup keys next, free AI last.', actions: ['ai.failover', 'ai.recovered', 'ai.error', 'ai.connected', 'ai.auto'], icon: 'spark', ai: true },
+      { key: 'memory', name: 'Knowledge Memory', role: 'Stores notes in this browser and gives them to the Brain as context.', actions: ['note.created', 'note.updated', 'note.deleted'], icon: 'book', ai: false },
+      { key: 'simulator', name: 'Simulator', role: 'Deterministic subscription model. It never calls AI and never invents data.', actions: ['simulation.saved', 'simulation.deleted'], icon: 'chart', ai: false },
+    ];
+  }
+  function workerEvents(def) {
+    const set = new Set(def.actions || []);
+    return state.activity.filter((a) => set.has(a.action));
+  }
+  function workerStatus(def) {
+    const pool = connectionPool();
+    const aiOn = aiConfigured();
+    if (def.key === 'pilot') {
+      if (!aiOn) return { key: 'off', label: 'AI off' };
+      const cooling = pool.filter((c) => cooldownLeft(c.id) > 0);
+      if (cooling.length && cooling.length === pool.length) return { key: 'cool', label: 'Cooling ' + Math.min(...cooling.map((c) => cooldownLeft(c.id))) + ' s' };
+      if (cooling.length) return { key: 'cool', label: 'Backup active' };
+      return { key: 'ready', label: pool.some((c) => !c.free) ? 'Auto · key first' : 'Auto · free AI' };
+    }
+    if (!def.ai) return { key: 'local', label: 'Local only' };
+    return aiOn ? { key: 'ready', label: 'Ready' } : { key: 'off', label: 'AI off' };
+  }
+  function activityData() {
+    const defs = aiWorkerDefs();
+    const nodes = [];
+    const links = [];
+    const hubId = 'hub';
+    nodes.push({ id: hubId, kind: 'hub', title: state.workspace.name || 'Workspace', label: true, pos: [0, 0, 0], size: 8, color: '#dfeaff' });
+    const workerPos = {};
+    defs.forEach((d, i) => {
+      const th = (i / defs.length) * TAU + 0.45;
+      const pos = [Math.cos(th) * 2.7, Math.sin(i * 1.7 + 0.4) * 0.65, Math.sin(th) * 2.7];
+      const evs = workerEvents(d);
+      const st = workerStatus(d);
+      workerPos[d.key] = { pos, th };
+      nodes.push({ id: 'w:' + d.key, kind: 'worker', refId: d.key, title: d.name, label: true, pos, size: 5.6 + Math.min(2.6, Math.sqrt(evs.length) * 0.7), color: st.key === 'off' ? '#7e8ca3' : st.key === 'cool' ? '#ffce7a' : st.key === 'local' ? '#67f0d0' : '#7fb6ff', dim: st.key === 'off' });
+      links.push({ a: hubId, b: 'w:' + d.key });
+    });
+    const objects = {};
+    const addObj = (node, workerKey, off) => {
+      if (!objects[node.id]) {
+        const wp = workerPos[workerKey];
+        const idx = Object.keys(objects).length;
+        const r = 4.35 + (idx % 3) * 0.38;
+        const th = wp.th + off;
+        node.pos = [Math.cos(th) * r, Math.max(-1.5, Math.min(1.5, Math.sin(th * 1.3) * 0.9)), Math.sin(th) * r];
+        objects[node.id] = { node, workers: [workerKey] };
+        nodes.push(node);
+      } else if (!objects[node.id].workers.includes(workerKey)) objects[node.id].workers.push(workerKey);
+      links.push({ a: 'w:' + workerKey, b: node.id, kind: 'curve' });
+    };
+    state.ideas.filter((i) => i.analysis).slice(0, 3).forEach((i, idx) => addObj({ id: 'idea:' + i.id, kind: 'idea', refId: i.id, title: i.name, sub: 'Analyzed · ' + i.analysis.overall_score + '/10', size: 4.4, color: '#8fd6ff' }, 'analyst', -0.35 + idx * 0.22));
+    state.ideas.filter((i) => (i.studio || []).length).slice(0, 3).forEach((i, idx) => addObj({ id: 'idea:' + i.id, kind: 'idea', refId: i.id, title: i.name, sub: 'Studio results: ' + (i.studio || []).length, size: 4.4, color: '#8fd6ff' }, 'studio', 0.35 - idx * 0.2));
+    state.projects.slice(0, 3).forEach((p, idx) => addObj({ id: 'proj:' + p.id, kind: 'project', refId: p.id, title: p.name, sub: 'Project', size: 4.4, color: '#96a9ff' }, 'planner', -0.3 + idx * 0.25));
+    state.notes.slice(0, 4).forEach((n, idx) => addObj({ id: 'note:' + n.id, kind: 'note', refId: n.id, title: n.title, sub: 'Note · ' + num(String(n.content || '').length) + ' chars', size: 4.2, color: '#67f0d0' }, 'memory', -0.35 + idx * 0.22));
+    state.simulations.slice(0, 2).forEach((sim, idx) => addObj({ id: 'sim:' + sim.id, kind: 'concept', refId: sim.id, title: sim.name, sub: 'Saved simulation', size: 4.2, color: '#ffce7a' }, 'simulator', -0.2 + idx * 0.4));
+    if (state.chat.some((m) => m && m.role === 'assistant')) addObj({ id: 'chat', kind: 'note', custom: 'chat', title: 'Conversation', sub: state.chat.length + ' messages', size: 4.2, color: '#dfeaff' }, 'brain', 0);
+    const pool = connectionPool();
+    pool.forEach((c, idx) => {
+      const cooling = cooldownLeft(c.id) > 0;
+      const off = !aiConfigured();
+      const wp = workerPos.pilot;
+      const th = wp.th + 0.5 + idx * 0.25;
+      const r = 4.3 + (idx % 2) * 0.35;
+      nodes.push({ id: 'prov:' + c.id, kind: 'provider', refId: c.id, title: c.label, sub: cooling ? 'Cooling down' : off ? 'AI off' : c.free ? 'Free · shared' : 'Ready', size: 4, color: cooling ? '#ffce7a' : off ? '#7e8ca3' : c.free ? '#9fe9c9' : '#8fd6ff', dim: off, pos: [Math.cos(th) * r, Math.sin(th * 1.4) * 0.7, Math.sin(th) * r] });
+      links.push({ a: 'w:pilot', b: 'prov:' + c.id, kind: 'curve' });
+    });
+    return { nodes, links };
+  }
+  function viewActivity(main) {
+    const s = state;
+    const pool = connectionPool();
+    const defs = aiWorkerDefs();
+    const snap = activityData();
+    const failovers = s.activity.filter((a) => a.action === 'ai.failover').length;
+    const errors = s.activity.filter((a) => a.action === 'ai.error');
+    const cooling = pool.filter((c) => cooldownLeft(c.id) > 0);
+    const tokens = s.usage.input_tokens + s.usage.output_tokens;
+    const workerRows = defs.map((d) => ({ d, evs: workerEvents(d), st: workerStatus(d) }));
+    const linkedCount = snap.nodes.filter((n) => n.kind !== 'hub' && n.kind !== 'worker').length;
+    main.innerHTML = `<div class="page-head"><div><h1>AI Activity</h1><p>A live map of what the AI system did in this workspace. Every event is real, and every worker runs only when you click.</p></div><div class="page-actions"><a class="btn btn-primary" href="#/brain">${svgIcon('spark', 15)} Ask the Brain</a></div></div>
+      <section class="kpi-strip" aria-label="AI system numbers">
+        <div class="glass metric"><div class="metric-orb" aria-hidden="true">${svgIcon('spark', 18)}</div><div class="metric-body"><div class="k">AI requests</div><div class="v">${num(s.usage.requests)}</div><div class="s">${num(tokens)} tokens used</div></div></div>
+        <div class="glass metric"><div class="metric-orb" aria-hidden="true">${svgIcon('orbit', 18)}</div><div class="metric-body"><div class="k">Failovers</div><div class="v">${failovers}</div><div class="s">automatic switches to a backup</div></div></div>
+        <div class="glass metric"><div class="metric-orb" aria-hidden="true">${svgIcon('alert', 18)}</div><div class="metric-body"><div class="k">AI errors</div><div class="v">${errors.length}</div><div class="s">${errors.length ? 'last: ' + esc(relTime(errors[0].at)) : 'no failed AI requests'}</div></div></div>
+        <div class="glass metric"><div class="metric-orb" aria-hidden="true">${svgIcon('clock', 18)}</div><div class="metric-body"><div class="k">Cooling down</div><div class="v">${cooling.length}</div><div class="s">${cooling.length ? esc(cooling.map((c) => c.label).join(', ')) : 'all connections ready'}</div></div></div>
+      </section>
+      <div class="glass universe-card activity-card">
+        <div class="universe-stage">
+          <div class="universe-tools"><button class="btn btn-icon" type="button" data-act-zoom="in" aria-label="Zoom in">${svgIcon('plus', 15)}</button><button class="btn btn-icon" type="button" data-act-zoom="out" aria-label="Zoom out"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button><button class="btn btn-icon" type="button" data-act-zoom="reset" aria-label="Reset view">${svgIcon('fit', 14)}</button></div>
+          <div id="activity-graph" class="idea-graph"></div>
+          <div class="graph-foot-hint"><span>Drag to rotate · Click, then scroll to zoom · Double-click opens the real object · Click a worker to see its limits and history</span></div>
+        </div>
+        <aside class="universe-side"><div id="activity-inspect" aria-live="polite"></div><div class="side-sep"></div><span class="insp-kicker">Workers</span><div class="worker-list" id="activity-workers">${workerRows.map(({ d, evs, st }) => `<button type="button" class="worker-row" data-worker="${d.key}"><span class="worker-ic ${st.key}">${svgIcon(d.icon, 15)}</span><span class="worker-main"><strong>${esc(d.name)}</strong><span>${evs.length} event${evs.length === 1 ? '' : 's'}${evs.length ? ' · ' + esc(relTime(evs[0].at)) : ''}</span></span><span class="wstatus ${st.key}">${esc(st.label)}</span></button>`).join('')}</div></aside>
+      </div>
+      <div class="grid two-col">
+        <div><div class="section-title">Event stream</div><div class="glass card">${s.activity.length ? `<div class="feed-list">${s.activity.slice(0, 14).map((a) => `<div class="feed-item"><i class="feed-dot ${a.action === 'ai.error' ? 'err' : a.action.startsWith('ai.') || a.action.startsWith('idea') || a.action.startsWith('project') || a.action.startsWith('brain') || a.action.startsWith('briefing') ? 'ai' : ''}"></i><div class="feed-main"><div class="ft">${esc(a.summary)}</div><div class="fs">${esc(String(a.action || ''))} · ${esc(relTime(a.at))}</div></div></div>`).join('')}</div>` : '<div class="hint">No events yet. Every real action you take is recorded here with its time.</div>'}</div></div>
+        <div><div class="section-title">Approvals & limits</div><div class="glass card"><div class="alert-list"><div class="alert green"><i></i><span><strong>Pending approvals: none.</strong> This local browser edition has no background agents, so nothing waits for approval and nothing runs unless you click.</span></div>${cooling.map((c) => `<div class="alert amber"><i></i><span>${esc(c.label)} is cooling down for ${cooldownLeft(c.id)} s after a rate limit or quota error.</span></div>`).join('')}${errors.slice(0, 3).map((er) => `<div class="alert rose"><i></i><span>${esc(er.summary)} <span style="color:var(--faint)">· ${esc(relTime(er.at))}</span></span></div>`).join('')}${!cooling.length && !errors.length ? '<div class="alert"><i></i><span>No cooling connections and no AI errors on record.</span></div>' : ''}</div><div class="hint" style="margin-top:10px">Each AI worker runs only on your click and sends its prompt to the active connection. AI Auto-Pilot can switch connection when one fails.</div></div>
+          <div class="section-title">How to read this map</div><div class="glass card"><p class="hint">The center is your workspace. Each worker links to the real objects it worked on: analyzed ideas, studio results, planned projects, stored notes, saved simulations, your conversation and the AI connections under Auto-Pilot. Colours show status: blue is ready, amber is cooling down, grey is off, teal is local only.</p></div>
+        </div>
+      </div>`;
+
+    const insp = $('#activity-inspect', main);
+    const graph = window.AvelViz
+      ? window.AvelViz.mountGraph($('#activity-graph', main), {
+          data: snap,
+          ariaLabel: 'AI Activity Universe: 3D map of workers and their real objects',
+          live: true,
+          yaw: -0.32,
+          pitch: 0.34,
+          zoom: 1.24,
+          onSelect: (n) => drawInsp(n),
+          onOpen: (n) => openInsp(n),
+        })
+      : null;
+    const openInsp = (node) => {
+      if (!node) return;
+      const refresh = () => {
+        if (document.body.contains(main)) renderRoute();
+      };
+      if (node.kind === 'idea') ideaDetail(node.refId, refresh);
+      else if (node.kind === 'note' && node.custom !== 'chat') noteReader(node.refId, refresh);
+      else if (node.kind === 'project') go('projects');
+      else if (node.kind === 'concept') go('simulator');
+      else if (node.custom === 'chat') go('brain');
+    };
+    function drawInsp(node) {
+      $$('.worker-row', main).forEach((r) => r.classList.toggle('active', !!node && node.id === 'w:' + r.dataset.worker));
+      if (!insp) return;
+      if (!node) {
+        insp.innerHTML = `<span class="insp-kicker">AI system</span><div class="insp-title">${esc(s.workspace.name || 'Workspace')}</div><p class="insp-sub">Select a worker or an object on the map to see its real role, limits and history. Double-click an object to open it.</p><div class="insp-meta"><span class="chip blue">${defs.length} workers</span><span class="chip">${linkedCount} linked objects</span></div>`;
+        return;
+      }
+      if (node.kind === 'worker') {
+        const d = defs.find((x) => x.key === node.refId);
+        if (!d) return;
+        const evs = workerEvents(d);
+        const st = workerStatus(d);
+        const linked = snap.links.filter((l) => l.a === node.id).map((l) => snap.nodes.find((x) => x.id === l.b)).filter(Boolean);
+        const limits =
+          d.key === 'pilot'
+            ? 'Tries your main connection first, then backup keys, then free AI while Auto is on. A failed connection goes on a short cooldown so the next call skips it.'
+            : !d.ai
+              ? 'Runs in this browser only. It makes no AI request and sends no data anywhere.'
+              : 'Runs only when you press a button. It has no background loop, so it cannot act on its own. Free AI is shared and may wait about 45 s between replies.';
+        insp.innerHTML = `<span class="insp-kicker">Worker</span><div class="insp-title">${esc(d.name)}</div><div class="insp-meta"><span class="chip ${st.key === 'ready' ? 'blue' : st.key === 'cool' ? 'amber' : st.key === 'local' ? 'cyan' : ''}">${esc(st.label)}</span><span class="chip">${evs.length} event${evs.length === 1 ? '' : 's'}</span></div><p class="insp-sub">${esc(d.role)}</p><div class="insp-sep"></div><span class="insp-kicker">Permissions & limits</span><p class="insp-sub" style="margin-top:6px">${esc(limits)}</p>${linked.length ? `<div class="insp-sep"></div><span class="insp-kicker">Current linked objects (${linked.length})</span><div class="insp-list">${linked.slice(0, 8).map((n) => `<button type="button" class="insp-link" data-act-node="${esc(n.id)}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${esc(n.title)}</span><span>${esc(n.kind)}</span></button>`).join('')}</div>` : ''}${evs.length ? `<div class="insp-sep"></div><span class="insp-kicker">Recent history</span><div class="insp-activity">${evs.slice(0, 5).map((a) => `<div>${esc(a.summary)} <span style="color:var(--faint)">· ${esc(relTime(a.at))}</span></div>`).join('')}</div>` : ''}`;
+        return;
+      }
+      let text = node.sub || '';
+      let action = '';
+      const kicker = node.kind === 'provider' ? 'AI connection' : node.kind === 'idea' ? 'Idea' : node.kind === 'project' ? 'Project' : node.kind === 'note' ? (node.custom === 'chat' ? 'Conversation' : 'Knowledge note') : node.kind === 'concept' ? 'Simulation' : 'Object';
+      if (node.kind === 'idea') action = `<button type="button" class="btn btn-primary btn-sm" data-act-open="${esc(node.refId)}" data-open-kind="idea">Open idea</button>`;
+      else if (node.kind === 'note' && node.custom !== 'chat') action = `<button type="button" class="btn btn-primary btn-sm" data-act-open="${esc(node.refId)}" data-open-kind="note">Open note</button>`;
+      else if (node.kind === 'project') action = '<a class="btn btn-primary btn-sm" href="#/projects">Open project</a>';
+      else if (node.kind === 'concept') action = '<a class="btn btn-primary btn-sm" href="#/simulator">Open simulator</a>';
+      else if (node.custom === 'chat') action = '<a class="btn btn-primary btn-sm" href="#/brain">Open Central Brain</a>';
+      else if (node.kind === 'provider') {
+        const c = pool.find((x) => x.id === node.refId);
+        if (c) text = `${node.sub || ''}. ${c.free ? 'Shared public service: about 1 reply per 45 s, 100 a day.' : 'Your own key, stored only in this browser.'}`;
+        action = '<a class="btn btn-sm" href="#/settings">AI settings</a>';
+      }
+      const linkedWorkers = snap.links.filter((l) => l.b === node.id).map((l) => snap.nodes.find((x) => x.id === l.a)).filter(Boolean);
+      insp.innerHTML = `<span class="insp-kicker">${esc(kicker)}</span><div class="insp-title">${esc(node.title || node.id)}</div><p class="insp-sub">${esc(text)}</p>${linkedWorkers.length ? `<div class="insp-sep"></div><span class="insp-kicker">Used by</span><div class="insp-list">${linkedWorkers.map((w) => `<button type="button" class="insp-link" data-act-node="${esc(w.id)}"><span style="color:var(--text)">${esc(w.title)}</span><span>worker</span></button>`).join('')}</div>` : ''}<div class="insp-actions">${action}</div>`;
+    }
+    $$('[data-act-zoom]', main).forEach((b) =>
+      b.addEventListener('click', () => {
+        if (!graph) return;
+        if (b.dataset.actZoom === 'in') graph.zoomBy(1.18);
+        else if (b.dataset.actZoom === 'out') graph.zoomBy(1 / 1.18);
+        else graph.resetView();
+      })
+    );
+    $$('[data-worker]', main).forEach((r) =>
+      r.addEventListener('click', () => {
+        const n = snap.nodes.find((x) => x.id === 'w:' + r.dataset.worker);
+        if (!n) return;
+        if (graph) graph.select(n.id);
+        drawInsp(n);
+      })
+    );
+    main.addEventListener('click', (e) => {
+      const an = e.target.closest('[data-act-node]');
+      if (an) {
+        const n = snap.nodes.find((x) => x.id === an.dataset.actNode);
+        if (n) {
+          if (graph) graph.select(n.id);
+          drawInsp(n);
+        }
+        return;
+      }
+      const ao = e.target.closest('[data-act-open]');
+      if (ao) {
+        const n = snap.nodes.find((x) => x.id === (ao.dataset.openKind === 'idea' ? 'idea:' : 'note:') + ao.dataset.actOpen);
+        if (n) openInsp(n);
+      }
+    });
+    drawInsp(null);
+  }
+
   function viewAnalytics(main) {
     const s = state;
     const analyzed = s.ideas.filter((i) => i.analysis);
@@ -2769,7 +3838,7 @@
     }
     const groupList = Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const groupMax = Math.max(1, ...groupList.map((x) => x[1]));
-    const donut = tasksTotal ? `conic-gradient(#dfe7f2 0 ${taskPct}%, rgba(255,255,255,0.08) ${taskPct}% 100%)` : 'rgba(255,255,255,0.08)';
+    const donut = tasksTotal ? `conic-gradient(#7be2ff 0 ${taskPct}%, rgba(140, 178, 232, 0.14) ${taskPct}% 100%)` : 'rgba(140, 178, 232, 0.14)';
     main.innerHTML = `<div class="page-head"><div><h1>Analytics</h1><p>Real numbers from your local workspace. No estimates and no fake data.</p></div></div>
       <div class="kpi-row">
         ${statTile('Ideas', s.ideas.length, `${analyzed.length} analyzed`)}
@@ -2778,6 +3847,13 @@
         ${statTile('AI tokens', num(tokens), `${s.usage.requests} request${s.usage.requests === 1 ? '' : 's'} · ${storageKb()} KB stored`)}
       </div>
       <div class="chart-grid">
+        ${(() => {
+          const avg = averageDims();
+          const bc = basisCounts();
+          const totalB = bc.evidence + bc.assumption + bc.estimate;
+          if (!avg.length) return `<div class="glass chart-card span-2"><h3>Average analysis profile</h3><div class="empty" style="padding:18px">No AI analyses yet. Analyze ideas to see the average across the 9 dimensions and how each score is based.</div></div>`;
+          return `<div class="glass chart-card span-2"><h3>Average analysis profile</h3><div class="hint" style="margin-bottom:14px">Mean of each dimension score across ${analyzed.length} AI-analyzed idea${analyzed.length === 1 ? '' : 's'}. The model rates each dimension 0–10. Read the assessment text in each idea for direction.</div><div class="analytics-radar-row"><div class="analysis-radar">${radarSvg(avg, 'Average dimension radar')}</div><div><div class="mini-bars">${[['evidence', 'Stated in the idea'], ['assumption', 'Untested belief'], ['estimate', 'From the model']].map(([k, label]) => `<div class="mini-bar-row"><span class="bl"><span class="basis ${k}" style="margin-right:0">${k}</span></span><span class="bt"><i style="width:${totalB ? Math.round((bc[k] / totalB) * 100) : 0}%;${k === 'evidence' ? 'background:linear-gradient(90deg,rgba(79,224,171,.55),#9fe9c9)' : k === 'assumption' ? 'background:linear-gradient(90deg,rgba(255,192,107,.55),#ffe3bd)' : ''}"></i></span><span class="bv">${bc[k]}</span></div>`).join('')}</div><p class="hint" style="margin-top:12px">How the ${totalB} dimension scores are based: <b>evidence</b> = stated in the idea, <b>assumption</b> = untested belief, <b>estimate</b> = model estimate.</p></div></div></div>`;
+        })()}
         <div class="glass chart-card"><h3>Idea pipeline</h3>${
           statusCounts.length
             ? statusCounts.map((c) => `<div class="bar-row"><span class="bl">${esc(c.label)}</span><span class="bt"><i style="width:${Math.round((c.n / statusMax) * 100)}%"></i></span><span class="bv">${c.n}</span></div>`).join('')
@@ -2795,7 +3871,7 @@
         }</div>
         <div class="glass chart-card"><h3>Task progress</h3>${
           tasksTotal
-            ? `<div class="donut-wrap"><div class="donut" style="background:${donut}"><div class="dv">${taskPct}%<small>done</small></div></div><div class="donut-legend"><span><i style="background:#dfe7f2"></i>${tasksDone} completed</span><span><i style="background:rgba(255,255,255,0.18)"></i>${tasksTotal - tasksDone} open</span>${s.projects
+            ? `<div class="donut-wrap"><div class="donut" style="background:${donut}"><div class="dv">${taskPct}%<small>done</small></div></div><div class="donut-legend"><span><i style="background:#7be2ff"></i>${tasksDone} completed</span><span><i style="background:rgba(140,178,232,0.22)"></i>${tasksTotal - tasksDone} open</span>${s.projects
                 .slice(0, 5)
                 .map((p) => {
                   const t = s.tasks.filter((x) => x.projectId === p.id);
@@ -3154,6 +4230,8 @@
       { group: 'Actions', icon: 'plus', title: 'New project', sub: 'Plan work with tasks', run: () => projectForm(() => renderShell()) },
       { group: 'Actions', icon: 'plus', title: 'Add note', sub: 'Save knowledge for the Brain', run: () => noteForm(() => renderShell()) },
       { group: 'Actions', icon: 'brain', title: 'Open Central Brain', sub: 'Chat with your workspace', run: () => go('brain') },
+      { group: 'Actions', icon: 'orbit', title: 'Open Idea Universe', sub: '3D map of ideas, projects and notes', run: () => { ideasView = 'universe'; go('ideas'); } },
+      { group: 'Actions', icon: 'spark', title: 'Open AI Activity', sub: 'See what AI did in this workspace', run: () => go('activity') },
       { group: 'Actions', icon: 'pulse', title: 'Open Analytics', sub: 'See real workspace numbers', run: () => go('analytics') },
       { group: 'Actions', icon: 'chart', title: 'Open Simulator', sub: 'Run a business scenario', run: () => go('simulator') },
       { group: 'Actions', icon: 'gear', title: 'Open Settings', sub: 'AI Auto-Pilot and data', run: () => go('settings') },
@@ -3323,7 +4401,7 @@
             <button class="btn btn-danger" id="reset-btn">${svgIcon('trash', 14)} Reset all local data</button>
           </div>
           <div class="section-title">About this edition</div>
-          <div class="glass card"><p class="hint">This is the static local edition of AVEL BRAIN. It runs fully in your browser on GitHub Pages with no server and no database. Ideas, projects, tasks, notes, chat and simulations are real and stored in localStorage. AI answers come from AI Auto-Pilot: your own key when you add one, with free AI as the automatic fallback. Free AI is a shared public service and receives your prompts when it is used. Cloud sync, multi-user roles, PDF/Word uploads, email and background agents are not part of this static edition; the full self-hosted version in the GitHub repository adds them.</p></div>
+          <div class="glass card"><p class="hint">This is the static local edition of AVEL BRAIN: a 2030-styled AI business workspace in your browser with a Command Center, a voxel Dreaming Brain, the Idea Universe, AI Activity and a knowledge map. It runs fully on GitHub Pages with no server and no database. Ideas, projects, tasks, notes, chat and simulations are real and stored in localStorage. AI answers come from AI Auto-Pilot: your own key when you add one, with free AI as the automatic fallback. Free AI is a shared public service and receives your prompts when it is used. There are no background agents: every AI action starts from your click. Cloud sync, multi-user roles, PDF/Word uploads and email are not part of this static edition; the full self-hosted version in the GitHub repository adds them.</p></div>
         </div>
       </div>`;
 
@@ -3478,6 +4556,10 @@
           chatBusy = false;
           state = defaultState();
           ideasQuery = '';
+          ideasCat = '';
+          ideasStatus = '';
+          ideasView = 'universe';
+          kgOpen = true;
           notesQuery = '';
           simInputs = { ...SIM_DEFAULTS, ideaId: '' };
           simResult = null;
