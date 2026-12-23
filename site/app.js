@@ -14,6 +14,16 @@
     ['building', 'Building'],
     ['parked', 'Parked'],
   ];
+  const FINANCE_KINDS = [
+    ['revenue', 'Revenue'],
+    ['expense', 'Expense'],
+  ];
+  const DECISION_STATUSES = [
+    ['open', 'Open'],
+    ['decided', 'Decided'],
+    ['rejected', 'Rejected'],
+  ];
+  const DECISION_TONE = { open: 'amber', decided: 'green', rejected: 'rose' };
   const MAX_NOTE_CHARS = 120000;
   const MAX_NOTE_FILES = 20;
   const STUDIO_KINDS = [
@@ -55,6 +65,23 @@
       : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
   const now = () => new Date().toISOString();
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  function ymd(d) {
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+  function cleanDay(v, fallbackIso) {
+    const s = String(v || '').slice(0, 10);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (m) {
+      const y = Number(m[1]);
+      const mo = Number(m[2]);
+      const day = Number(m[3]);
+      const d = new Date(y, mo - 1, day);
+      if (y >= 1900 && y <= 2999 && d.getFullYear() === y && d.getMonth() === mo - 1 && d.getDate() === day) return s;
+    }
+    const f = fallbackIso ? new Date(fallbackIso) : new Date();
+    return ymd(isNaN(f.getTime()) ? new Date() : f);
+  }
 
   const ICONS = {
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>',
@@ -69,6 +96,7 @@
     trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/>',
     send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    wallet: '<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v10a2 2 0 0 0 2 2h14V9H5a2 2 0 0 1-2-2Z"/><circle cx="16" cy="14" r="1.2"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     spark: '<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/>',
     download: '<path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v3h16v-3"/>',
@@ -94,6 +122,10 @@
   function statusLabel(v) {
     const f = IDEA_STATUSES.find(([k]) => k === v);
     return f ? f[1] : 'Seed';
+  }
+  function decisionStatusLabel(v) {
+    const f = DECISION_STATUSES.find(([k]) => k === v);
+    return f ? f[1] : 'Open';
   }
   async function copyText(text) {
     try {
@@ -142,6 +174,8 @@
       projects: [],
       tasks: [],
       notes: [],
+      finance: [],
+      decisions: [],
       simulations: [],
       activity: [],
       chat: [],
@@ -255,6 +289,38 @@
       createdAt: txt(raw.createdAt, 40) || now(),
       updatedAt: txt(raw.updatedAt, 40) || txt(raw.createdAt, 40) || now(),
     }));
+    const finance = indexed(parsed.finance, 2000).list
+      .map(({ raw, id }) => ({
+        id,
+        kind: raw.kind === 'expense' ? 'expense' : raw.kind === 'revenue' ? 'revenue' : '',
+        label: txt(raw.label, 120).trim(),
+        amount: Math.round(clamp(numOr(raw.amount, 0), 0, 1e12) * 100) / 100,
+        category: txt(raw.category, 60).trim(),
+        date: cleanDay(raw.date, raw.createdAt),
+        projectId: ref(projectSrc.map, raw.projectId),
+        note: txt(raw.note, 400),
+        createdAt: txt(raw.createdAt, 40) || now(),
+        updatedAt: txt(raw.updatedAt, 40) || txt(raw.createdAt, 40) || now(),
+      }))
+      .filter((t) => t.kind && t.amount > 0)
+      .map((t) => ({ ...t, label: t.label || (t.kind === 'revenue' ? 'Revenue' : 'Expense') }));
+    const decisions = indexed(parsed.decisions, 1000).list.map(({ raw, id }) => {
+      const choice = txt(raw.choice, 2000).trim();
+      let status = DECISION_STATUSES.some(([k]) => k === raw.status) ? raw.status : 'open';
+      if (status !== 'open' && !choice) status = 'open';
+      return {
+        id,
+        title: txt(raw.title, 160).trim() || 'Untitled decision',
+        status,
+        context: txt(raw.context, 2000),
+        choice,
+        date: cleanDay(raw.date, raw.createdAt),
+        projectId: ref(projectSrc.map, raw.projectId),
+        ideaId: ref(ideaSrc.map, raw.ideaId),
+        createdAt: txt(raw.createdAt, 40) || now(),
+        updatedAt: txt(raw.updatedAt, 40) || txt(raw.createdAt, 40) || now(),
+      };
+    });
     const simRow = (r) => r && typeof r === 'object' && ['month', 'customers', 'revenue', 'costs', 'profit', 'cash'].every((k) => Number.isFinite(Number(r[k])));
     const simTotals = (t) => t && typeof t === 'object' && ['customers', 'revenue', 'profit', 'cash'].every((k) => Number.isFinite(Number(t[k])));
     const simScenario = (s) => s && typeof s === 'object' && Array.isArray(s.rows) && s.rows.length > 0 && s.rows.length <= 60 && s.rows.every(simRow) && simTotals(s.totals);
@@ -347,7 +413,7 @@
     };
     const br = parsed.briefing && typeof parsed.briefing === 'object' && !Array.isArray(parsed.briefing) ? parsed.briefing : null;
     const briefing = br && typeof br.text === 'string' && br.text.trim() ? { text: txt(br.text, 4000), model: txt(br.model, 200), at: txt(br.at, 40), sig: txt(br.sig, 120) } : null;
-    return { version: 1, workspace, settings, ideas, projects, tasks, notes, simulations, activity, chat, briefing, usage };
+    return { version: 1, workspace, settings, ideas, projects, tasks, notes, finance, decisions, simulations, activity, chat, briefing, usage };
   }
   function loadState() {
     try {
@@ -400,6 +466,22 @@
       }).format(v);
     } catch {
       return Math.round(v).toLocaleString() + ' ' + (state.workspace.currency || '');
+    }
+  }
+  function money2(n) {
+    const v = Number.isFinite(Number(n)) ? Number(n) : 0;
+    try {
+      return new Intl.NumberFormat(locale(), { style: 'currency', currency: state.workspace.currency || 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+    } catch {
+      return Math.round(v * 100) / 100 + ' ' + (state.workspace.currency || '');
+    }
+  }
+  function moneyCompact(n) {
+    const v = Number.isFinite(Number(n)) ? Number(n) : 0;
+    try {
+      return new Intl.NumberFormat(locale(), { style: 'currency', currency: state.workspace.currency || 'USD', notation: 'compact', maximumFractionDigits: 1 }).format(v);
+    } catch {
+      return money(v);
     }
   }
   function num(n) {
@@ -1395,7 +1477,7 @@
   /* ───────────────────────────── shell & router ───────────────────────────── */
 
   const NAV_GROUPS = [
-    ['Overview', [['', 'Command Center', 'home'], ['brain', 'Central Brain', 'brain']]],
+    ['Overview', [['', 'Command Center', 'home'], ['business', 'Business', 'wallet'], ['brain', 'Central Brain', 'brain']]],
     ['Intelligence', [['ideas', 'Ideas', 'bulb'], ['projects', 'Projects', 'folder'], ['knowledge', 'Knowledge', 'book']]],
     ['Systems', [['activity', 'AI Activity', 'orbit'], ['analytics', 'Analytics', 'pulse'], ['simulator', 'Simulator', 'chart']]],
     ['Workspace', [['settings', 'Settings', 'gear']]],
@@ -1403,6 +1485,7 @@
   const NAV = NAV_GROUPS.reduce((all, [, items]) => all.concat(items), []);
   const VIEW_TITLES = {
     '': 'Command Center',
+    business: 'Business',
     brain: 'Central Brain',
     ideas: 'Ideas',
     projects: 'Projects',
@@ -1453,6 +1536,7 @@
     const main = $('#main');
     const views = {
       '': viewDashboard,
+      business: viewBusiness,
       brain: viewBrain,
       ideas: viewIdeas,
       projects: viewProjects,
@@ -1549,10 +1633,12 @@
     for (const p of s.projects) times.push(p.createdAt || '');
     for (const t of s.tasks) times.push(t.createdAt || '');
     for (const n of s.notes) times.push(n.updatedAt || n.createdAt || '');
+    for (const f of s.finance || []) times.push(f.updatedAt || f.createdAt || '');
+    for (const d of s.decisions || []) times.push(d.updatedAt || d.createdAt || '');
     for (const sim of s.simulations) times.push(sim.at || '');
     const latest = times.sort().pop() || '';
     const analyzed = s.ideas.filter((i) => i.analysis).length;
-    return [s.ideas.length, analyzed, s.projects.length, s.tasks.filter((t) => t.done).length, s.tasks.length, s.notes.length, s.simulations.length, s.chat.length, latest].join('|').slice(0, 118);
+    return [s.ideas.length, analyzed, s.projects.length, s.tasks.filter((t) => t.done).length, s.tasks.length, s.notes.length, (s.finance || []).length, (s.decisions || []).length, s.simulations.length, s.chat.length, latest].join('|').slice(0, 118);
   }
   const DIM_ORDER = ['market_opportunity', 'competition', 'differentiation', 'demand', 'profitability', 'scalability', 'capital_requirements', 'execution_complexity', 'risks'];
   const DIM_SHORT = { market_opportunity: 'Market', competition: 'Compete', differentiation: 'Moat', demand: 'Demand', profitability: 'Profit', scalability: 'Scale', capital_requirements: 'Capital', execution_complexity: 'Execution', risks: 'Risk' };
@@ -1632,6 +1718,90 @@
     }
     return linked;
   }
+  function financeSummary() {
+    const list = Array.isArray(state.finance) ? state.finance : [];
+    const curMonth = ymd(new Date()).slice(0, 7);
+    let revenue = 0;
+    let expenses = 0;
+    let mRevenue = 0;
+    let mExpenses = 0;
+    const revMap = {};
+    const expMap = {};
+    const months = [];
+    const base = new Date();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      months.push({ key, label: d.toLocaleDateString(locale(), { month: 'short' }), revenue: 0, expenses: 0, profit: 0 });
+    }
+    const monthIdx = new Map(months.map((m, i) => [m.key, i]));
+    for (const t of list) {
+      const amt = Math.max(0, Number(t.amount) || 0);
+      const isExp = t.kind === 'expense';
+      const cat = t.category || 'Uncategorized';
+      if (isExp) {
+        expenses += amt;
+        expMap[cat] = (expMap[cat] || 0) + amt;
+      } else {
+        revenue += amt;
+        revMap[cat] = (revMap[cat] || 0) + amt;
+      }
+      const mk = String(t.date || '').slice(0, 7);
+      if (mk === curMonth) {
+        if (isExp) mExpenses += amt;
+        else mRevenue += amt;
+      }
+      if (monthIdx.has(mk)) {
+        const row = months[monthIdx.get(mk)];
+        if (isExp) row.expenses += amt;
+        else row.revenue += amt;
+      }
+    }
+    for (const m of months) m.profit = m.revenue - m.expenses;
+    const top = (map) => Object.entries(map)
+      .map(([name, total]) => ({ name, total }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 5);
+    const profit = revenue - expenses;
+    return {
+      count: list.length,
+      revenue,
+      expenses,
+      profit,
+      margin: revenue > 0 ? (profit / revenue) * 100 : null,
+      mRevenue,
+      mExpenses,
+      months,
+      monthMax: Math.max(1, ...months.map((m) => Math.max(m.revenue, m.expenses))),
+      revCats: top(revMap),
+      expCats: top(expMap),
+    };
+  }
+  function decisionSummary() {
+    const list = Array.isArray(state.decisions) ? state.decisions : [];
+    const byRecent = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    const open = list.filter((d) => d.status === 'open').sort(byRecent);
+    const decided = list.filter((d) => d.status === 'decided').sort(byRecent);
+    const rejected = list.filter((d) => d.status === 'rejected').sort(byRecent);
+    return { total: list.length, open, decided, rejected, recent: list.slice().sort(byRecent) };
+  }
+  function opportunities(max = 3) {
+    return state.ideas
+      .filter((i) => i.analysis && !['parked', 'building'].includes(i.status || 'seed') && Number(i.analysis.overall_score) >= 5.5)
+      .sort((a, b) => Number(b.analysis.overall_score) - Number(a.analysis.overall_score))
+      .slice(0, max);
+  }
+  function bizChartHtml(fs) {
+    const label = `Monthly revenue, expenses and net profit for the last six months. ${fs.months.map((m) => `${m.label}: revenue ${money(m.revenue)}, expenses ${money(m.expenses)}, net ${money(m.profit)}`).join('. ')}.`;
+    return `<div class="biz-chart" role="img" aria-label="${esc(label)}">${fs.months
+      .map((m) => {
+        const rh = m.revenue ? Math.max(5, Math.round((m.revenue / fs.monthMax) * 100)) : 0;
+        const eh = m.expenses ? Math.max(5, Math.round((m.expenses / fs.monthMax) * 100)) : 0;
+        const empty = !m.revenue && !m.expenses;
+        return `<div class="biz-month" title="${esc(m.label)}: revenue ${esc(money(m.revenue))}, expenses ${esc(money(m.expenses))}, net ${esc(money(m.profit))}"><div class="biz-month-bars"><span class="biz-bar rev" style="height:${rh}%"></span><span class="biz-bar exp" style="height:${eh}%"></span></div><span class="biz-month-label">${esc(m.label)}</span><span class="biz-month-net ${m.profit > 0 ? 'pos' : m.profit < 0 ? 'neg' : ''}">${empty ? '—' : (m.profit > 0 ? '+' : '') + esc(moneyCompact(m.profit))}</span></div>`;
+      })
+      .join('')}</div><div class="biz-legend"><span><i class="rev"></i>Revenue</span><span><i class="exp"></i>Expenses</span><span class="hint">Net shown below each month.</span></div>`;
+  }
   function vizColor(kind) {
     if (window.AvelViz) return window.AvelViz.kindColor(kind);
     return ({ idea: '#8fd6ff', project: '#96a9ff', note: '#67f0d0', concept: '#ffce7a', worker: '#7fb6ff', provider: '#9fe9c9', hub: '#ffffff' })[kind] || '#8fd6ff';
@@ -1642,7 +1812,7 @@
     if (!vizLoad) {
       vizLoad = new Promise((resolve) => {
         const s = document.createElement('script');
-        s.src = 'visuals.js?v=8';
+        s.src = 'visuals.js?v=11';
         s.async = true;
         s.onload = () => resolve(window.AvelViz || null);
         s.onerror = () => {
@@ -1658,6 +1828,8 @@
   function commandState() {
     const s = state;
     const ts = taskSummary();
+    const fs = financeSummary();
+    const ds = decisionSummary();
     const analyzed = s.ideas.filter((i) => i.analysis);
     const scored = analyzed.slice().sort((a, b) => Number(b.analysis.overall_score) - Number(a.analysis.overall_score));
     const pool = connectionPool();
@@ -1677,9 +1849,11 @@
       if (due && pr.open > 0 && due.overdue) alerts.push({ tone: 'rose', text: `${p.name} is ${due.label} with ${pr.open} open task${pr.open === 1 ? '' : 's'}.`, href: '#/projects', cta: 'Open project' });
       else if (due && pr.open > 0 && due.soon) alerts.push({ tone: 'amber', text: `${p.name} is ${due.label.toLowerCase()} with ${pr.open} open task${pr.open === 1 ? '' : 's'}.`, href: '#/projects', cta: 'Open project' });
     }
+    if (fs.count && fs.profit < 0) alerts.push({ tone: 'amber', text: `Expenses are ${money(fs.expenses - fs.revenue)} higher than revenue in your ledger. Net profit: ${money(fs.profit)}.`, href: '#/business', cta: 'Open Business' });
+    if (ds.open.length) alerts.push({ tone: 'amber', text: `${ds.open.length} open decision${ds.open.length === 1 ? '' : 's'}: ${ds.open[0].title}`, href: '#/business', cta: 'Review decisions' });
     const low = analyzed.find((i) => Number(i.analysis.overall_score) < 4);
     if (low) alerts.push({ tone: 'amber', text: `“${low.name}” scored ${low.analysis.overall_score}/10. Review the risks before you build.`, href: '#/ideas', cta: 'Open idea' });
-    if (aiOn && unanalyzed > 0) alerts.push({ tone: '', text: `${unanalyzed} idea${unanalyzed === 1 ? '' : 's'} have no AI analysis yet.`, href: '#/ideas', cta: 'Analyze' });
+    if (aiOn && unanalyzed > 0) alerts.push({ tone: '', text: `${unanalyzed} idea${unanalyzed === 1 ? ' has' : 's have'} no AI analysis yet.`, href: '#/ideas', cta: 'Analyze' });
     if (!alerts.length) alerts.push({ tone: 'green', text: 'No alerts. Your workspace is in order.', href: '', cta: '' });
 
     const priorities = [];
@@ -1703,6 +1877,7 @@
     for (const p of s.projects) {
       if (projectProgress(p).total === 0) addP({ icon: 'target', tone: '', title: `Break down ${p.name}`, text: 'No tasks yet. Add steps, or let Plan with AI propose them.', href: '#/projects' });
     }
+    if (ds.open.length) addP({ icon: 'target', tone: 'amber', title: `Decide: ${ds.open[0].title}`, text: ds.open.length === 1 ? 'One open decision is waiting in the Business log.' : `${ds.open.length} open decisions are waiting in the Business log.`, href: '#/business' });
     if (aiOn && unanalyzed > 0) addP({ icon: 'spark', tone: '', title: `Analyze ${unanalyzed} idea${unanalyzed === 1 ? '' : 's'}`, text: 'A 9-dimension analysis shows strengths, risks and next steps. Each score shows its basis.', href: '#/ideas' });
     const openTasks = s.tasks.filter((t) => !t.done);
     if (openTasks.length) {
@@ -1713,8 +1888,9 @@
     if (!s.ideas.length) addP({ icon: 'bulb', tone: '', title: 'Capture your first idea', text: 'Write one idea in your own words. Then let AI analyze it.', href: '#/ideas' });
     if (!s.projects.length) addP({ icon: 'folder', tone: '', title: 'Start a project', text: 'Turn an idea into tasks you can finish.', href: '#/projects' });
     if (!s.notes.length) addP({ icon: 'book', tone: '', title: 'Add business knowledge', text: 'Save notes. The Brain uses them as context for its answers.', href: '#/knowledge' });
-    if (!priorities.length) addP({ icon: 'brain', tone: '', title: 'Ask the Brain what to focus on', text: 'It reads your ideas, projects and notes to answer with your own context.', href: '#/brain' });
-    return { analyzed, scored, unanalyzed, ts, alerts, priorities, aiOn, hasOwnKey, cooling };
+    if (!fs.count) addP({ icon: 'chart', tone: '', title: 'Log your first revenue or expense', text: 'Real numbers feed performance on the Command Center. Nothing is estimated.', href: '#/business' });
+    if (!priorities.length) addP({ icon: 'brain', tone: '', title: 'Ask the Brain what to focus on', text: 'It reads your ideas, projects, notes, money entries and decisions to answer with your own context.', href: '#/brain' });
+    return { analyzed, scored, unanalyzed, ts, alerts, priorities, aiOn, hasOwnKey, cooling, fs, ds };
   }
 
   function briefingHtml(cs) {
@@ -1723,7 +1899,7 @@
       return `<div class="card-head"><h3>${svgIcon('spark', 17)} Daily briefing</h3><span class="chip">AI off</span></div><div class="briefing-empty">Turn AI on to let the Brain write a short briefing from your workspace: what changed, what needs attention and what to do next. <a href="#/settings" class="link-btn">Open settings</a></div>`;
     }
     if (!b) {
-      return `<div class="card-head"><h3>${svgIcon('spark', 17)} Daily briefing</h3><span class="chip blue">AI generated</span></div><div class="briefing-empty">Let the Brain read your ideas, projects, tasks and notes, then write a short briefing for today: what matters now, the main risks and three next actions. It makes one real AI request and uses only your workspace data.</div><div class="briefing-actions"><button class="btn btn-primary" type="button" id="gen-briefing">${svgIcon('spark', 15)} Generate briefing</button></div>`;
+      return `<div class="card-head"><h3>${svgIcon('spark', 17)} Daily briefing</h3><span class="chip blue">AI generated</span></div><div class="briefing-empty">Let the Brain read your ideas, projects, tasks, notes, money entries and decisions, then write a short briefing for today: what matters now, the main risks and three next actions. It makes one real AI request and uses only your workspace data.</div><div class="briefing-actions"><button class="btn btn-primary" type="button" id="gen-briefing">${svgIcon('spark', 15)} Generate briefing</button></div>`;
     }
     const outdated = b.sig !== workspaceSig();
     return `<div class="card-head"><h3>${svgIcon('spark', 17)} Daily briefing</h3><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="chip blue">AI generated</span>${outdated ? '<span class="chip amber">Workspace changed since this briefing</span>' : ''}</div></div>
@@ -1744,7 +1920,7 @@
         try {
           const res = await aiRequest({
             system: 'You are the chief of staff inside AVEL BRAIN, a private business workspace. Write a short daily briefing for the owner. Use ONLY the workspace data given. Never invent numbers, customers or market facts; call assumptions assumptions. Be concrete and brief. Use plain text with short headings and bullet lists. Maximum about 170 words.',
-            messages: [{ role: 'user', content: `${buildBrainContext()}\n\nWrite the daily briefing for ${new Date().toLocaleDateString(locale(), { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Structure: What matters now · Risks to watch · Next 3 actions.` }],
+            messages: [{ role: 'user', content: `${buildBrainContext()}\n\nWrite the daily briefing for ${new Date().toLocaleDateString(locale(), { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. Structure: What matters now · Risks to watch · Next 3 actions. Mention business performance or open decisions when the data makes them relevant.` }],
             temperature: 0.4,
             maxTokens: 700,
           });
@@ -1809,6 +1985,10 @@
     const s = state;
     const cs = commandState();
     const ts = cs.ts;
+    const fs = cs.fs;
+    const ds = cs.ds;
+    const opps = opportunities(3);
+    const recentDecisions = ds.open.concat(ds.decided, ds.rejected).slice(0, 4);
     const ideaPct = s.ideas.length ? Math.round((cs.analyzed.length / s.ideas.length) * 100) : 0;
     const linkedNotes = notesLinkedCount();
     const notePct = s.notes.length ? Math.round((linkedNotes / s.notes.length) * 100) : 0;
@@ -1843,7 +2023,27 @@
           <aside class="brain-inspector" id="brain-inspect" aria-live="polite"></aside>
         </div>
       </section>
-      <section class="kpi-strip" aria-label="Business overview">
+      <div class="section-title"><span>Business performance</span><a class="section-link" href="#/business">Open Business →</a></div>
+      <section class="kpi-strip biz-kpi" aria-label="Revenue, expenses, net profit and open decisions">
+        <div class="glass metric"><div class="metric-orb rev" aria-hidden="true">${svgIcon('chart', 18)}</div><div class="metric-body"><div class="k">Revenue</div><div class="v">${esc(money(fs.revenue))}</div><div class="s">${fs.count ? `${esc(money(fs.mRevenue))} this month` : 'No entries yet'}</div></div></div>
+        <div class="glass metric"><div class="metric-orb exp" aria-hidden="true">${svgIcon('wallet', 18)}</div><div class="metric-body"><div class="k">Expenses</div><div class="v">${esc(money(fs.expenses))}</div><div class="s">${fs.count ? `${esc(money(fs.mExpenses))} this month` : 'No entries yet'}</div></div></div>
+        <div class="glass metric"><div class="metric-orb profit ${fs.profit < 0 ? 'neg' : ''}" aria-hidden="true">${svgIcon('pulse', 18)}</div><div class="metric-body"><div class="k">Net profit</div><div class="v">${esc(money(fs.profit))}</div><div class="s">${fs.margin != null ? `${fs.margin.toFixed(0)}% margin · all time` : 'Revenue minus expenses'}</div></div></div>
+        <div class="glass metric"><div class="metric-orb dec" aria-hidden="true">${svgIcon('target', 18)}</div><div class="metric-body"><div class="k">Open decisions</div><div class="v">${ds.open.length}</div><div class="s">${ds.total ? `${ds.total} logged · ${ds.decided.length} decided` : 'None logged yet'}</div></div></div>
+      </section>
+      <div class="biz-overview">
+        <section class="glass card">
+          <div class="card-head"><div><h3>Performance by month</h3><div class="hint">Revenue and expenses from your ledger, last 6 months.</div></div><div class="card-tools"><button class="btn btn-sm" type="button" data-add-revenue>${svgIcon('plus', 13)} Revenue</button><button class="btn btn-sm" type="button" data-add-expense>${svgIcon('plus', 13)} Expense</button></div></div>
+          ${fs.count ? bizChartHtml(fs) : `<div class="empty"><strong>No money entries yet.</strong>Add real revenue and expenses. The Command Center then shows performance from your own numbers.<div class="quick-actions" style="justify-content:center;margin-top:12px"><button class="btn btn-sm btn-primary" type="button" data-add-revenue>Add revenue</button><button class="btn btn-sm" type="button" data-add-expense>Add expense</button></div></div>`}
+        </section>
+        <section class="glass card">
+          <div class="card-head"><div><h3>Decisions</h3><div class="hint">${ds.open.length ? `${ds.open.length} open · ${ds.decided.length} decided` : ds.total ? `${ds.total} logged · ${ds.decided.length} decided` : 'A real log of choices and why you made them.'}</div></div><button class="btn btn-sm" type="button" data-add-decision>${svgIcon('plus', 13)} Log decision</button></div>
+          ${recentDecisions.length ? `<div class="biz-dec-list">${recentDecisions.map((d) => {
+            const sub = (d.status === 'open' ? d.context || (d.choice ? `Previous choice: ${d.choice}` : '') : d.choice || d.context) || 'Open decision';
+            return `<button type="button" class="biz-dec-mini" data-go-business><span class="chip ${DECISION_TONE[d.status] || ''}">${esc(decisionStatusLabel(d.status))}</span><span class="biz-dec-mini-main"><strong>${esc(d.title)}</strong><span>${esc(String(sub).replace(/\s+/g, ' ').slice(0, 90))} · ${esc(d.date)}</span></span></button>`;
+          }).join('')}</div><div class="hint" style="margin-top:10px"><a class="link-btn" href="#/business">Open decision log →</a></div>` : `<div class="empty"><strong>No decisions logged yet.</strong>Log real choices with context and reason. Open decisions stay here until you decide.<div style="margin-top:12px"><button class="btn btn-sm btn-primary" type="button" data-add-decision>Log decision</button></div></div>`}
+        </section>
+      </div>
+      <section class="kpi-strip" aria-label="Workspace vitals">
         <div class="glass metric"><div class="ring" style="${ringStyle(ideaPct)}"><b>${ideaPct}%</b></div><div class="metric-body"><div class="k">Ideas</div><div class="v">${s.ideas.length}</div><div class="s">${cs.analyzed.length} analyzed · ${ideaPct}% coverage</div></div></div>
         <div class="glass metric"><div class="ring" style="${ringStyle(ts.pct, '#8fd2ff')}"><b>${ts.total ? ts.pct + '%' : '—'}</b></div><div class="metric-body"><div class="k">Execution</div><div class="v">${ts.total ? ts.pct + '%' : '—'}</div><div class="s">${ts.done}/${ts.total} tasks done · ${ts.open} open</div></div></div>
         <div class="glass metric"><div class="ring" style="${ringStyle(notePct, '#67f0d0')}"><b>${notePct}%</b></div><div class="metric-body"><div class="k">Knowledge</div><div class="v">${s.notes.length}</div><div class="s">${linkedNotes} of ${s.notes.length} notes share words with ideas or projects</div></div></div>
@@ -1860,6 +2060,11 @@
           <div class="glass card">${statusCounts.length ? `<div class="mini-bars">${statusCounts.map((c) => `<div class="mini-bar-row"><span class="bl">${esc(c.label)}</span><span class="bt"><i style="width:${Math.round((c.n / statusMax) * 100)}%"></i></span><span class="bv">${c.n}</span></div>`).join('')}</div>` : `<div class="hint">The idea pipeline appears when you add ideas.</div>`}<div class="hint" style="margin-top:12px">${s.projects.length} project${s.projects.length === 1 ? '' : 's'} · ${ts.open} open task${ts.open === 1 ? '' : 's'} · ${s.notes.length} note${s.notes.length === 1 ? '' : 's'} in memory.</div></div>
         </div>
         <div class="cmd-col">
+          <div class="section-title">Opportunities</div>
+          <div class="glass card" style="margin-bottom:14px">
+            <div class="card-head"><div><h3>Top scored ideas</h3><div class="hint">From real AI analyses. Rule: score 5.5/10 or more, not parked or already building.</div></div><a class="link-btn" href="#/ideas">Ideas →</a></div>
+            ${opps.length ? `<div class="opp-list">${opps.map((i) => { const step = i.analysis.next_steps && i.analysis.next_steps[0]; return `<button type="button" class="opp-item" data-open-idea="${esc(i.id)}"><span class="opp-top"><strong>${esc(i.name)}</strong><span class="im-score">${esc(String(i.analysis.overall_score))}/10</span></span><span class="opp-meta"><span class="chip ${Number(i.analysis.overall_score) >= 7 ? 'cyan' : 'blue'}">${esc(statusLabel(i.status))}</span><span class="chip">${esc(VERDICT_LABELS[i.analysis.verdict] || i.analysis.verdict)}</span></span>${step ? `<span class="opp-next">${esc(step)}</span>` : ''}</button>`; }).join('')}</div><div class="hint" style="margin-top:10px">Open an idea to read the full analysis, the basis for each score and next steps.</div>` : `<div class="empty" style="padding:18px"><strong>No scored opportunities yet.</strong>${cs.analyzed.length ? 'No analyzed idea reaches 5.5/10 outside parked or building ideas yet.' : 'Open an idea and click “Analyze with AI” to create a real score. Nothing is invented.'}</div>`}
+          </div>
           <div class="section-title">Needs attention</div>
           <div class="glass card" style="margin-bottom:14px"><div class="alert-list">${cs.alerts.map((a) => `<div class="alert ${a.tone}"><i></i><span>${esc(a.text)}${a.href ? ' <a href="' + a.href + '">' + esc(a.cta) + ' →</a>' : ''}</span></div>`).join('')}</div></div>
           <div class="section-title">AI activity</div>
@@ -1867,7 +2072,7 @@
           <div class="section-title">Recent knowledge</div>
           <div class="glass card" style="margin-bottom:14px">${recentNotes.length ? recentNotes.map((n) => `<button type="button" class="insp-link" data-open-note="${esc(n.id)}" style="margin-bottom:7px"><span style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${esc(n.title)}</span><span>${esc(relTime(n.updatedAt || n.createdAt))}</span></button>`).join('') : `<div class="hint">No notes yet. Save customer notes, market facts or decisions so the Brain can use them as context. <a href="#/knowledge" class="link-btn">Add note →</a></div>`}</div>
           <div class="section-title">Quick actions</div>
-          <div class="glass card"><div class="quick-actions"><a class="btn btn-sm" href="#/ideas">${svgIcon('plus', 14)} New idea</a><a class="btn btn-sm" href="#/projects">${svgIcon('folder', 14)} Projects</a><a class="btn btn-sm" href="#/knowledge">${svgIcon('book', 14)} Add note</a><a class="btn btn-sm" href="#/analytics">${svgIcon('pulse', 14)} Analytics</a></div><p class="tip-line">Tip: press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> to search ideas, projects, notes and actions from anywhere.</p><p class="tip-line">Scope: this local edition stores ideas, projects, tasks, notes, AI analyses and chat. It does not track revenue, expenses, live market research or formal decisions. Use the Simulator for financial scenarios and keep decisions as notes.</p></div>
+          <div class="glass card"><div class="quick-actions"><a class="btn btn-sm" href="#/ideas">${svgIcon('plus', 14)} New idea</a><a class="btn btn-sm" href="#/business">${svgIcon('wallet', 14)} Business</a><a class="btn btn-sm" href="#/projects">${svgIcon('folder', 14)} Projects</a><a class="btn btn-sm" href="#/knowledge">${svgIcon('book', 14)} Add note</a><a class="btn btn-sm" href="#/analytics">${svgIcon('pulse', 14)} Analytics</a></div><p class="tip-line">Tip: press <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> to search ideas, projects, notes, money entries and decisions from anywhere.</p><p class="tip-line">Revenue, expenses and decisions are stored in this browser and used by the Brain and daily briefing. The Simulator is for what-if scenarios.</p></div>
         </div>
       </div>`;
 
@@ -1955,6 +2160,22 @@
       const on = e.target.closest('[data-open-note]');
       if (on) {
         noteReader(on.dataset.openNote, () => renderShell());
+        return;
+      }
+      if (e.target.closest('[data-add-revenue]')) {
+        financeForm('revenue', null, () => renderShell());
+        return;
+      }
+      if (e.target.closest('[data-add-expense]')) {
+        financeForm('expense', null, () => renderShell());
+        return;
+      }
+      if (e.target.closest('[data-add-decision]')) {
+        decisionForm(null, () => renderShell());
+        return;
+      }
+      if (e.target.closest('[data-go-business]')) {
+        go('business');
         return;
       }
       if (e.target.closest('[data-go-projects]')) go('projects');
@@ -3481,8 +3702,33 @@
       return `- ${p.name}: ${t.filter((x) => x.done).length}/${t.length} tasks done${open.length ? '; open: ' + open.join('; ') : ''}`;
     });
     const notes = s.notes.slice(0, 6).map((n) => `- ${n.title}: ${String(n.content || '').replace(/\s+/g, ' ').slice(0, 300)}`);
+    const fs = financeSummary();
+    const ds = decisionSummary();
+    const finLines = [];
+    if (fs.count) {
+      finLines.push(`All-time totals in ${s.workspace.currency}: revenue ${money2(fs.revenue)}, expenses ${money2(fs.expenses)}, net profit ${money2(fs.profit)}${fs.margin != null ? ` (margin ${fs.margin.toFixed(1)}%)` : ''}. This month: revenue ${money2(fs.mRevenue)}, expenses ${money2(fs.mExpenses)}.`);
+      if (fs.revCats.length) finLines.push('Revenue by category: ' + fs.revCats.map((c) => `${c.name} ${money2(c.total)}`).join('; ') + '.');
+      if (fs.expCats.length) finLines.push('Expenses by category: ' + fs.expCats.map((c) => `${c.name} ${money2(c.total)}`).join('; ') + '.');
+      const rows = s.finance
+        .slice()
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+        .slice(0, 8)
+        .map((t) => `- ${t.date} ${t.kind === 'expense' ? 'Expense' : 'Revenue'} ${money2(t.amount)}: ${t.label}${t.category ? ` [${t.category}]` : ''}${t.projectId ? ` (project: ${(s.projects.find((p) => p.id === t.projectId) || {}).name || 'linked'})` : ''}`);
+      if (rows.length) finLines.push('Recent entries:\n' + rows.join('\n'));
+    }
+    const financeBlock = `FINANCES (${fs.count} entries entered by the owner in ${s.workspace.currency}):\n${finLines.join('\n') || '(no entries yet)'}`;
+    const decAll = ds.open.concat(ds.decided, ds.rejected);
+    const decRows = decAll.slice(0, 12).map((d) => {
+      const choice = String(d.choice || '').replace(/\s+/g, ' ').slice(0, 200);
+      const why = choice ? (d.status === 'open' ? ` | previous choice (reopened): ${choice}` : d.status === 'rejected' ? `: reason ${choice}` : `: ${choice}`) : '';
+      return `- [${decisionStatusLabel(d.status)}] ${d.title} (${d.date})${why}${d.context ? ' | context: ' + String(d.context).replace(/\s+/g, ' ').slice(0, 140) : ''}`;
+    });
+    const decMore = decAll.length - decRows.length;
+    const decisionBlock = `DECISIONS (${ds.total}; ${ds.open.length} open, ${ds.decided.length} decided, ${ds.rejected.length} rejected):\n${decRows.join('\n') || '(none)'}${decMore > 0 ? `\n(+${decMore} more not shown)` : ''}`;
     return [
       `Workspace: "${s.workspace.name}" (owner: ${s.workspace.owner || 'unknown'}; currency: ${s.workspace.currency}; language: ${s.workspace.language === 'nb' ? 'Norwegian' : 'English'}). Today: ${new Date().toISOString().slice(0, 10)}.`,
+      financeBlock,
+      decisionBlock,
       `IDEAS (${s.ideas.length}):\n${ideas.join('\n') || '(none)'}`,
       `PROJECTS (${s.projects.length}):\n${projects.join('\n') || '(none)'}`,
       `NOTES (${s.notes.length}):\n${notes.join('\n') || '(none)'}`,
@@ -3490,10 +3736,10 @@
   }
   function viewBrain(main) {
     const configured = aiConfigured();
-    const prompts = ['What should I focus on today?', 'Review my ideas and pick the strongest one', 'What are my open tasks?'];
-    main.innerHTML = `<div class="page-head"><div><h1>Central Brain</h1><p>Ask questions about your workspace. Answers use the ideas, projects and notes saved here.</p></div><div class="page-actions"><button class="btn btn-sm" id="clear-chat">Clear chat</button></div></div>
+    const prompts = ['What should I focus on today?', 'Review my ideas and pick the strongest one', 'How did revenue and expenses develop?', 'Which decisions are still open?'];
+    main.innerHTML = `<div class="page-head"><div><h1>Central Brain</h1><p>Ask questions about your workspace. Answers use the ideas, projects, notes, money entries and decisions saved here.</p></div><div class="page-actions"><button class="btn btn-sm" id="clear-chat">Clear chat</button></div></div>
       <div class="glass chat-wrap">
-        <div class="chat-top"><span class="chip cyan" id="chat-ai-chip">${svgIcon('spark', 13)} ${esc(configured ? aiStatusLabel() : 'No AI connection')}</span><span class="hint">${state.settings.auto !== false ? 'Auto-switch on · ' : ''}Context: ${state.ideas.length} ideas · ${state.projects.length} projects · ${state.notes.length} notes</span></div>
+        <div class="chat-top"><span class="chip cyan" id="chat-ai-chip">${svgIcon('spark', 13)} ${esc(configured ? aiStatusLabel() : 'No AI connection')}</span><span class="hint">${state.settings.auto !== false ? 'Auto-switch on · ' : ''}Context: ${state.ideas.length} ideas · ${state.projects.length} projects · ${state.notes.length} notes · ${state.finance.length} money entries · ${state.decisions.length} decisions</span></div>
         <div class="chat-log" id="chat-log"></div>
         ${
           configured
@@ -3505,7 +3751,7 @@
     const log = $('#chat-log', main);
     const drawChat = () => {
       if (!state.chat.length) {
-        log.innerHTML = `<div class="empty" style="margin:auto 0"><strong>Ask your Business Brain anything.</strong>${configured ? 'It answers with the ideas, projects and notes saved in this browser.' : 'Turn AI on in Settings first.'}</div>`;
+        log.innerHTML = `<div class="empty" style="margin:auto 0"><strong>Ask your Business Brain anything.</strong>${configured ? 'It answers with the ideas, projects, notes, money entries and decisions saved in this browser.' : 'Turn AI on in Settings first.'}</div>`;
         return;
       }
       log.innerHTML = state.chat
@@ -3677,7 +3923,7 @@
       { key: 'studio', name: 'Idea Studio', role: 'Writes improvements, alternatives, critiques and business models for an idea.', actions: ['idea.studio'], icon: 'wand', ai: true },
       { key: 'planner', name: 'Project Planner', role: 'Proposes a short task list for a project. You choose which tasks to add.', actions: ['project.planned'], icon: 'folder', ai: true },
       { key: 'pilot', name: 'AI Auto-Pilot', role: 'Routes every AI call: your main key first, backup keys next, free AI last.', actions: ['ai.failover', 'ai.recovered', 'ai.error', 'ai.connected', 'ai.auto'], icon: 'spark', ai: true },
-      { key: 'memory', name: 'Knowledge Memory', role: 'Stores notes in this browser and gives them to the Brain as context.', actions: ['note.created', 'note.updated', 'note.deleted'], icon: 'book', ai: false },
+      { key: 'memory', name: 'Knowledge Memory', role: 'Stores notes, revenue, expenses and decisions in this browser and gives them to the Brain as context.', actions: ['note.created', 'note.updated', 'note.deleted', 'finance.added', 'finance.updated', 'finance.deleted', 'decision.created', 'decision.updated', 'decision.deleted'], icon: 'book', ai: false },
       { key: 'simulator', name: 'Simulator', role: 'Deterministic subscription model. It never calls AI and never invents data.', actions: ['simulation.saved', 'simulation.deleted'], icon: 'chart', ai: false },
     ];
   }
@@ -4213,6 +4459,304 @@
     drawSaved();
   }
 
+  /* ───────────────────────────── business ───────────────────────────── */
+
+  function financeForm(kind, id, done) {
+    const existing = id ? state.finance.find((t) => t.id === id) : null;
+    if (id && !existing) {
+      toast('This entry no longer exists.');
+      return;
+    }
+    const k = existing ? existing.kind : kind === 'expense' ? 'expense' : 'revenue';
+    const projects = state.projects.map((p) => `<option value="${esc(p.id)}" ${existing && existing.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    const cats = k === 'expense' ? ['Software', 'Contractors', 'Marketing', 'Hosting', 'Office', 'Travel'] : ['Client work', 'Subscriptions', 'Consulting', 'Product sales', 'Retainer'];
+    openModal(
+      `<div class="modal-head"><h3>${existing ? 'Edit' : 'Add'} ${k === 'revenue' ? 'revenue' : 'expense'}</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
+      <form id="finance-form">
+        <div class="form-row">
+          <label class="field"><span class="lbl">Type</span><select class="input" name="kind">${FINANCE_KINDS.map(([val, label]) => `<option value="${val}" ${k === val ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+          <label class="field"><span class="lbl">Amount (${esc(state.workspace.currency)}) *</span><input class="input" name="amount" type="number" required min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" value="${existing ? esc(String(existing.amount)) : ''}"></label>
+        </div>
+        <label class="field"><span class="lbl">Label *</span><input class="input" name="label" required maxlength="120" value="${existing ? esc(existing.label) : ''}" placeholder="${k === 'expense' ? 'e.g. Cloud hosting for client app' : 'e.g. Onboarding pilot invoice'}"></label>
+        <div class="form-row">
+          <label class="field"><span class="lbl">Category</span><input class="input" name="category" maxlength="60" list="fin-cats" value="${existing ? esc(existing.category) : ''}" placeholder="Pick or type"><datalist id="fin-cats">${cats.map((c) => `<option value="${esc(c)}"></option>`).join('')}</datalist></label>
+          <label class="field"><span class="lbl">Date *</span><input class="input" name="date" type="date" required value="${existing ? esc(existing.date) : ymd(new Date())}"></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span class="lbl">Linked project (optional)</span><select class="input" name="projectId"><option value="">None</option>${projects}</select></label>
+          <label class="field"><span class="lbl">Note (optional)</span><input class="input" name="note" maxlength="400" value="${existing ? esc(existing.note) : ''}" placeholder="Invoice number, source or context"></label>
+        </div>
+        <div class="hint" style="margin-bottom:10px">Enter real amounts yourself in ${esc(state.workspace.currency)}. Nothing is fetched from a bank or estimated.</div>
+        <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-primary" type="submit">${existing ? 'Save changes' : 'Add entry'}</button></div>
+      </form>`
+    );
+    const form = $('#finance-form', $('#modal-root'));
+    if (!form) return;
+    form.querySelector('input[name="amount"]').focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const label = String(fd.get('label') || '').trim();
+      if (!label) return;
+      const rawAmount = Number(String(fd.get('amount') || '').replace(',', '.'));
+      if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+        toast('Enter an amount above 0.');
+        return;
+      }
+      if (rawAmount > 1e12) {
+        toast('Enter an amount of 1 trillion or less.');
+        return;
+      }
+      const amount = Math.round(rawAmount * 100) / 100;
+      const kindVal = fd.get('kind') === 'expense' ? 'expense' : 'revenue';
+      const data = {
+        kind: kindVal,
+        label,
+        amount,
+        category: String(fd.get('category') || '').trim().slice(0, 60),
+        date: cleanDay(fd.get('date')),
+        projectId: String(fd.get('projectId') || ''),
+        note: String(fd.get('note') || '').trim().slice(0, 400),
+      };
+      if (data.projectId && !state.projects.some((p) => p.id === data.projectId)) data.projectId = '';
+      const cur = existing ? state.finance.find((t) => t.id === id) : null;
+      if (existing && !cur) {
+        toast('This entry no longer exists.');
+        return;
+      }
+      const snap = JSON.stringify(state);
+      if (cur) {
+        Object.assign(cur, data, { updatedAt: now() });
+        logActivity('finance.updated', `${kindVal === 'expense' ? 'Expense' : 'Revenue'} updated: ${label} (${money2(amount)})`, cur.projectId);
+      } else {
+        const created = { id: uid(), ...data, createdAt: now(), updatedAt: now() };
+        state.finance.unshift(created);
+        logActivity('finance.added', `${kindVal === 'expense' ? 'Expense' : 'Revenue'} added: ${label} (${money2(amount)})`, created.projectId);
+      }
+      if (!save(snap)) return;
+      closeModal();
+      toast(existing ? 'Entry saved' : 'Entry added');
+      done();
+    });
+  }
+
+  function decisionForm(id, done, presetStatus) {
+    const existing = id ? state.decisions.find((d) => d.id === id) : null;
+    if (id && !existing) {
+      toast('This decision no longer exists.');
+      return;
+    }
+    const presetOk = DECISION_STATUSES.some(([k]) => k === presetStatus) ? presetStatus : '';
+    const curStatus = existing ? presetOk || existing.status : presetOk || 'open';
+    const projects = state.projects.map((p) => `<option value="${esc(p.id)}" ${existing && existing.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    const ideas = state.ideas.map((i) => `<option value="${esc(i.id)}" ${existing && existing.ideaId === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('');
+    openModal(
+      `<div class="modal-head"><h3>${existing ? 'Edit decision' : 'Log decision'}</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
+      <form id="decision-form">
+        <label class="field"><span class="lbl">Decision title *</span><input class="input" name="title" required maxlength="160" value="${existing ? esc(existing.title) : ''}" placeholder="e.g. Focus the pilot on onboarding"></label>
+        <div class="form-row">
+          <label class="field"><span class="lbl">Status</span><select class="input" name="status">${DECISION_STATUSES.map(([k, label]) => `<option value="${k}" ${curStatus === k ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+          <label class="field"><span class="lbl">Date *</span><input class="input" name="date" type="date" required value="${existing ? esc(existing.date) : ymd(new Date())}"></label>
+        </div>
+        <label class="field"><span class="lbl">Context</span><textarea class="input" name="context" maxlength="2000" placeholder="What is the situation? Which options did you weigh?">${existing ? esc(existing.context) : ''}</textarea></label>
+        <label class="field"><span class="lbl">Decision or reason</span><textarea class="input" name="choice" maxlength="2000" placeholder="What did you decide? For a rejected option, write why.">${existing ? esc(existing.choice) : ''}</textarea></label>
+        <div class="form-row">
+          <label class="field"><span class="lbl">Linked project (optional)</span><select class="input" name="projectId"><option value="">None</option>${projects}</select></label>
+          <label class="field"><span class="lbl">Linked idea (optional)</span><select class="input" name="ideaId"><option value="">None</option>${ideas}</select></label>
+        </div>
+        <div class="hint" style="margin-bottom:10px">Open decisions can wait. Decided and rejected decisions need a written choice or reason. A reopened decision keeps its earlier text as the previous choice.</div>
+        <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-primary" type="submit">${existing ? 'Save changes' : 'Log decision'}</button></div>
+      </form>`
+    );
+    const form = $('#decision-form', $('#modal-root'));
+    if (!form) return;
+    form.querySelector('input[name="title"]').focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const title = String(fd.get('title') || '').trim();
+      if (!title) return;
+      const status = DECISION_STATUSES.some(([k]) => k === fd.get('status')) ? fd.get('status') : 'open';
+      const choice = String(fd.get('choice') || '').trim().slice(0, 2000);
+      if (status !== 'open' && !choice) {
+        const ta = form.querySelector('textarea[name="choice"]');
+        toast('Write the decision or reason, or keep the status as Open.');
+        if (ta) ta.focus();
+        return;
+      }
+      const data = {
+        title,
+        status,
+        context: String(fd.get('context') || '').trim().slice(0, 2000),
+        choice,
+        date: cleanDay(fd.get('date')),
+        projectId: String(fd.get('projectId') || ''),
+        ideaId: String(fd.get('ideaId') || ''),
+      };
+      if (data.projectId && !state.projects.some((p) => p.id === data.projectId)) data.projectId = '';
+      if (data.ideaId && !state.ideas.some((i) => i.id === data.ideaId)) data.ideaId = '';
+      const cur = existing ? state.decisions.find((d) => d.id === id) : null;
+      if (existing && !cur) {
+        toast('This decision no longer exists.');
+        return;
+      }
+      const snap = JSON.stringify(state);
+      if (cur) {
+        Object.assign(cur, data, { updatedAt: now() });
+        logActivity('decision.updated', `Decision updated: ${title} (${decisionStatusLabel(status)})`, cur.ideaId || cur.projectId);
+      } else {
+        const created = { id: uid(), ...data, createdAt: now(), updatedAt: now() };
+        state.decisions.unshift(created);
+        logActivity('decision.created', `Decision logged (${decisionStatusLabel(status)}): ${title}`, created.ideaId || created.projectId);
+      }
+      if (!save(snap)) return;
+      closeModal();
+      toast(existing ? 'Decision saved' : 'Decision logged');
+      done();
+    });
+  }
+
+  function viewBusiness(main) {
+    let finFilter = 'all';
+    let decFilter = 'all';
+    const cur = state.workspace.currency || 'USD';
+    main.innerHTML = `<header class="page-head biz-head"><div><span class="eyebrow">Business · Local ledger</span><h1>Revenue, expenses & decisions</h1><p>Real numbers and choices you enter yourself. They stay in this browser and feed the Command Center, the Brain and the daily briefing. Amounts use ${esc(cur)}. Change the currency in Settings.</p></div><div class="page-actions"><button class="btn btn-primary" type="button" id="biz-add-revenue">${svgIcon('plus', 15)} Add revenue</button><button class="btn" type="button" id="biz-add-expense">${svgIcon('plus', 15)} Add expense</button><button class="btn" type="button" id="biz-add-decision">${svgIcon('target', 15)} Log decision</button></div></header><div id="biz-body"></div>`;
+    const body = $('#biz-body', main);
+    const draw = () => {
+      const fs = financeSummary();
+      const ds = decisionSummary();
+      const byDate = (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      const ledger = state.finance.slice().sort(byDate).filter((t) => finFilter === 'all' || t.kind === finFilter);
+      const decSorted = (list) => list.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      const decList = decFilter === 'all' ? ds.recent : decSorted(state.decisions.filter((d) => d.status === decFilter));
+      const projName = (pid) => (state.projects.find((p) => p.id === pid) || {}).name || '';
+      const ideaName = (iid) => (state.ideas.find((i) => i.id === iid) || {}).name || '';
+      const catBlock = (title, rows, total, cls) => `<div class="biz-cat-col"><span class="insp-kicker">${esc(title)}</span>${rows.length ? `<div class="biz-cats">${rows.map((c) => `<div class="biz-cat"><div class="biz-cat-top"><span>${esc(c.name)}</span><b>${esc(money(c.total))}</b></div><div class="biz-cat-bar"><i class="${cls}" style="width:${total > 0 ? Math.max(3, Math.round((c.total / total) * 100)) : 0}%"></i></div></div>`).join('')}</div>` : `<div class="hint" style="margin-top:7px">No ${cls === 'rev' ? 'revenue' : 'expense'} categories yet.</div>`}</div>`;
+      body.innerHTML = `
+        <section class="kpi-strip" aria-label="Money summary">
+          <div class="glass metric"><div class="metric-orb rev" aria-hidden="true">${svgIcon('chart', 18)}</div><div class="metric-body"><div class="k">Revenue</div><div class="v">${esc(money(fs.revenue))}</div><div class="s">${esc(money(fs.mRevenue))} this month</div></div></div>
+          <div class="glass metric"><div class="metric-orb exp" aria-hidden="true">${svgIcon('wallet', 18)}</div><div class="metric-body"><div class="k">Expenses</div><div class="v">${esc(money(fs.expenses))}</div><div class="s">${esc(money(fs.mExpenses))} this month</div></div></div>
+          <div class="glass metric"><div class="metric-orb profit ${fs.profit < 0 ? 'neg' : ''}" aria-hidden="true">${svgIcon('pulse', 18)}</div><div class="metric-body"><div class="k">Net profit</div><div class="v">${esc(money(fs.profit))}</div><div class="s">${fs.margin != null ? `${fs.margin.toFixed(0)}% margin` : 'No revenue yet'} · all time</div></div></div>
+          <div class="glass metric"><div class="metric-orb dec" aria-hidden="true">${svgIcon('target', 18)}</div><div class="metric-body"><div class="k">Open decisions</div><div class="v">${ds.open.length}</div><div class="s">${ds.total ? `${ds.total} logged · ${ds.decided.length} decided` : 'None logged yet'}</div></div></div>
+        </section>
+        <div class="biz-overview">
+          <section class="glass card">
+            <div class="card-head"><div><h3>Cash flow by month</h3><div class="hint">Last 6 months from your own entries.</div></div></div>
+            ${fs.count ? bizChartHtml(fs) : `<div class="empty"><strong>No money entries yet.</strong>Add real revenue and expenses to see your performance. Nothing is estimated.</div>`}
+          </section>
+          <section class="glass card">
+            <div class="card-head"><div><h3>Money mix</h3><div class="hint">All-time totals by category.</div></div></div>
+            <div class="biz-mix">${catBlock('Revenue sources', fs.revCats, fs.revenue, 'rev')}${catBlock('Expense categories', fs.expCats, fs.expenses, 'exp')}</div>
+          </section>
+        </div>
+        <div class="section-title"><span>Ledger</span><span class="hint">${state.finance.length} entr${state.finance.length === 1 ? 'y' : 'ies'} · ${esc(cur)}</span></div>
+        <div class="glass card biz-ledger-card">
+          <div class="biz-filters" role="group" aria-label="Filter ledger">${[['all', 'All'], ['revenue', 'Revenue'], ['expense', 'Expenses']].map(([k, label]) => `<button type="button" class="btn btn-sm ${finFilter === k ? 'btn-primary' : ''}" data-fin-filter="${k}" aria-pressed="${finFilter === k}">${label}</button>`).join('')}<span class="hint" style="margin-left:auto">Newest first</span></div>
+          ${ledger.length ? `<div class="biz-rows">${ledger.map((t) => { const pn = projName(t.projectId); return `<div class="biz-row"><span class="biz-kind ${t.kind}">${t.kind === 'revenue' ? 'Revenue' : 'Expense'}</span><div class="biz-row-main"><div class="biz-row-title">${esc(t.label)}${t.category ? `<span class="chip">${esc(t.category)}</span>` : ''}</div><div class="biz-row-sub">${esc(t.date)}${pn ? ` · ${esc(pn)}` : ''}${t.note ? ` · ${esc(t.note)}` : ''}</div></div><span class="biz-row-amt ${t.kind}">${t.kind === 'revenue' ? '+' : '−'}${esc(money2(t.amount))}</span><div class="biz-row-actions"><button type="button" class="btn btn-sm btn-ghost" data-edit-finance="${esc(t.id)}">Edit</button><button type="button" class="btn btn-sm btn-ghost btn-icon" data-del-finance="${esc(t.id)}" aria-label="Delete ${esc(t.label)}">${svgIcon('trash', 13)}</button></div></div>`; }).join('')}</div>` : `<div class="empty"><strong>${state.finance.length ? 'No entries match this filter.' : 'No money entries yet.'}</strong>${state.finance.length ? 'Choose another filter.' : 'Add revenue or an expense to start the ledger.'}</div>`}
+        </div>
+        <div class="section-title"><span>Decision log</span><span class="hint">${ds.total} logged · ${ds.open.length} open</span></div>
+        <div class="glass card">
+          <div class="biz-filters" role="group" aria-label="Filter decisions">${[['all', 'All'], ['open', 'Open'], ['decided', 'Decided'], ['rejected', 'Rejected']].map(([k, label]) => `<button type="button" class="btn btn-sm ${decFilter === k ? 'btn-primary' : ''}" data-dec-filter="${k}" aria-pressed="${decFilter === k}">${label}${k === 'open' ? ` (${ds.open.length})` : ''}</button>`).join('')}</div>
+          ${decList.length ? `<div class="biz-dec-list">${decList.map((d) => {
+            const pn = projName(d.projectId);
+            const iname = ideaName(d.ideaId);
+            return `<article class="biz-dec ${d.status}">
+              <div class="biz-dec-head"><div class="biz-dec-title"><span class="chip ${DECISION_TONE[d.status] || ''}">${esc(decisionStatusLabel(d.status))}</span><h4>${esc(d.title)}</h4></div><div class="biz-row-actions">${d.status === 'open' ? `<button type="button" class="btn btn-sm btn-primary" data-decide="${esc(d.id)}">Decide</button>` : `<button type="button" class="btn btn-sm btn-ghost" data-reopen="${esc(d.id)}">Reopen</button>`}<button type="button" class="btn btn-sm btn-ghost" data-edit-decision="${esc(d.id)}">Edit</button><button type="button" class="btn btn-sm btn-ghost btn-icon" data-del-decision="${esc(d.id)}" aria-label="Delete decision ${esc(d.title)}">${svgIcon('trash', 13)}</button></div></div>
+              ${d.context ? `<p class="biz-dec-text"><b>Context:</b> ${esc(d.context)}</p>` : ''}
+              ${d.choice ? `<p class="biz-dec-text"><b>${d.status === 'open' ? 'Previous choice:' : d.status === 'rejected' ? 'Reason:' : 'Decision:'}</b> ${esc(d.choice)}</p>` : ''}
+              <div class="biz-dec-meta"><span>${esc(d.date)}</span>${pn ? `<span>· Project: ${esc(pn)}</span>` : ''}${iname ? `<span>· Idea: ${esc(iname)}</span>` : ''}</div>
+            </article>`;
+          }).join('')}</div>` : `<div class="empty"><strong>${state.decisions.length ? 'No decisions match this filter.' : 'No decisions logged yet.'}</strong>${state.decisions.length ? 'Choose another filter.' : 'Log a real choice with its context. Open decisions stay on the Command Center until you decide.'}</div>`}
+        </div>`;
+    };
+    $('#biz-add-revenue', main).addEventListener('click', () => financeForm('revenue', null, draw));
+    $('#biz-add-expense', main).addEventListener('click', () => financeForm('expense', null, draw));
+    $('#biz-add-decision', main).addEventListener('click', () => decisionForm(null, draw));
+    body.addEventListener('click', (e) => {
+      const ff = e.target.closest('[data-fin-filter]');
+      if (ff) {
+        finFilter = ff.dataset.finFilter;
+        draw();
+        return;
+      }
+      const df = e.target.closest('[data-dec-filter]');
+      if (df) {
+        decFilter = df.dataset.decFilter;
+        draw();
+        return;
+      }
+      const ef = e.target.closest('[data-edit-finance]');
+      if (ef) {
+        financeForm(null, ef.dataset.editFinance, draw);
+        return;
+      }
+      const dfin = e.target.closest('[data-del-finance]');
+      if (dfin) {
+        const t = state.finance.find((x) => x.id === dfin.dataset.delFinance);
+        if (!t) return;
+        confirmModal(`Delete this ${t.kind} entry?`, `“${t.label}” (${money2(t.amount)}, ${t.date}) will be removed from this browser.`, () => {
+          const snap = JSON.stringify(state);
+          state.finance = state.finance.filter((x) => x.id !== t.id);
+          logActivity('finance.deleted', `${t.kind === 'expense' ? 'Expense' : 'Revenue'} deleted: ${t.label} (${money2(t.amount)})`, t.projectId);
+          if (!save(snap)) {
+            closeModal();
+            draw();
+            return;
+          }
+          closeModal();
+          toast('Entry deleted');
+          draw();
+        });
+        return;
+      }
+      const ed = e.target.closest('[data-edit-decision]');
+      if (ed) {
+        decisionForm(ed.dataset.editDecision, draw);
+        return;
+      }
+      const decide = e.target.closest('[data-decide]');
+      if (decide) {
+        decisionForm(decide.dataset.decide, draw, 'decided');
+        return;
+      }
+      const reopen = e.target.closest('[data-reopen]');
+      if (reopen) {
+        const d = state.decisions.find((x) => x.id === reopen.dataset.reopen);
+        if (!d) return;
+        const snap = JSON.stringify(state);
+        d.status = 'open';
+        d.updatedAt = now();
+        logActivity('decision.updated', `Decision reopened: ${d.title}`, d.ideaId || d.projectId);
+        if (!save(snap)) {
+          draw();
+          return;
+        }
+        toast('Decision reopened');
+        draw();
+        return;
+      }
+      const dd = e.target.closest('[data-del-decision]');
+      if (dd) {
+        const d = state.decisions.find((x) => x.id === dd.dataset.delDecision);
+        if (!d) return;
+        confirmModal('Delete this decision?', `“${d.title}” will be removed from this browser.`, () => {
+          const snap = JSON.stringify(state);
+          state.decisions = state.decisions.filter((x) => x.id !== d.id);
+          logActivity('decision.deleted', `Decision deleted: ${d.title}`, d.ideaId || d.projectId);
+          if (!save(snap)) {
+            closeModal();
+            draw();
+            return;
+          }
+          closeModal();
+          toast('Decision deleted');
+          draw();
+        });
+      }
+    });
+    draw();
+  }
+
   /* ───────────────────────────── settings ───────────────────────────── */
 
   function exportWorkspace() {
@@ -4276,14 +4820,14 @@
         toast('Data imported');
         renderShell();
       };
-      const hasData = [state.ideas, state.projects, state.tasks, state.notes, state.simulations, state.chat].some((list) => list.length > 0);
+      const hasData = [state.ideas, state.projects, state.tasks, state.notes, state.finance, state.decisions, state.simulations, state.chat].some((list) => list.length > 0);
       if (!hasData) {
         apply();
         return;
       }
       confirmModal(
         'Replace current data?',
-        `This backup has ${incoming.ideas.length} idea${incoming.ideas.length === 1 ? '' : 's'}, ${incoming.projects.length} project${incoming.projects.length === 1 ? '' : 's'} and ${incoming.notes.length} note${incoming.notes.length === 1 ? '' : 's'}. Importing replaces everything currently in this browser. Export first if you want to keep a copy.`,
+        `This backup has ${incoming.ideas.length} idea${incoming.ideas.length === 1 ? '' : 's'}, ${incoming.projects.length} project${incoming.projects.length === 1 ? '' : 's'}, ${incoming.notes.length} note${incoming.notes.length === 1 ? '' : 's'}, ${incoming.finance.length} money entr${incoming.finance.length === 1 ? 'y' : 'ies'} and ${incoming.decisions.length} decision${incoming.decisions.length === 1 ? '' : 's'}. Importing replaces everything currently in this browser. Export first if you want to keep a copy.`,
         apply,
         'Replace data'
       );
@@ -4299,6 +4843,10 @@
     for (const t of state.tasks) items.push({ group: 'Tasks', icon: 'folder', title: t.title, sub: t.done ? 'Done task' : 'Open task', run: () => go('projects') });
     for (const n of state.notes) items.push({ group: 'Notes', icon: 'book', title: n.title, sub: 'Note · ' + String(n.content || '').replace(/\s+/g, ' ').slice(0, 60), run: () => noteReader(n.id, () => renderShell()) });
     for (const s of state.simulations) items.push({ group: 'Simulations', icon: 'chart', title: s.name, sub: 'Saved simulation', run: () => go('simulator') });
+    for (const t of state.finance)
+      items.push({ group: 'Money', icon: 'wallet', title: `${t.label} · ${t.kind === 'expense' ? '−' : '+'}${money2(t.amount)}`, sub: `${t.kind === 'expense' ? 'Expense' : 'Revenue'} · ${t.date}${t.category ? ' · ' + t.category : ''}`, run: () => go('business') });
+    for (const d of state.decisions)
+      items.push({ group: 'Decisions', icon: 'target', title: d.title, sub: `Decision · ${decisionStatusLabel(d.status)} · ${d.date}`, run: () => go('business') });
     return items;
   }
   function openPalette() {
@@ -4307,6 +4855,10 @@
       { group: 'Actions', icon: 'plus', title: 'New idea', sub: 'Capture an idea', run: () => ideaForm(null, () => renderShell()) },
       { group: 'Actions', icon: 'plus', title: 'New project', sub: 'Plan work with tasks', run: () => projectForm(() => renderShell()) },
       { group: 'Actions', icon: 'plus', title: 'Add note', sub: 'Save knowledge for the Brain', run: () => noteForm(() => renderShell()) },
+      { group: 'Actions', icon: 'wallet', title: 'Add revenue', sub: 'Log real income in the Business ledger', run: () => financeForm('revenue', null, () => go('business')) },
+      { group: 'Actions', icon: 'wallet', title: 'Add expense', sub: 'Log a real cost in the Business ledger', run: () => financeForm('expense', null, () => go('business')) },
+      { group: 'Actions', icon: 'target', title: 'Log decision', sub: 'Record a choice, its context and reason', run: () => decisionForm(null, () => go('business')) },
+      { group: 'Actions', icon: 'wallet', title: 'Open Business', sub: 'Revenue, expenses and decision log', run: () => go('business') },
       { group: 'Actions', icon: 'brain', title: 'Open Central Brain', sub: 'Chat with your workspace', run: () => go('brain') },
       { group: 'Actions', icon: 'orbit', title: 'Open Idea Universe', sub: '3D map of ideas, projects and notes', run: () => { ideasView = 'universe'; go('ideas'); } },
       { group: 'Actions', icon: 'spark', title: 'Open AI Activity', sub: 'See what AI did in this workspace', run: () => go('activity') },
@@ -4317,7 +4869,7 @@
     ];
     const data = collectPaletteItems();
     openModal(
-      `<div class="palette"><div class="palette-search">${svgIcon('search', 18)}<input id="palette-input" placeholder="Search ideas, projects, notes, tasks, simulations…" autocomplete="off" spellcheck="false" role="combobox" aria-label="Search workspace" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"><kbd>Esc</kbd></div><div class="palette-list" id="palette-list" role="listbox" aria-label="Search results"></div><div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> open search</span></div></div>`
+      `<div class="palette"><div class="palette-search">${svgIcon('search', 18)}<input id="palette-input" placeholder="Search ideas, projects, notes, tasks, money, decisions…" autocomplete="off" spellcheck="false" role="combobox" aria-label="Search workspace" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"><kbd>Esc</kbd></div><div class="palette-list" id="palette-list" role="listbox" aria-label="Search results"></div><div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> open search</span></div></div>`
     );
     const input = $('#palette-input');
     const list = $('#palette-list');
