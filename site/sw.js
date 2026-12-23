@@ -1,13 +1,15 @@
 /* AVEL BRAIN — Local Edition service worker.
- * Caches the app shell so the workspace opens offline.
+ * Caches the app shell so the workspace can open without a network.
  * AI provider requests and other cross-origin calls are never cached.
+ * When site files change, bump CACHE and the ?v= entries in CORE together
+ * with the asset links in index.html.
  */
-const CACHE = 'avel-brain-v3';
+const CACHE = 'avel-brain-v4';
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=3',
-  './app.js?v=3',
+  './styles.css?v=4',
+  './app.js?v=4',
   './manifest.webmanifest',
   './icon.svg',
 ];
@@ -38,13 +40,20 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put('./index.html', copy));
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches
+              .open(CACHE)
+              .then((cache) => cache.put('./index.html', copy))
+              .catch(() => {});
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() =>
+          caches.match('./index.html').then((hit) => hit || new Response('Offline', { status: 503, headers: { 'content-type': 'text/plain' } }))
+        )
     );
     return;
   }
@@ -55,7 +64,10 @@ self.addEventListener('fetch', (event) => {
       return fetch(req).then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(req, copy));
+          caches
+            .open(CACHE)
+            .then((cache) => cache.put(req, copy))
+            .catch(() => {});
         }
         return res;
       });

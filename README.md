@@ -76,10 +76,11 @@ What works in the local edition:
 - **Knowledge** notes with edit, copy and search. Load one text file into the editor, or choose several files to create one note per file (.txt, .md, .csv, .json, .html; up to 120,000 characters per note).
 - **Analytics** built from real local data: idea pipeline, AI scores, task progress, 14-day activity chart and activity sources.
 - **Simulator**: deterministic model with base, best and worst scenarios, break-even month, lowest cash, profit margin, CSV export, linked ideas and saved runs.
-- **Command palette**: press `Ctrl` / `⌘` + `K` (or click Search) to find ideas, projects, tasks, notes and simulations and run actions.
-- **Works offline**: installable web app (manifest + service worker caches the app shell). Multi-tab sync keeps open tabs up to date.
-- **AI providers**: OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Ollama or any OpenAI-compatible endpoint, using **your own API key** entered in Settings. The key stays in this browser and requests go directly from the browser to the provider. **Exports never include the API key.**
-- **Data safety**: JSON export/import, storage usage indicator, explicit confirmations before deletes, and a full reset.
+- **Command palette**: press `Ctrl` / `⌘` + `K` (or click Search) to find ideas, projects, tasks, notes and simulations and run actions. The shortcut is ignored while a dialog is open.
+- **App shell cache**: a manifest and service worker cache the app files so the shell can open without a network connection. AI calls and your data still stay in the browser. Reload once after a new version is deployed to update the cached files.
+- **Multi-tab sync**: other open tabs refresh when data changes in one tab. If a dialog is open in another tab, it refreshes after you close the dialog. Saves from two tabs at the same moment are last-write-wins.
+- **AI providers**: OpenAI-compatible endpoints (OpenAI, OpenRouter, Groq, Ollama) plus Anthropic (Claude) and Google Gemini, using **your own API key** entered in Settings (not needed for Ollama on localhost). The key stays in this browser and requests go directly from the browser to the provider. **Exports never include the API key.** Token counts appear only when the provider reports them.
+- **Data safety**: JSON export/import, storage usage indicator, confirmation dialogs before deleting ideas, notes, projects, simulations and chat history (single tasks and studio results delete immediately), and a full reset. Imported files are validated, and an import that would replace existing data asks for confirmation. If browser storage is full, the app shows an error instead of pretending the change was saved.
 
 Not in the static edition (use the full self-hosted app for these): access-code gate, multi-user roles, private items, PDF/Word/spreadsheet extraction, embeddings and semantic search, AI agents and approvals, email invites, web research, 3D scenes, cloud sync.
 

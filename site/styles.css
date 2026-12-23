@@ -7,7 +7,7 @@
   --line-strong: rgba(255, 255, 255, 0.16);
   --text: #eef3fb;
   --muted: #9aa8bd;
-  --faint: #6b7a90;
+  --faint: #8493a8;
   --blue: #5b9dff;
   --cyan: #7fe3ff;
   --violet: #a78bfa;
@@ -408,7 +408,6 @@ kbd { font-family: var(--font); font-size: 11px; padding: 2px 6px; border-radius
 .studio-meta { font-size: 11px; color: var(--faint); margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* chat streaming + copy */
-.msg .msg-copy { margin-top: 8px; display: inline-flex; }
 .cursor { display: inline-block; width: 7px; height: 14px; margin-left: 3px; vertical-align: -2px; background: var(--cyan); border-radius: 1px; animation: blink 0.9s steps(2, start) infinite; }
 @keyframes blink { to { visibility: hidden; } }
 .chat-stop { display: none; }
@@ -468,8 +467,3 @@ kbd { font-family: var(--font); font-size: 11px; padding: 2px 6px; border-radius
 .sim-insight .v { font-family: var(--display); font-size: 17px; font-weight: 600; margin-top: 3px; }
 .sim-insight .d { font-size: 12px; color: var(--muted); margin-top: 1px; }
 .sim-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-.tile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
-.tile-grid .tile { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: rgba(255,255,255,0.03); }
-.tile-grid .tile .k { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
-.tile-grid .tile .v { font-family: var(--display); font-size: 19px; font-weight: 600; margin-top: 2px; }
-.tile-grid .tile .d { font-size: 11.5px; color: var(--muted); }

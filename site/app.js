@@ -140,37 +140,198 @@
       usage: { requests: 0, input_tokens: 0, output_tokens: 0 },
     };
   }
+  const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
+  const txt = (v, max = 1000) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max);
+  const numOr = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  function normalizeAnalysis(a) {
+    if (!a || typeof a !== 'object' || Array.isArray(a) || !Array.isArray(a.dimensions)) return null;
+    const dims = a.dimensions
+      .filter((d) => d && typeof d === 'object' && typeof d.key === 'string')
+      .slice(0, 20)
+      .map((d) => ({
+        key: txt(d.key, 60),
+        score: Math.round(clamp(numOr(d.score, 0), 0, 10) * 10) / 10,
+        level: ['low', 'medium', 'high'].includes(d.level) ? d.level : 'medium',
+        assessment: txt(d.assessment, 600),
+        basis: ['evidence', 'assumption', 'estimate'].includes(d.basis) ? d.basis : 'estimate',
+      }));
+    if (!dims.length) return null;
+    const list = (v) => (Array.isArray(v) ? v.map((x) => txt(x, 300)).filter(Boolean).slice(0, 8) : []);
+    return {
+      overall_score: Math.round(clamp(numOr(a.overall_score, 0), 0, 10) * 10) / 10,
+      verdict: ['promising', 'promising_with_risks', 'weak', 'insufficient_info'].includes(a.verdict) ? a.verdict : 'promising_with_risks',
+      summary: txt(a.summary, 1200),
+      dimensions: dims,
+      strengths: list(a.strengths),
+      weaknesses: list(a.weaknesses),
+      next_steps: list(a.next_steps),
+      model: txt(a.model, 120),
+      analyzed_at: txt(a.analyzed_at, 40),
+    };
+  }
+  function normalizeStudio(list) {
+    const kinds = STUDIO_KINDS.map((k) => k.key);
+    return (Array.isArray(list) ? list : [])
+      .filter((o) => o && typeof o === 'object' && !Array.isArray(o))
+      .slice(0, 12)
+      .map((o) => ({
+        id: SAFE_ID.test(String(o.id || '')) ? String(o.id) : uid(),
+        kind: kinds.includes(o.kind) ? o.kind : 'improve',
+        content: txt(o.content, 20000),
+        model: txt(o.model, 120),
+        at: txt(o.at, 40) || now(),
+      }))
+      .filter((o) => o.content);
+  }
+  function normalizeState(parsed) {
+    const d = defaultState();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return d;
+    const ws = parsed.workspace && typeof parsed.workspace === 'object' ? parsed.workspace : {};
+    const st = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {};
+    const us = parsed.usage && typeof parsed.usage === 'object' ? parsed.usage : {};
+    const provider = ['openai', 'anthropic', 'gemini'].includes(st.provider) ? st.provider : 'openai';
+    const arr = (v) => (Array.isArray(v) ? v : []);
+    const records = (v, max) => arr(v).filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, max);
+    const indexed = (v, max) => {
+      const map = new Map();
+      const used = new Set();
+      const list = records(v, max).map((raw) => {
+        const orig = raw.id == null ? '' : String(raw.id);
+        let id = SAFE_ID.test(orig) ? orig : '';
+        if (!id || used.has(id)) id = uid();
+        used.add(id);
+        if (orig && !map.has(orig)) map.set(orig, id);
+        return { raw, id };
+      });
+      return { list, map };
+    };
+    const ref = (map, v) => (v == null ? '' : map.get(String(v)) || '');
+    const ideaSrc = indexed(parsed.ideas, 1000);
+    const ideas = ideaSrc.list.map(({ raw, id }) => ({
+      id,
+      name: txt(raw.name, 160).trim() || 'Untitled idea',
+      category: txt(raw.category, 60).trim(),
+      status: IDEA_STATUSES.some(([k]) => k === raw.status) ? raw.status : 'seed',
+      description: txt(raw.description, 8000),
+      problem: txt(raw.problem, 2000),
+      solution: txt(raw.solution, 2000),
+      target_audience: txt(raw.target_audience, 300),
+      business_model: txt(raw.business_model, 300),
+      analysis: normalizeAnalysis(raw.analysis),
+      studio: normalizeStudio(raw.studio),
+      combinedFrom: arr(raw.combinedFrom).map((x) => ref(ideaSrc.map, x)).filter(Boolean),
+      createdAt: txt(raw.createdAt, 40) || now(),
+      updatedAt: txt(raw.updatedAt, 40) || txt(raw.createdAt, 40) || now(),
+    }));
+    const projectSrc = indexed(parsed.projects, 500);
+    const projects = projectSrc.list.map(({ raw, id }) => ({
+      id,
+      name: txt(raw.name, 160).trim() || 'Untitled project',
+      description: txt(raw.description, 4000),
+      targetDate: txt(raw.targetDate, 20),
+      ideaId: ref(ideaSrc.map, raw.ideaId),
+      createdAt: txt(raw.createdAt, 40) || now(),
+    }));
+    const tasks = indexed(parsed.tasks, 2000).list.map(({ raw, id }) => ({
+      id,
+      projectId: ref(projectSrc.map, raw.projectId),
+      title: txt(raw.title, 180).trim() || 'Untitled task',
+      done: !!raw.done,
+      createdAt: txt(raw.createdAt, 40) || now(),
+    }));
+    const notes = indexed(parsed.notes, 500).list.map(({ raw, id }) => ({
+      id,
+      title: txt(raw.title, 140).trim() || 'Untitled note',
+      content: txt(raw.content, MAX_NOTE_CHARS),
+      createdAt: txt(raw.createdAt, 40) || now(),
+      updatedAt: txt(raw.updatedAt, 40) || txt(raw.createdAt, 40) || now(),
+    }));
+    const simRow = (r) => r && typeof r === 'object' && ['month', 'customers', 'revenue', 'costs', 'profit', 'cash'].every((k) => Number.isFinite(Number(r[k])));
+    const simTotals = (t) => t && typeof t === 'object' && ['customers', 'revenue', 'profit', 'cash'].every((k) => Number.isFinite(Number(t[k])));
+    const simScenario = (s) => s && typeof s === 'object' && Array.isArray(s.rows) && s.rows.length > 0 && s.rows.length <= 60 && s.rows.every(simRow) && simTotals(s.totals);
+    const normScenario = (s) => ({
+      rows: s.rows.map((r) => ({ month: numOr(r.month), customers: numOr(r.customers), revenue: numOr(r.revenue), costs: numOr(r.costs), profit: numOr(r.profit), cash: numOr(r.cash) })),
+      totals: { customers: numOr(s.totals.customers), revenue: numOr(s.totals.revenue), profit: numOr(s.totals.profit), cash: numOr(s.totals.cash) },
+    });
+    const simulations = indexed(parsed.simulations, 100).list
+      .filter(({ raw }) => raw.results && ['base', 'best', 'worst'].every((k) => simScenario(raw.results[k])) && raw.inputs && typeof raw.inputs === 'object' && !Array.isArray(raw.inputs))
+      .map(({ raw, id }) => {
+        const inputs = {};
+        for (const k of ['price', 'startCustomers', 'newPerMonth', 'growth', 'churn', 'unitCost', 'fixedCosts', 'startCash', 'months']) {
+          if (raw.inputs[k] != null && Number.isFinite(Number(raw.inputs[k]))) inputs[k] = Number(raw.inputs[k]);
+        }
+        inputs.ideaId = ref(ideaSrc.map, raw.ideaId);
+        return {
+          id,
+          name: txt(raw.name, 120).trim() || 'Saved simulation',
+          ideaId: inputs.ideaId,
+          inputs,
+          results: { base: normScenario(raw.results.base), best: normScenario(raw.results.best), worst: normScenario(raw.results.worst) },
+          at: txt(raw.at, 40) || now(),
+        };
+      });
+    const activity = indexed(parsed.activity, 200).list.map(({ raw, id }) => ({
+      id,
+      action: txt(raw.action, 60) || 'other',
+      summary: txt(raw.summary, 300),
+      at: txt(raw.at, 40) || now(),
+    }));
+    const chat = records(parsed.chat, 60)
+      .map((raw) => ({
+        role: raw.role === 'assistant' ? 'assistant' : 'user',
+        content: txt(raw.content, 20000),
+        model: txt(raw.model, 120),
+        at: txt(raw.at, 40),
+        stopped: !!raw.stopped,
+      }))
+      .filter((m) => m.content);
+    const workspace = {
+      ...d.workspace,
+      name: txt(ws.name, 80),
+      owner: txt(ws.owner, 80),
+      language: ws.language === 'nb' ? 'nb' : 'en',
+      currency: CURRENCIES.includes(ws.currency) ? ws.currency : 'USD',
+      onboarded: !!ws.onboarded,
+      createdAt: ws.createdAt ? txt(ws.createdAt, 40) : null,
+    };
+    const settings = {
+      provider,
+      baseUrl: provider === 'openai' ? txt(st.baseUrl, 500).trim() : '',
+      model: txt(st.model, 200).trim(),
+      apiKey: txt(st.apiKey, 1000).trim(),
+    };
+    const usage = {
+      requests: Math.max(0, Math.round(numOr(us.requests, 0))),
+      input_tokens: Math.max(0, Math.round(numOr(us.input_tokens, 0))),
+      output_tokens: Math.max(0, Math.round(numOr(us.output_tokens, 0))),
+    };
+    return { version: 1, workspace, settings, ideas, projects, tasks, notes, simulations, activity, chat, usage };
+  }
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
-      const parsed = JSON.parse(raw);
-      const d = defaultState();
-      return {
-        ...d,
-        ...parsed,
-        workspace: { ...d.workspace, ...(parsed.workspace || {}) },
-        settings: { ...d.settings, ...(parsed.settings || {}) },
-        usage: { ...d.usage, ...(parsed.usage || {}) },
-        ideas: Array.isArray(parsed.ideas) ? parsed.ideas : [],
-        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-        notes: Array.isArray(parsed.notes) ? parsed.notes : [],
-        simulations: Array.isArray(parsed.simulations) ? parsed.simulations : [],
-        activity: Array.isArray(parsed.activity) ? parsed.activity : [],
-        chat: Array.isArray(parsed.chat) ? parsed.chat : [],
-      };
+      return normalizeState(JSON.parse(raw));
     } catch {
       return defaultState();
     }
   }
   let state = loadState();
 
-  function save() {
+  function save(snap) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      return true;
     } catch {
-      toast('Browser storage is full. Export your data and remove old items.');
+      if (snap) {
+        try {
+          state = normalizeState(JSON.parse(snap));
+        } catch {
+          state = loadState();
+        }
+      }
+      toast('Not saved: browser storage is full or blocked. Export your data, then remove old items.', 6000);
+      return false;
     }
   }
   function storageKb() {
@@ -223,22 +384,44 @@
   /* ───────────────────────────── toast & modals ───────────────────────────── */
 
   let toastTimer = null;
-  function toast(msg) {
+  function toast(msg, ms = 3000) {
     const el = $('#toast');
     if (!el) return;
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
+  let lastFocus = null;
+  let pendingStorageRefresh = false;
   function openModal(html, opts = {}) {
     const root = $('#modal-root');
+    const wasOpen = !!root.innerHTML.trim();
+    if (!wasOpen && document.activeElement instanceof HTMLElement) lastFocus = document.activeElement;
+    root.dataset.ideaId = '';
     root.innerHTML = `<div class="modal-backdrop" data-backdrop><div class="modal ${opts.wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div></div>`;
     document.body.classList.add('modal-open');
   }
   function closeModal() {
-    $('#modal-root').innerHTML = '';
+    const root = $('#modal-root');
+    const wasOpen = !!root.innerHTML.trim();
+    root.innerHTML = '';
+    delete root.dataset.ideaId;
     document.body.classList.remove('modal-open');
+    const focusTarget = lastFocus;
+    lastFocus = null;
+    if (wasOpen && pendingStorageRefresh) {
+      pendingStorageRefresh = false;
+      if (state.workspace.onboarded) renderShell();
+      else renderOnboarding();
+      toast('Workspace updated from another tab');
+    } else if (focusTarget && focusTarget.isConnected) {
+      try {
+        focusTarget.focus();
+      } catch {
+        /* ignore */
+      }
+    }
   }
   function confirmModal(title, text, onConfirm, confirmLabel = 'Delete') {
     openModal(
@@ -247,6 +430,8 @@
         `<div class="modal-foot"><button class="btn" data-close type="button">Cancel</button><button class="btn btn-danger" id="confirm-yes" type="button">${esc(confirmLabel)}</button></div>`
     );
     $('#confirm-yes').addEventListener('click', onConfirm);
+    const cancel = $('.modal-foot [data-close]', $('#modal-root'));
+    if (cancel && cancel.focus) cancel.focus();
   }
   function promptModal(title, label, placeholder, initial, onSubmit) {
     openModal(
@@ -313,19 +498,52 @@
 
   /* ───────────────────────────── AI layer ───────────────────────────── */
 
+  function isLocalBase(url) {
+    try {
+      const u = new URL(String(url || ''));
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      return ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+    } catch {
+      return false;
+    }
+  }
   function aiConfigured(cfg = state.settings) {
-    if (!cfg || !String(cfg.model || '').trim() || !String(cfg.apiKey || '').trim()) return false;
-    if ((cfg.provider || 'openai') === 'openai' && !String(cfg.baseUrl || '').trim()) return false;
-    return true;
+    if (!cfg || !String(cfg.model || '').trim()) return false;
+    const provider = cfg.provider || 'openai';
+    if (provider === 'openai') {
+      const base = String(cfg.baseUrl || '').trim();
+      if (!base) return false;
+      if (!String(cfg.apiKey || '').trim() && !isLocalBase(base)) return false;
+      return true;
+    }
+    return !!String(cfg.apiKey || '').trim();
+  }
+  function geminiBase(cfg) {
+    const b = String((cfg && cfg.baseUrl) || '').trim().replace(/\/+$/, '');
+    return /^https:\/\/generativelanguage\.googleapis\.com(\/|$)/i.test(b) ? b : 'https://generativelanguage.googleapis.com/v1beta';
   }
   function aiConfigFromForm(form) {
     const fd = new FormData(form);
+    const raw = String(fd.get('provider') || 'openai');
+    const provider = ['openai', 'anthropic', 'gemini'].includes(raw) ? raw : 'openai';
     return {
-      provider: String(fd.get('provider') || 'openai'),
-      baseUrl: String(fd.get('baseUrl') || '').trim(),
+      provider,
+      baseUrl: provider === 'openai' ? String(fd.get('baseUrl') || '').trim() : '',
       model: String(fd.get('model') || '').trim(),
       apiKey: String(fd.get('apiKey') || '').trim(),
     };
+  }
+  function syncProviderFields(form) {
+    const sel = form.querySelector('[name="provider"]');
+    const base = form.querySelector('[name="baseUrl"]');
+    if (!sel || !base) return;
+    if (sel.value === 'openai') {
+      base.disabled = false;
+      if (!base.value.trim() || /generativelanguage\.googleapis\.com/i.test(base.value)) base.value = 'https://api.openai.com/v1';
+    } else {
+      base.value = '';
+      base.disabled = true;
+    }
   }
   async function readJson(res) {
     const raw = await res.text();
@@ -346,7 +564,7 @@
     return `AI provider error (${status}): ${String(msg).slice(0, 300)}`;
   }
   async function aiRequest(cfg, { system = '', messages = [], temperature = 0.4, maxTokens = 1800, count = true } = {}) {
-    if (!aiConfigured(cfg)) throw new Error('No AI provider is configured. Add a provider, model and API key in Settings.');
+    if (!aiConfigured(cfg)) throw new Error('No AI provider is configured. Add a provider, model and API key in Settings (Ollama on localhost needs no key).');
     const provider = cfg.provider || 'openai';
     let text = '';
     let usage = null;
@@ -379,7 +597,7 @@
         usage = { input: data.usage?.input_tokens ?? 0, output: data.usage?.output_tokens ?? 0 };
         modelUsed = data.model || cfg.model;
       } else if (provider === 'gemini') {
-        const base = String(cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+        const base = geminiBase(cfg);
         const url = `${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
         const body = {
           contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
@@ -428,7 +646,7 @@
     return { text, usage, model: modelUsed };
   }
   async function aiStream(cfg, { system = '', messages = [], temperature = 0.4, maxTokens = 1200, onDelta, signal } = {}) {
-    if (!aiConfigured(cfg)) throw new Error('No AI provider is configured. Add a provider, model and API key in Settings.');
+    if (!aiConfigured(cfg)) throw new Error('No AI provider is configured. Add a provider, model and API key in Settings (Ollama on localhost needs no key).');
     const provider = cfg.provider || 'openai';
     let text = '';
     let usage = null;
@@ -443,24 +661,29 @@
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
+      const handleLine = (rawLine) => {
+        const line = rawLine.replace(/\r$/, '');
+        if (!line.startsWith('data:')) return;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') return;
+        try {
+          onEvent(JSON.parse(data));
+        } catch {
+          /* skip malformed keepalive frames */
+        }
+      };
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
         let cut;
         while ((cut = buf.indexOf('\n')) !== -1) {
-          const line = buf.slice(0, cut).replace(/\r$/, '');
+          handleLine(buf.slice(0, cut));
           buf = buf.slice(cut + 1);
-          if (!line.startsWith('data:')) continue;
-          const data = line.slice(5).trim();
-          if (!data || data === '[DONE]') continue;
-          try {
-            onEvent(JSON.parse(data));
-          } catch {
-            /* skip malformed keepalive frames */
-          }
         }
       }
+      buf += dec.decode();
+      if (buf.trim()) handleLine(buf);
     };
     try {
       if (provider === 'anthropic') {
@@ -501,7 +724,7 @@
         });
         if (streamErr) throw new Error('AI provider error: ' + streamErr);
       } else if (provider === 'gemini') {
-        const base = String(cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+        const base = geminiBase(cfg);
         const url = `${base}/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cfg.apiKey)}`;
         const body = {
           contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
@@ -536,13 +759,24 @@
           const data = await readJson(res);
           throw new Error(apiError(data, res.status));
         }
-        await readSSE(res, (ev) => {
-          const choice = ev.choices && ev.choices[0];
-          const piece = choice && choice.delta ? choice.delta.content : undefined;
-          if (typeof piece === 'string') emit(piece);
-          if (ev.usage) usage = { input: ev.usage.prompt_tokens ?? 0, output: ev.usage.completion_tokens ?? 0 };
-          if (ev.model) modelUsed = ev.model;
-        });
+        const ctype = String(res.headers.get('content-type') || '').toLowerCase();
+        if (ctype.includes('application/json')) {
+          const data = await readJson(res);
+          if (data.error) throw new Error(apiError(data, 200));
+          const choice = data.choices && data.choices[0];
+          const msg = choice && choice.message ? choice.message.content : choice ? choice.text : '';
+          if (typeof msg === 'string') emit(msg);
+          if (data.usage) usage = { input: data.usage.prompt_tokens ?? 0, output: data.usage.completion_tokens ?? 0 };
+          if (data.model) modelUsed = data.model;
+        } else {
+          await readSSE(res, (ev) => {
+            const choice = ev.choices && ev.choices[0];
+            const piece = choice && choice.delta ? choice.delta.content : undefined;
+            if (typeof piece === 'string') emit(piece);
+            if (ev.usage) usage = { input: ev.usage.prompt_tokens ?? 0, output: ev.usage.completion_tokens ?? 0 };
+            if (ev.model) modelUsed = ev.model;
+          });
+        }
       }
     } catch (err) {
       if (err && err.name === 'TypeError') {
@@ -658,16 +892,20 @@
           <option value="anthropic" ${s.provider === 'anthropic' ? 'selected' : ''}>Anthropic (Claude)</option>
           <option value="gemini" ${s.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
         </select></label>
-        <label class="field"><span class="lbl">Base URL (OpenAI-compatible only)</span><input class="input" name="baseUrl" value="${esc(s.baseUrl || 'https://api.openai.com/v1')}" placeholder="https://api.openai.com/v1"><span class="hint">OpenAI: https://api.openai.com/v1 · Ollama: http://localhost:11434/v1 (start Ollama with OLLAMA_ORIGINS=*). Ignored for Anthropic and Gemini.</span></label>
+        <label class="field"><span class="lbl">Base URL (OpenAI-compatible only)</span><input class="input" name="baseUrl" value="${esc(s.provider === 'openai' ? s.baseUrl || 'https://api.openai.com/v1' : '')}" placeholder="https://api.openai.com/v1"><span class="hint">OpenAI: https://api.openai.com/v1 · Ollama: http://localhost:11434/v1 (start Ollama with OLLAMA_ORIGINS=*; no API key needed on localhost). Used only for OpenAI-compatible providers; Anthropic and Gemini use their official endpoints.</span></label>
         <label class="field"><span class="lbl">Model</span><input class="input" name="model" value="${esc(s.model || '')}" placeholder="e.g. gpt-4o-mini, claude-3-5-haiku-latest, gemini-2.0-flash"></label>
-        <label class="field"><span class="lbl">API key</span><input class="input" type="password" name="apiKey" value="${esc(s.apiKey || '')}" placeholder="Paste your key" autocomplete="off"></label>
+        <label class="field"><span class="lbl">API key</span><input class="input" type="password" name="apiKey" value="${esc(s.apiKey || '')}" placeholder="Paste your key" autocomplete="off"><span class="hint">Not needed for Ollama on localhost.</span></label>
         <div id="ob-test-out" class="note" style="display:none;margin-bottom:12px"></div>
         <div class="actions"><button class="btn btn-primary" type="submit">Finish setup</button><button class="btn" type="button" id="ob-test">Test connection</button><button class="btn btn-ghost" type="button" id="ob-skip">Skip for now</button></div>
       </form>
       <p class="hint" style="margin-top:16px">You can change this later in Settings. This static edition has no server: AI requests go straight from your browser to the provider.</p>
     </div></div>`;
     const form = $('#ob2');
-    const finish = () => {
+    syncProviderFields(form);
+    $('#ob-provider').addEventListener('change', () => syncProviderFields(form));
+    const finish = (cfg) => {
+      const snap = JSON.stringify(state);
+      if (cfg) state.settings = cfg;
       state.workspace = {
         name: onboardDraft.workspace,
         owner: onboardDraft.owner,
@@ -677,29 +915,23 @@
         createdAt: now(),
       };
       logActivity('workspace.created', `Workspace created: ${onboardDraft.workspace}`);
-      save();
-    };
-    $('#ob-test').addEventListener('click', () => runConnectionTest(aiConfigFromForm(form), $('#ob-test-out'), $('#ob-test')));
-    $('#ob-skip').addEventListener('click', () => {
-      state.settings = aiConfigFromForm(form);
-      finish();
+      if (!save(snap)) return false;
       if (location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search + '#/');
       renderRoute();
       toast('Welcome to AVEL BRAIN');
-    });
+      return true;
+    };
+    $('#ob-test').addEventListener('click', () => runConnectionTest(aiConfigFromForm(form), $('#ob-test-out'), $('#ob-test')));
+    $('#ob-skip').addEventListener('click', () => finish(aiConfigFromForm(form)));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const cfg = aiConfigFromForm(form);
-      if (cfg.model && cfg.apiKey) {
-        state.settings = cfg;
-      } else if (cfg.model || cfg.apiKey) {
-        toast('Add both the model and the API key, or click “Skip for now”.');
+      const hasAny = !!(cfg.model || cfg.apiKey || (cfg.provider === 'openai' && cfg.baseUrl && cfg.baseUrl !== 'https://api.openai.com/v1'));
+      if (hasAny && !aiConfigured(cfg)) {
+        toast('Add the model, base URL and API key (Ollama on localhost needs no key), or click “Skip for now”.', 5000);
         return;
       }
-      finish();
-      if (location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search + '#/');
-      renderRoute();
-      toast('Welcome to AVEL BRAIN');
+      finish(aiConfigured(cfg) ? cfg : null);
     });
   }
 
@@ -1046,6 +1278,7 @@
     });
     const btn = $(`[data-studio="${kind}"]`, $('#modal-root'));
     if (btn) btn.innerHTML = `<span class="spinner"></span> ${esc(meta.label)}…`;
+    const openHere = () => $('#modal-root').dataset.ideaId === ideaId;
     try {
       const res = await aiRequest(state.settings, {
         system: meta.system,
@@ -1053,21 +1286,35 @@
         temperature: 0.4,
         maxTokens: 1000,
       });
-      idea.studio = Array.isArray(idea.studio) ? idea.studio : [];
-      idea.studio.unshift({ id: uid(), kind, content: res.text, model: res.model, at: now() });
-      idea.studio = idea.studio.slice(0, 12);
-      idea.updatedAt = now();
-      logActivity('idea.studio', `${meta.label} result saved for idea: ${idea.name}`);
-      save();
+      const target = state.ideas.find((i) => i.id === ideaId);
+      if (!target) {
+        toast('This idea no longer exists.');
+        return;
+      }
+      const snap = JSON.stringify(state);
+      target.studio = Array.isArray(target.studio) ? target.studio : [];
+      target.studio.unshift({ id: uid(), kind, content: res.text, model: res.model, at: now() });
+      target.studio = target.studio.slice(0, 12);
+      target.updatedAt = now();
+      logActivity('idea.studio', `${meta.label} result saved for idea: ${target.name}`);
+      if (!save(snap)) {
+        refresh();
+        if (openHere()) rerender();
+        return;
+      }
       toast(`${meta.label} ready`);
       refresh();
-      rerender();
+      if (openHere()) rerender();
     } catch (err) {
-      rerender();
-      const box = $('#analysis-error');
-      if (box) {
-        box.textContent = err.message || 'The studio request failed.';
-        box.style.display = '';
+      if (openHere()) {
+        rerender();
+        const box = $('#analysis-error');
+        if (box) {
+          box.textContent = err.message || 'The studio request failed.';
+          box.style.display = '';
+        } else {
+          toast(err.message || 'The studio request failed.');
+        }
       } else {
         toast(err.message || 'The studio request failed.');
       }
@@ -1081,18 +1328,25 @@
       toast('This idea is already linked to a project');
       return;
     }
+    const target = state.ideas.find((i) => i.id === idea.id);
+    if (!target) {
+      toast('This idea no longer exists.');
+      closeModal();
+      return;
+    }
+    const snap = JSON.stringify(state);
     state.projects.unshift({
       id: uid(),
-      name: idea.name.slice(0, 150),
-      description: [idea.description, idea.solution ? 'Solution: ' + idea.solution : ''].filter(Boolean).join('\n\n').slice(0, 3900),
+      name: target.name.slice(0, 150),
+      description: [target.description, target.solution ? 'Solution: ' + target.solution : ''].filter(Boolean).join('\n\n').slice(0, 3900),
       targetDate: '',
-      ideaId: idea.id,
+      ideaId: target.id,
       createdAt: now(),
     });
-    if (['seed', 'exploring', 'validated'].includes(idea.status || 'seed')) idea.status = 'building';
-    idea.updatedAt = now();
-    logActivity('project.created', `Project created from idea: ${idea.name}`);
-    save();
+    if (['seed', 'exploring', 'validated'].includes(target.status || 'seed')) target.status = 'building';
+    target.updatedAt = now();
+    logActivity('project.created', `Project created from idea: ${target.name}`);
+    if (!save(snap)) return;
     closeModal();
     go('projects');
     toast('Project created from idea');
@@ -1102,7 +1356,7 @@
       toast('Add at least two ideas to combine.');
       return;
     }
-    const opts = (sel) => state.ideas.map((i) => `<option value="${i.id}" ${sel === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('');
+    const opts = (sel) => state.ideas.map((i) => `<option value="${esc(i.id)}" ${sel === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('');
     openModal(
       `<div class="modal-head"><h3>Combine two ideas</h3><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
       <p class="hint" style="margin-bottom:14px">The AI looks for one stronger concept built from both ideas. Nothing is saved until you click “Save as new idea”.</p>
@@ -1138,10 +1392,12 @@
           temperature: 0.5,
           maxTokens: 1000,
         });
+        if (!out.isConnected) return;
         combined = { a, b, text: res.text, model: res.model, at: now() };
         out.innerHTML = `<div class="studio-out">${mdToHtml(res.text)}<div class="studio-meta"><span>${esc(res.model)}</span><span>${esc(fmtDate(now()))}</span></div></div><div style="margin-top:10px"><button class="btn btn-primary" type="button" id="combine-save">${svgIcon('plus', 14)} Save as new idea</button></div>`;
         $('#combine-save').addEventListener('click', () => {
           if (!combined) return;
+          const snap = JSON.stringify(state);
           state.ideas.unshift({
             id: uid(),
             name: `${combined.a.name} × ${combined.b.name}`.slice(0, 150),
@@ -1159,16 +1415,22 @@
             updatedAt: now(),
           });
           logActivity('idea.combined', `Ideas combined: ${combined.a.name} + ${combined.b.name}`);
-          save();
+          if (!save(snap)) {
+            done();
+            return;
+          }
           closeModal();
           toast('Combined idea saved');
           done();
         });
       } catch (err) {
-        out.innerHTML = `<div class="note err">${esc(err.message || 'The combination failed.')}</div>`;
+        if (out.isConnected) out.innerHTML = `<div class="note err">${esc(err.message || 'The combination failed.')}</div>`;
+        else toast(err.message || 'The combination failed.');
       }
-      btn.disabled = false;
-      btn.innerHTML = `${svgIcon('spark', 14)} Combine with AI`;
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.innerHTML = `${svgIcon('spark', 14)} Combine with AI`;
+      }
     });
   }
 
@@ -1189,7 +1451,7 @@
       list.innerHTML = `<div class="grid cards">${items
         .map((i) => {
           const a = i.analysis;
-          return `<article class="glass idea-card" data-id="${i.id}" tabindex="0" role="button" aria-label="Open idea ${esc(i.name)}">
+          return `<article class="glass idea-card" data-id="${esc(i.id)}" tabindex="0" role="button" aria-label="Open idea ${esc(i.name)}">
             <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span class="chip blue">${esc(i.category || 'General')}</span><span class="chip">${esc(statusLabel(i.status))}</span></div>
             <h3>${esc(i.name)}</h3>
             <div class="desc">${esc(i.description || 'No description yet.')}</div>
@@ -1258,14 +1520,20 @@
         target_audience: String(fd.get('target_audience') || '').trim(),
         business_model: String(fd.get('business_model') || '').trim(),
       };
-      if (existing) {
-        Object.assign(existing, data, { updatedAt: now() });
+      const cur = existing ? state.ideas.find((i) => i.id === id) : null;
+      if (existing && !cur) {
+        toast('This idea no longer exists.');
+        return;
+      }
+      const snap = JSON.stringify(state);
+      if (cur) {
+        Object.assign(cur, data, { updatedAt: now() });
         logActivity('idea.updated', `Idea updated: ${name}`);
       } else {
         state.ideas.unshift({ id: uid(), ...data, analysis: null, createdAt: now(), updatedAt: now() });
         logActivity('idea.created', `Idea created: ${name}`);
       }
-      save();
+      if (!save(snap)) return;
       closeModal();
       toast(existing ? 'Idea saved' : 'Idea created');
       done();
@@ -1273,7 +1541,7 @@
   }
 
   function ideaDetail(id, refresh) {
-    const idea = state.ideas.find((i) => i.id === id);
+    let idea = state.ideas.find((i) => i.id === id);
     if (!idea) return;
     const rows = [
       ['Description', idea.description],
@@ -1283,6 +1551,9 @@
       ['Business model', idea.business_model],
     ].filter(([, val]) => val);
     const render = () => {
+      const fresh = state.ideas.find((i) => i.id === id);
+      if (!fresh) return;
+      idea = fresh;
       const a = idea.analysis;
       openModal(
         `<div class="modal-head"><div><h3>${esc(idea.name)}</h3><div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap"><span class="chip blue">${esc(idea.category || 'General')}</span><span class="chip">${esc(statusLabel(idea.status))}</span><span class="chip">Updated ${esc(relTime(idea.updatedAt))}</span></div></div><button class="btn btn-icon btn-ghost" data-close aria-label="Close">${svgIcon('x', 16)}</button></div>
@@ -1293,21 +1564,30 @@
         <div class="modal-foot"><button class="btn btn-danger" id="idea-del">${svgIcon('trash', 14)} Delete</button><span style="flex:1"></span><button class="btn" id="idea-project">${svgIcon('folder', 14)} ${linkedProject(idea) ? 'Open project' : 'Convert to project'}</button><button class="btn" id="idea-edit">Edit</button><button class="btn btn-primary" id="idea-analyze" ${aiConfigured() ? '' : 'disabled'}>${svgIcon('spark', 14)} ${a ? 'Analyze again' : 'Analyze with AI'}</button></div>`,
         { wide: true }
       );
+      $('#modal-root').dataset.ideaId = id;
       $('#idea-project').addEventListener('click', () => convertIdeaToProject(idea));
       $$('[data-studio]', $('#modal-root')).forEach((b) => b.addEventListener('click', () => runStudio(id, b.dataset.studio, refresh, render)));
       $$('[data-studio-del]', $('#modal-root')).forEach((b) =>
         b.addEventListener('click', () => {
-          idea.studio = (idea.studio || []).filter((o) => o.id !== b.dataset.studioDel);
-          idea.updatedAt = now();
-          logActivity('idea.studio', `Studio result removed for idea: ${idea.name}`);
-          save();
+          const cur = state.ideas.find((i) => i.id === id);
+          if (!cur) return;
+          const snap = JSON.stringify(state);
+          cur.studio = (cur.studio || []).filter((o) => o.id !== b.dataset.studioDel);
+          cur.updatedAt = now();
+          logActivity('idea.studio', `Studio result removed for idea: ${cur.name}`);
+          if (!save(snap)) {
+            refresh();
+            if ($('#modal-root').dataset.ideaId === id) render();
+            return;
+          }
           refresh();
           render();
         })
       );
       $$('[data-copy-studio]', $('#modal-root')).forEach((b) =>
         b.addEventListener('click', () => {
-          const o = (idea.studio || []).find((x) => x.id === b.dataset.copyStudio);
+          const cur = state.ideas.find((i) => i.id === id) || idea;
+          const o = (cur.studio || []).find((x) => x.id === b.dataset.copyStudio);
           if (o) copyText(o.content);
         })
       );
@@ -1318,10 +1598,16 @@
         });
       });
       $('#idea-del').addEventListener('click', () => {
-        confirmModal('Delete this idea?', `“${idea.name}” will be removed from this browser.`, () => {
+        const cur = state.ideas.find((i) => i.id === id) || idea;
+        confirmModal('Delete this idea?', `“${cur.name}” will be removed from this browser.`, () => {
+          const snap = JSON.stringify(state);
           state.ideas = state.ideas.filter((i) => i.id !== id);
-          logActivity('idea.deleted', `Idea deleted: ${idea.name}`);
-          save();
+          logActivity('idea.deleted', `Idea deleted: ${cur.name}`);
+          if (!save(snap)) {
+            closeModal();
+            refresh();
+            return;
+          }
           closeModal();
           toast('Idea deleted');
           refresh();
@@ -1376,7 +1662,10 @@
           const overall = Math.round((dims.reduce((sum, d) => sum + d.score, 0) / dims.length) * 10) / 10;
           const verdict = ['promising', 'promising_with_risks', 'weak', 'insufficient_info'].includes(data.verdict) ? data.verdict : 'promising_with_risks';
           const arr = (val) => (Array.isArray(val) ? val.map((x) => String(x)).slice(0, 8) : []);
-          idea.analysis = {
+          const target = state.ideas.find((i) => i.id === id);
+          if (!target) throw new Error('This idea no longer exists.');
+          const snap = JSON.stringify(state);
+          target.analysis = {
             overall_score: overall,
             verdict,
             summary: String(data.summary || '').slice(0, 1200),
@@ -1387,18 +1676,24 @@
             model: res.model,
             analyzed_at: now(),
           };
-          idea.updatedAt = now();
-          logActivity('idea.analyzed', `Idea analyzed: ${idea.name} (${overall}/10)`);
-          save();
+          target.updatedAt = now();
+          logActivity('idea.analyzed', `Idea analyzed: ${target.name} (${overall}/10)`);
+          if (!save(snap)) {
+            refresh();
+            if ($('#modal-root').dataset.ideaId === id) render();
+            return;
+          }
           toast('Idea analyzed');
           refresh();
-          render();
+          if ($('#modal-root').dataset.ideaId === id) render();
         } catch (err) {
-          btn.disabled = false;
-          btn.innerHTML = `${svgIcon('spark', 14)} Analyze with AI`;
-          if (errBox) {
-            errBox.textContent = err.message || 'Analysis failed.';
-            errBox.style.display = '';
+          if ($('#modal-root').dataset.ideaId === id && btn.isConnected) {
+            btn.disabled = false;
+            btn.innerHTML = `${svgIcon('spark', 14)} Analyze with AI`;
+            if (errBox) {
+              errBox.textContent = err.message || 'Analysis failed.';
+              errBox.style.display = '';
+            }
           } else {
             toast(err.message || 'Analysis failed.');
           }
@@ -1423,15 +1718,15 @@
           const tasks = state.tasks.filter((t) => t.projectId === p.id);
           const done = tasks.filter((t) => t.done).length;
           const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
-          return `<article class="glass project-card" data-id="${p.id}">
+          return `<article class="glass project-card" data-id="${esc(p.id)}">
             <div class="project-head">
               <div><h3>${esc(p.name)}</h3>${p.description ? `<div style="font-size:13px;margin-top:4px;color:var(--muted)">${esc(p.description)}</div>` : ''}</div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                 <span class="chip">${tasks.length ? `${done}/${tasks.length} tasks` : 'No tasks'}</span>
                 ${p.targetDate ? `<span class="chip blue">Target ${esc(p.targetDate)}</span>` : ''}
                 ${p.ideaId ? '<span class="chip violet">From idea</span>' : ''}
-                <button class="btn btn-sm" data-plan-project="${p.id}" ${aiConfigured() ? '' : 'disabled title="Connect an AI provider in Settings to plan with AI"'}>${svgIcon('spark', 13)} Plan with AI</button>
-                <button class="btn btn-sm btn-danger" data-del-project="${p.id}">${svgIcon('trash', 13)} Delete</button>
+                <button class="btn btn-sm" data-plan-project="${esc(p.id)}" ${aiConfigured() ? '' : 'disabled title="Connect an AI provider in Settings to plan with AI"'}>${svgIcon('spark', 13)} Plan with AI</button>
+                <button class="btn btn-sm btn-danger" data-del-project="${esc(p.id)}">${svgIcon('trash', 13)} Delete</button>
               </div>
             </div>
             <div class="progress"><i style="width:${pct}%"></i></div>
@@ -1439,10 +1734,10 @@
             ${tasks
               .map(
                 (t) =>
-                  `<div class="task ${t.done ? 'done' : ''}"><input type="checkbox" data-toggle-task="${t.id}" ${t.done ? 'checked' : ''} aria-label="Toggle task ${esc(t.title)}"><span class="t">${esc(t.title)}</span><button class="btn btn-sm btn-ghost btn-icon" data-del-task="${t.id}" aria-label="Delete task">${svgIcon('trash', 13)}</button></div>`
+                  `<div class="task ${t.done ? 'done' : ''}"><input type="checkbox" data-toggle-task="${esc(t.id)}" ${t.done ? 'checked' : ''} aria-label="Toggle task ${esc(t.title)}"><span class="t">${esc(t.title)}</span><button class="btn btn-sm btn-ghost btn-icon" data-del-task="${esc(t.id)}" aria-label="Delete task">${svgIcon('trash', 13)}</button></div>`
               )
               .join('')}
-            <form class="add-task" data-add-task="${p.id}"><input class="input" name="title" placeholder="Add a task…" maxlength="180" required autocomplete="off"><button class="btn btn-sm" type="submit">Add</button></form>
+            <form class="add-task" data-add-task="${esc(p.id)}"><input class="input" name="title" placeholder="Add a task…" maxlength="180" required autocomplete="off"><button class="btn btn-sm" type="submit">Add</button></form>
           </article>`;
         })
         .join('');
@@ -1454,9 +1749,13 @@
       e.preventDefault();
       const title = String(new FormData(f).get('title') || '').trim();
       if (!title) return;
+      const snap = JSON.stringify(state);
       state.tasks.push({ id: uid(), projectId: f.dataset.addTask, title, done: false, createdAt: now() });
       logActivity('task.created', `Task added: ${title}`);
-      save();
+      if (!save(snap)) {
+        draw();
+        return;
+      }
       draw();
     });
     list.addEventListener('change', (e) => {
@@ -1464,9 +1763,13 @@
       if (!cb) return;
       const t = state.tasks.find((x) => x.id === cb.dataset.toggleTask);
       if (!t) return;
+      const snap = JSON.stringify(state);
       t.done = cb.checked;
       logActivity('task.updated', `Task ${cb.checked ? 'completed' : 'reopened'}: ${t.title}`);
-      save();
+      if (!save(snap)) {
+        draw();
+        return;
+      }
       draw();
     });
     list.addEventListener('click', (e) => {
@@ -1478,9 +1781,13 @@
       const delT = e.target.closest('[data-del-task]');
       if (delT) {
         const t = state.tasks.find((x) => x.id === delT.dataset.delTask);
+        const snap = JSON.stringify(state);
         state.tasks = state.tasks.filter((x) => x.id !== delT.dataset.delTask);
         if (t) logActivity('task.deleted', `Task deleted: ${t.title}`);
-        save();
+        if (!save(snap)) {
+          draw();
+          return;
+        }
         draw();
         return;
       }
@@ -1489,10 +1796,15 @@
         const p = state.projects.find((x) => x.id === delP.dataset.delProject);
         if (!p) return;
         confirmModal('Delete this project?', `“${p.name}” and its tasks will be removed from this browser.`, () => {
+          const snap = JSON.stringify(state);
           state.projects = state.projects.filter((x) => x.id !== p.id);
           state.tasks = state.tasks.filter((x) => x.projectId !== p.id);
           logActivity('project.deleted', `Project deleted: ${p.name}`);
-          save();
+          if (!save(snap)) {
+            closeModal();
+            draw();
+            return;
+          }
           closeModal();
           toast('Project deleted');
           draw();
@@ -1518,6 +1830,7 @@
       const fd = new FormData(form);
       const name = String(fd.get('name') || '').trim();
       if (!name) return;
+      const snap = JSON.stringify(state);
       state.projects.unshift({
         id: uid(),
         name,
@@ -1526,7 +1839,7 @@
         createdAt: now(),
       });
       logActivity('project.created', `Project created: ${name}`);
-      save();
+      if (!save(snap)) return;
       closeModal();
       toast('Project created');
       done();
@@ -1560,6 +1873,7 @@
         temperature: 0.3,
         maxTokens: 900,
       });
+      if (!out.isConnected) return;
       const data = extractJson(res.text);
       const existing = new Set(state.tasks.filter((t) => t.projectId === project.id).map((t) => String(t.title).toLowerCase().trim()));
       const proposals = (Array.isArray(data.tasks) ? data.tasks : [])
@@ -1587,15 +1901,20 @@
           toast('Select at least one task.');
           return;
         }
+        const snap = JSON.stringify(state);
         for (const t of chosen) state.tasks.push({ id: uid(), projectId: project.id, title: t.title, done: false, createdAt: now() });
         logActivity('project.planned', `${chosen.length} AI-planned task${chosen.length === 1 ? '' : 's'} added to ${project.name}`);
-        save();
+        if (!save(snap)) {
+          done();
+          return;
+        }
         closeModal();
         toast(`${chosen.length} task${chosen.length === 1 ? '' : 's'} added`);
         done();
       });
     } catch (err) {
-      out.innerHTML = `<div class="note err">${esc(err.message || 'The plan failed.')}</div>`;
+      if (out.isConnected) out.innerHTML = `<div class="note err">${esc(err.message || 'The plan failed.')}</div>`;
+      else toast(err.message || 'The plan failed.');
     }
   }
 
@@ -1619,7 +1938,7 @@
       list.innerHTML = `<div class="grid cards">${items
         .map(
           (n) =>
-            `<article class="glass note-card" data-id="${n.id}" tabindex="0" role="button" aria-label="Open note ${esc(n.title)}"><h3>${esc(n.title)}</h3><div class="snippet">${esc(String(n.content || '').slice(0, 420))}</div><div class="meta"><span>${esc(relTime(n.createdAt))}</span><span>${esc(num(String(n.content || '').length))} chars</span></div></article>`
+            `<article class="glass note-card" data-id="${esc(n.id)}" tabindex="0" role="button" aria-label="Open note ${esc(n.title)}"><h3>${esc(n.title)}</h3><div class="snippet">${esc(String(n.content || '').slice(0, 420))}</div><div class="meta"><span>${esc(relTime(n.createdAt))}</span><span>${esc(num(String(n.content || '').length))} chars</span></div></article>`
         )
         .join('')}</div>`;
     };
@@ -1682,6 +2001,7 @@
         return;
       }
       const batch = files.slice(0, MAX_NOTE_FILES);
+      const snap = JSON.stringify(state);
       let added = 0;
       let skipped = 0;
       for (const f of batch) {
@@ -1704,7 +2024,11 @@
       }
       if (added) {
         logActivity('note.created', `${added} note${added === 1 ? '' : 's'} added from files`);
-        save();
+        if (!save(snap)) {
+          done();
+          e.target.value = '';
+          return;
+        }
         closeModal();
         toast(`${added} note${added === 1 ? '' : 's'} added${skipped ? `, ${skipped} skipped` : ''}`);
         done();
@@ -1720,16 +2044,22 @@
       let content = String(fd.get('content') || '').trim();
       if (!title || !content) return;
       if (content.length > MAX_NOTE_CHARS) content = content.slice(0, MAX_NOTE_CHARS);
-      if (existing) {
-        existing.title = title;
-        existing.content = content;
-        existing.updatedAt = now();
+      const cur = existing ? state.notes.find((n) => n.id === editId) : null;
+      if (existing && !cur) {
+        toast('This note no longer exists.');
+        return;
+      }
+      const snap = JSON.stringify(state);
+      if (cur) {
+        cur.title = title;
+        cur.content = content;
+        cur.updatedAt = now();
         logActivity('note.updated', `Note updated: ${title}`);
       } else {
         state.notes.unshift({ id: uid(), title, content, createdAt: now(), updatedAt: now() });
         logActivity('note.created', `Note added: ${title}`);
       }
-      save();
+      if (!save(snap)) return;
       closeModal();
       toast(existing ? 'Note saved' : 'Note added');
       done();
@@ -1753,9 +2083,14 @@
     );
     $('#note-del').addEventListener('click', () => {
       confirmModal('Delete this note?', `“${n.title}” will be removed from this browser.`, () => {
+        const snap = JSON.stringify(state);
         state.notes = state.notes.filter((x) => x.id !== id);
         logActivity('note.deleted', `Note deleted: ${n.title}`);
-        save();
+        if (!save(snap)) {
+          closeModal();
+          refresh();
+          return;
+        }
         closeModal();
         toast('Note deleted');
         refresh();
@@ -1794,7 +2129,7 @@
           configured
             ? `<div class="chat-prompts">${prompts.map((p) => `<button class="btn btn-sm" type="button" data-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
                <form class="chat-form" id="chat-form"><textarea class="input" id="chat-input" placeholder="Ask the Brain…" rows="1" maxlength="4000"></textarea><button class="btn chat-stop" type="button" id="chat-stop">${svgIcon('stop', 14)} Stop</button><button class="btn btn-primary" type="submit" id="chat-send">${svgIcon('send', 15)} Send</button></form>`
-            : `<div class="chat-lock"><span>Connect your own AI provider in Settings to chat with the Brain. Your key stays in this browser.</span><a class="btn btn-primary btn-sm" href="#/settings">Open settings</a></div>`
+            : `<div class="chat-lock"><span>Connect your own AI provider in Settings to chat with the Brain. Your key stays in this browser. Ollama on localhost needs no key.</span><a class="btn btn-primary btn-sm" href="#/settings">Open settings</a></div>`
         }
       </div>`;
     const log = $('#chat-log', main);
@@ -1822,8 +2157,13 @@
     $('#clear-chat', main).addEventListener('click', () => {
       if (!state.chat.length) return;
       confirmModal('Clear chat?', 'The conversation in this browser will be deleted.', () => {
+        const snap = JSON.stringify(state);
         state.chat = [];
-        save();
+        if (!save(snap)) {
+          closeModal();
+          drawChat();
+          return;
+        }
         closeModal();
         drawChat();
       });
@@ -1859,9 +2199,18 @@
       const sendBtn = $('#chat-send', main);
       if (sendBtn) sendBtn.disabled = true;
       if (stopBtn) stopBtn.classList.add('show');
+      const snapUser = JSON.stringify(state);
       state.chat.push({ role: 'user', content: text, at: now() });
       state.chat = state.chat.slice(-24);
-      save();
+      if (!save(snapUser)) {
+        chatBusy = false;
+        input.disabled = false;
+        input.value = text;
+        if (sendBtn) sendBtn.disabled = false;
+        if (stopBtn) stopBtn.classList.remove('show');
+        drawChat();
+        return;
+      }
       drawChat();
       const bubble = document.createElement('div');
       bubble.className = 'msg assistant';
@@ -1895,28 +2244,43 @@
             }
           },
         });
+        if (activeChatAbort !== controller) return;
+        const snapReply = JSON.stringify(state);
         state.chat.push({ role: 'assistant', content: res.text, model: res.model, at: now() });
         logActivity('brain.chat', `Question to the Brain: ${text.replace(/\s+/g, ' ').slice(0, 80)}`);
-        save();
+        if (!save(snapReply)) {
+          state.chat.push({ role: 'assistant', content: res.text, model: res.model, at: now() });
+          finish();
+          drawChat();
+          toast('Reply is shown but could not be saved: browser storage is full.', 6000);
+          return;
+        }
         finish();
         drawChat();
-        input.focus();
+        if (input.isConnected) input.focus();
       } catch (err) {
+        if (activeChatAbort !== controller) return;
         if (err && err.name === 'AbortError') {
           if (streamText.trim()) {
+            const snapStop = JSON.stringify(state);
             state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
-            save();
-            toast('Reply stopped. Partial answer saved.');
+            if (!save(snapStop)) {
+              state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
+              toast('Partial answer shown but not saved: browser storage is full.', 6000);
+            } else {
+              toast('Reply stopped. Partial answer saved.');
+            }
           } else {
             toast('Stopped');
           }
           finish();
           drawChat();
-          input.focus();
+          if (input.isConnected) input.focus();
         } else {
           if (streamText.trim()) {
+            const snapPart = JSON.stringify(state);
             state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
-            save();
+            if (!save(snapPart)) state.chat.push({ role: 'assistant', content: streamText, model: state.settings.model, at: now(), stopped: true });
           }
           finish();
           drawChat();
@@ -1925,7 +2289,7 @@
           errEl.textContent = err.message || 'The request failed.';
           log.appendChild(errEl);
           log.scrollTop = log.scrollHeight;
-          input.focus();
+          if (input.isConnected) input.focus();
         }
       }
     });
@@ -2099,7 +2463,7 @@
       const pts = rows.map((r, i) => `${x(i, rows.length).toFixed(1)},${y(r.cash).toFixed(1)}`).join(' ');
       svg += `<polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${pts}"/>`;
     }
-    svg += `<text x="${padL}" y="${H - 6}" fill="#6b7a90" font-size="11">Month 1</text><text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#6b7a90" font-size="11">Month ${result.base.rows.length}</text></svg>`;
+    svg += `<text x="${padL}" y="${H - 6}" fill="#8493a8" font-size="11">Month 1</text><text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#8493a8" font-size="11">Month ${result.base.rows.length}</text></svg>`;
     return svg + `<div class="legend">${series.map(([, c, l]) => `<span><i style="background:${c}"></i>${l} scenario</span>`).join('')}</div>`;
   }
   function simField(label, key, opts = {}) {
@@ -2187,7 +2551,7 @@
       savedWrap.innerHTML = state.simulations
         .map((s) => {
           const linked = s.ideaId ? state.ideas.find((i) => i.id === s.ideaId) : null;
-          return `<div class="glass card" style="margin-bottom:10px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 16px"><div><strong style="font-family:var(--display)">${esc(s.name)}</strong><div class="hint">${esc(fmtDate(s.at))} · Base profit ${esc(money(s.results?.base?.totals?.profit ?? 0))} · Ending cash ${esc(money(s.results?.base?.totals?.cash ?? 0))}</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${linked ? `<span class="chip violet">${svgIcon('link', 12)} ${esc(linked.name)}</span>` : ''}<button class="btn btn-sm" data-load-sim="${s.id}">Load</button><button class="btn btn-sm btn-danger" data-del-sim="${s.id}">${svgIcon('trash', 13)}</button></div></div>`;
+          return `<div class="glass card" style="margin-bottom:10px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 16px"><div><strong style="font-family:var(--display)">${esc(s.name)}</strong><div class="hint">${esc(fmtDate(s.at))} · Base profit ${esc(money(s.results?.base?.totals?.profit ?? 0))} · Ending cash ${esc(money(s.results?.base?.totals?.cash ?? 0))}</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${linked ? `<span class="chip violet">${svgIcon('link', 12)} ${esc(linked.name)}</span>` : ''}<button class="btn btn-sm" data-load-sim="${esc(s.id)}">Load</button><button class="btn btn-sm btn-danger" data-del-sim="${esc(s.id)}" aria-label="Delete simulation">${svgIcon('trash', 13)}</button></div></div>`;
         })
         .join('');
     };
@@ -2209,9 +2573,14 @@
     saveBtn.addEventListener('click', () => {
       if (!simResult) return;
       promptModal('Save simulation', 'Name', 'e.g. Base plan 2027', `Simulation ${state.simulations.length + 1}`, (name) => {
+        const snap = JSON.stringify(state);
         state.simulations.unshift({ id: uid(), name, inputs: { ...simInputs }, ideaId: simInputs.ideaId || '', results: simResult, at: now() });
         logActivity('simulation.saved', `Simulation saved: ${name}`);
-        save();
+        if (!save(snap)) {
+          closeModal();
+          drawSaved();
+          return;
+        }
         closeModal();
         toast('Simulation saved');
         drawSaved();
@@ -2222,7 +2591,7 @@
       if (load) {
         const s = state.simulations.find((x) => x.id === load.dataset.loadSim);
         if (!s) return;
-        simInputs = { ...SIM_DEFAULTS, ideaId: '', ...s.inputs };
+        simInputs = { ...SIM_DEFAULTS, ...s.inputs, ideaId: s.ideaId || '' };
         simResult = s.results || runSimulation(simInputs);
         applyInputsToForm();
         renderOut();
@@ -2234,9 +2603,14 @@
         const s = state.simulations.find((x) => x.id === del.dataset.delSim);
         if (!s) return;
         confirmModal('Delete this simulation?', `“${s.name}” will be removed from this browser.`, () => {
+          const snap = JSON.stringify(state);
           state.simulations = state.simulations.filter((x) => x.id !== s.id);
           logActivity('simulation.deleted', `Simulation deleted: ${s.name}`);
-          save();
+          if (!save(snap)) {
+            closeModal();
+            drawSaved();
+            return;
+          }
           closeModal();
           drawSaved();
         });
@@ -2262,29 +2636,36 @@
   async function importWorkspaceFile(file) {
     try {
       const parsed = JSON.parse(await file.text());
-      if (!parsed || typeof parsed !== 'object' || !parsed.workspace || typeof parsed.workspace !== 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !parsed.workspace || typeof parsed.workspace !== 'object') {
         throw new Error('This file does not look like an AVEL BRAIN export.');
       }
-      const d = defaultState();
-      const keepKey = (parsed.settings && String(parsed.settings.apiKey || '').trim()) || state.settings.apiKey || '';
-      state = {
-        ...d,
-        ...parsed,
-        workspace: { ...d.workspace, ...(parsed.workspace || {}), onboarded: true },
-        settings: { ...d.settings, ...(parsed.settings || {}), apiKey: keepKey },
-        usage: { ...d.usage, ...(parsed.usage || {}) },
-        ideas: Array.isArray(parsed.ideas) ? parsed.ideas : [],
-        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-        notes: Array.isArray(parsed.notes) ? parsed.notes : [],
-        simulations: Array.isArray(parsed.simulations) ? parsed.simulations : [],
-        activity: Array.isArray(parsed.activity) ? parsed.activity : [],
-        chat: Array.isArray(parsed.chat) ? parsed.chat : [],
+      const incoming = normalizeState(parsed);
+      incoming.workspace.onboarded = true;
+      incoming.settings.apiKey = String((parsed.settings && parsed.settings.apiKey) || '').trim() || state.settings.apiKey || '';
+      const apply = () => {
+        const snap = JSON.stringify(state);
+        state = incoming;
+        logActivity('data.imported', 'Data imported from a JSON backup');
+        if (!save(snap)) {
+          closeModal();
+          renderShell();
+          return;
+        }
+        closeModal();
+        toast('Data imported');
+        renderShell();
       };
-      logActivity('data.imported', 'Data imported from a JSON backup');
-      save();
-      toast('Data imported');
-      renderShell();
+      const hasData = [state.ideas, state.projects, state.tasks, state.notes, state.simulations, state.chat].some((list) => list.length > 0);
+      if (!hasData) {
+        apply();
+        return;
+      }
+      confirmModal(
+        'Replace current data?',
+        `This backup has ${incoming.ideas.length} idea${incoming.ideas.length === 1 ? '' : 's'}, ${incoming.projects.length} project${incoming.projects.length === 1 ? '' : 's'} and ${incoming.notes.length} note${incoming.notes.length === 1 ? '' : 's'}. Importing replaces everything currently in this browser. Export first if you want to keep a copy.`,
+        apply,
+        'Replace data'
+      );
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not import this file.');
     }
@@ -2300,7 +2681,7 @@
     return items;
   }
   function openPalette() {
-    if (!state.workspace.onboarded) return;
+    if (!state.workspace.onboarded || $('#modal-root').innerHTML.trim()) return;
     const actions = [
       { group: 'Actions', icon: 'plus', title: 'New idea', sub: 'Capture an idea', run: () => ideaForm(null, () => renderShell()) },
       { group: 'Actions', icon: 'plus', title: 'New project', sub: 'Plan work with tasks', run: () => projectForm(() => renderShell()) },
@@ -2313,7 +2694,7 @@
     ];
     const data = collectPaletteItems();
     openModal(
-      `<div class="palette"><div class="palette-search">${svgIcon('search', 18)}<input id="palette-input" placeholder="Search ideas, projects, notes, tasks, simulations…" autocomplete="off" spellcheck="false" aria-label="Search workspace"><kbd>Esc</kbd></div><div class="palette-list" id="palette-list"></div><div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> open search</span></div></div>`
+      `<div class="palette"><div class="palette-search">${svgIcon('search', 18)}<input id="palette-input" placeholder="Search ideas, projects, notes, tasks, simulations…" autocomplete="off" spellcheck="false" role="combobox" aria-label="Search workspace" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"><kbd>Esc</kbd></div><div class="palette-list" id="palette-list" role="listbox" aria-label="Search results"></div><div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd> open search</span></div></div>`
     );
     const input = $('#palette-input');
     const list = $('#palette-list');
@@ -2326,22 +2707,29 @@
       active = 0;
       if (!results.length) {
         list.innerHTML = `<div class="palette-empty">No match for “${esc(input.value.trim())}”.</div>`;
+        input.setAttribute('aria-activedescendant', '');
         return;
       }
       let html = '';
       let lastGroup = '';
       results.forEach((it, idx) => {
         if (it.group !== lastGroup) {
-          html += `<div class="palette-group">${esc(it.group)}</div>`;
+          html += `<div class="palette-group" role="presentation">${esc(it.group)}</div>`;
           lastGroup = it.group;
         }
-        html += `<button type="button" class="palette-item ${idx === active ? 'active' : ''}" data-idx="${idx}">${svgIcon(it.icon || 'spark', 16)}<span class="pi-main"><span class="pi-title">${esc(it.title)}</span><span class="pi-sub">${esc(it.sub || '')}</span></span></button>`;
+        html += `<button type="button" role="option" id="palette-opt-${idx}" aria-selected="${idx === active}" class="palette-item ${idx === active ? 'active' : ''}" data-idx="${idx}">${svgIcon(it.icon || 'spark', 16)}<span class="pi-main"><span class="pi-title">${esc(it.title)}</span><span class="pi-sub">${esc(it.sub || '')}</span></span></button>`;
       });
       list.innerHTML = html;
+      input.setAttribute('aria-activedescendant', 'palette-opt-0');
     };
     const setActive = (idx) => {
       active = idx;
-      $$('.palette-item', list).forEach((el, i) => el.classList.toggle('active', i === active));
+      $$('.palette-item', list).forEach((el, i) => {
+        const on = i === active;
+        el.classList.toggle('active', on);
+        el.setAttribute('aria-selected', String(on));
+      });
+      input.setAttribute('aria-activedescendant', 'palette-opt-' + active);
       const cur = list.querySelector('.palette-item.active');
       if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
     };
@@ -2398,15 +2786,15 @@
               <button class="btn btn-sm" type="button" data-preset="groq">Groq</button>
               <button class="btn btn-sm" type="button" data-preset="ollama">Ollama (local)</button>
             </div>
-            <p class="hint" style="margin:0 0 12px">Presets fill the provider and base URL. After that, enter the model and your API key.</p>
+            <p class="hint" style="margin:0 0 12px">Presets fill the provider and base URL. After that, enter the model and your API key (not needed for local Ollama).</p>
             <label class="field"><span class="lbl">Provider</span><select class="input" name="provider" id="ai-provider">
               <option value="openai" ${s.settings.provider === 'openai' ? 'selected' : ''}>OpenAI or OpenAI-compatible (OpenRouter, Groq, Ollama…)</option>
               <option value="anthropic" ${s.settings.provider === 'anthropic' ? 'selected' : ''}>Anthropic (Claude)</option>
               <option value="gemini" ${s.settings.provider === 'gemini' ? 'selected' : ''}>Google Gemini</option>
             </select></label>
-            <label class="field"><span class="lbl">Base URL (OpenAI-compatible only)</span><input class="input" name="baseUrl" value="${esc(s.settings.baseUrl || '')}" placeholder="https://api.openai.com/v1"><span class="hint">OpenAI: https://api.openai.com/v1 · Ollama: http://localhost:11434/v1 (start Ollama with OLLAMA_ORIGINS=*). Ignored for Anthropic and Gemini.</span></label>
+            <label class="field"><span class="lbl">Base URL (OpenAI-compatible only)</span><input class="input" name="baseUrl" value="${esc(s.settings.provider === 'openai' ? s.settings.baseUrl || '' : '')}" placeholder="https://api.openai.com/v1"><span class="hint">OpenAI: https://api.openai.com/v1 · Ollama: http://localhost:11434/v1 (start Ollama with OLLAMA_ORIGINS=*; no API key needed on localhost). Used only for OpenAI-compatible providers; Anthropic and Gemini use their official endpoints.</span></label>
             <label class="field"><span class="lbl">Model</span><input class="input" name="model" value="${esc(s.settings.model || '')}" placeholder="e.g. gpt-4o-mini, claude-3-5-haiku-latest, gemini-2.0-flash"></label>
-            <label class="field"><span class="lbl">API key</span><input class="input" type="password" name="apiKey" value="${esc(s.settings.apiKey || '')}" placeholder="Paste your key" autocomplete="off"><span class="hint">Stored only in this browser's local storage. Requests go directly from your browser to the provider. Anyone with access to this browser profile can read it, so use a limited key.</span></label>
+            <label class="field"><span class="lbl">API key</span><input class="input" type="password" name="apiKey" value="${esc(s.settings.apiKey || '')}" placeholder="Paste your key" autocomplete="off"><span class="hint">Not needed for Ollama on localhost. Stored only in this browser's local storage. Requests go directly from your browser to the provider. Anyone with access to this browser profile can read it, so use a limited key.</span></label>
             <div id="ai-test-out" class="note" style="display:none;margin-bottom:12px"></div>
             <div class="actions"><button class="btn btn-primary" type="submit">Save AI settings</button><button class="btn" type="button" id="ai-test">Test connection</button></div>
           </form>
@@ -2428,21 +2816,28 @@
     wsForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(wsForm);
+      const snap = JSON.stringify(state);
       state.workspace.name = String(fd.get('name') || '').trim() || state.workspace.name;
       state.workspace.owner = String(fd.get('owner') || '').trim();
       state.workspace.currency = String(fd.get('currency') || 'USD');
       state.workspace.language = String(fd.get('language') || 'en');
       logActivity('workspace.updated', 'Workspace settings updated');
-      save();
+      if (!save(snap)) {
+        renderShell();
+        return;
+      }
       toast('Workspace saved');
       renderShell();
     });
 
     const aiForm = $('#ai-form', main);
+    syncProviderFields(aiForm);
+    aiForm.querySelector('[name="provider"]').addEventListener('change', () => syncProviderFields(aiForm));
     aiForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      const snap = JSON.stringify(state);
       state.settings = aiConfigFromForm(aiForm);
-      save();
+      if (!save(snap)) return;
       toast('AI settings saved');
     });
     $('#ai-test', main).addEventListener('click', () => runConnectionTest(aiConfigFromForm(aiForm), $('#ai-test-out', main), $('#ai-test', main)));
@@ -2460,10 +2855,11 @@
         if (!p) return;
         aiForm.querySelector('[name="provider"]').value = p.provider;
         aiForm.querySelector('[name="baseUrl"]').value = p.baseUrl;
+        syncProviderFields(aiForm);
         const modelEl = aiForm.querySelector('[name="model"]');
         modelEl.placeholder = 'e.g. ' + p.placeholder;
         modelEl.focus();
-        toast(`${b.textContent} preset filled. Enter the model and your API key.`);
+        toast(`${b.textContent} preset filled. Enter the model${b.dataset.preset === 'ollama' ? ' (no API key needed for local Ollama)' : ' and your API key'}.`);
       })
     );
 
@@ -2472,6 +2868,7 @@
     $('#import-file', main).addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];
       if (f) importWorkspaceFile(f);
+      e.target.value = '';
     });
     $('#reset-btn', main).addEventListener('click', () => {
       confirmModal(
@@ -2483,7 +2880,21 @@
           } catch {
             /* ignore */
           }
+          if (activeChatAbort) {
+            try {
+              activeChatAbort.abort();
+            } catch {
+              /* ignore */
+            }
+          }
+          activeChatAbort = null;
+          chatBusy = false;
           state = defaultState();
+          ideasQuery = '';
+          notesQuery = '';
+          simInputs = { ...SIM_DEFAULTS, ideaId: '' };
+          simResult = null;
+          pendingStorageRefresh = false;
           onboardStep = 1;
           onboardDraft.owner = '';
           onboardDraft.workspace = '';
@@ -2514,10 +2925,34 @@
     if (e.key === 'Escape') {
       if (document.body.classList.contains('nav-open')) document.body.classList.remove('nav-open');
       closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const modal = $('#modal-root .modal');
+      if (!modal) return;
+      const focusables = $$('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])', modal).filter((el) => !el.disabled && el.getClientRects().length > 0);
+      if (!focusables.length) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (!modal.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+      return;
     }
     if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'k') {
       e.preventDefault();
-      if ($('#palette-input')) return;
+      if ($('#modal-root').innerHTML.trim()) return;
       if (!state.workspace.onboarded) return;
       openPalette();
     }
@@ -2525,7 +2960,11 @@
   window.addEventListener('storage', (e) => {
     if (e.key !== STORAGE_KEY) return;
     state = loadState();
-    if ($('#palette-input')) return;
+    if ($('#modal-root').innerHTML.trim()) {
+      pendingStorageRefresh = true;
+      toast('Workspace changed in another tab. Close this dialog to refresh.', 5000);
+      return;
+    }
     if (state.workspace.onboarded) renderShell();
     else renderOnboarding();
     toast('Workspace updated from another tab');
