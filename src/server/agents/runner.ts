@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { db, query, queryOne } from '../db';
 import { ApiError, notFound } from '../http';
 import { logActivity, record } from '../events';
+import { emitNeural, neuralRegionForAgent, toolName, toolRoute } from '../neural';
 import { cancelQueuedJobs, enqueue } from '../jobs';
 import { chatRole } from '../ai/router';
 import type { ChatMessage, ToolCall } from '../ai/types';
@@ -189,6 +190,20 @@ async function finishRun(run: AgentRunRow, agent: AgentRow | null, status: 'comp
   } else {
     await logActivity({ workspaceId: run.workspace_id, actorType: 'agent', actorId: agent?.id ?? null, actorName: name, action: 'agent.stopped', entityType: 'agent_run', entityId: run.id, summary: `${name} was stopped: ${snippet}` });
   }
+  await emitNeural({
+    workspaceId: run.workspace_id,
+    opKey: `agent:${run.id}`,
+    kind: status === 'completed' ? 'agent.completed' : status === 'failed' ? 'agent.failed' : 'agent.stopped',
+    tone: status === 'completed' ? 'output' : status === 'failed' ? 'error' : 'neutral',
+    region: status === 'completed' ? 'output' : neuralRegionForAgent(agent?.key),
+    status: status === 'failed' ? 'failed' : 'complete',
+    label: status === 'completed' ? `${name} completed a task` : status === 'failed' ? `${name} failed a task` : `${name} stopped`,
+    detail: status === 'completed' ? snippet : (error ?? snippet).slice(0, 160),
+    agentKey: agent?.key ?? null,
+    actorName: name,
+    entityType: 'agent_run',
+    entityId: run.id,
+  });
 }
 
 /**
@@ -266,6 +281,34 @@ async function processToolCalls(args: {
       state.pending = { approvalId, call, remaining: calls.slice(i + 1) };
       await d.query(`UPDATE agent_runs SET status = 'waiting_approval', state = $1::jsonb, step_count = $2 WHERE id = $3`, [JSON.stringify(state), step, run.id]);
       await addStep(run, 'approval', summary, 'send_email', parsed.data, { approval_id: approvalId });
+      await emitNeural({
+        workspaceId: run.workspace_id,
+        opKey: `approval:${approvalId}`,
+        kind: 'approval.requested',
+        tone: 'approval',
+        region: 'execution',
+        status: 'waiting',
+        label: `Approval needed: ${summary}`,
+        detail: `${agent.name} is paused until you decide`,
+        agentKey: agent.key,
+        actorName: agent.name,
+        entityType: 'approval',
+        entityId: approvalId,
+      });
+      await emitNeural({
+        workspaceId: run.workspace_id,
+        opKey: `agent:${run.id}`,
+        kind: 'agent.waiting_approval',
+        tone: 'approval',
+        region: neuralRegionForAgent(agent.key),
+        status: 'waiting',
+        label: `${agent.name} waits for approval`,
+        detail: summary.slice(0, 120),
+        agentKey: agent.key,
+        actorName: agent.name,
+        entityType: 'agent_run',
+        entityId: run.id,
+      });
       await logActivity({
         workspaceId: run.workspace_id,
         actorType: 'agent',
@@ -296,6 +339,16 @@ async function processToolCalls(args: {
         const child = await createAgentRun({ workspaceId: run.workspace_id, agentId: target.id, task: `${a.data.task}\n\n(Context: delegated by ${agent.name} during run ${run.id}.)`, userId: run.created_by, trigger: 'delegation', parentRunId: run.id });
         result = { delegated: true, run_id: child.id, agent: target.name, status: 'queued', note: 'The agent runs in the background. Its result will appear in Activity; do not wait for it.' };
       }
+      await emitNeural({
+        workspaceId: run.workspace_id,
+        kind: 'agent.delegated',
+        tone: 'execution',
+        region: 'execution',
+        status: 'progress',
+        label: result.error ? `${agent.name} could not delegate` : `${agent.name} → ${result.agent}`,
+        detail: result.error ? String(result.error).slice(0, 120) : 'Task handed to another agent',
+        agentKey: agent.key,
+      });
       await addStep(run, 'tool_call', `delegate_agent → ${a.data.agent_key}`, 'delegate_agent', a.data);
       await addStep(run, 'tool_result', result.error ? String(result.error) : `Delegated to ${result.agent}`, 'delegate_agent', null, result);
       pushToolResult(call, JSON.stringify(result));
@@ -303,6 +356,22 @@ async function processToolCalls(args: {
     }
 
     // ── Regular allowlisted tool ────────────────────────────
+    const routeInfo = toolRoute(call.name);
+    const toolOp = `run:${run.id}:tool:${call.id || i}`;
+    await emitNeural({
+      workspaceId: run.workspace_id,
+      opKey: toolOp,
+      kind: 'agent.tool_started',
+      tone: routeInfo.tone,
+      region: routeInfo.region,
+      status: 'started',
+      label: `${agent.name}: ${toolName(call.name)}`,
+      detail: `Step ${step}`,
+      agentKey: agent.key,
+      actorName: agent.name,
+      entityType: 'agent_run',
+      entityId: run.id,
+    });
     await addStep(run, 'tool_call', def.summarize(parsedArgs, null), call.name, parsedArgs);
     let result: unknown;
     let ok = true;
@@ -320,6 +389,20 @@ async function processToolCalls(args: {
     } catch {
       summaryText = ok ? `${call.name} completed` : `${call.name} failed`;
     }
+    await emitNeural({
+      workspaceId: run.workspace_id,
+      opKey: toolOp,
+      kind: ok ? 'agent.tool_completed' : 'agent.tool_failed',
+      tone: ok ? routeInfo.tone : 'error',
+      region: routeInfo.region,
+      status: ok ? 'complete' : 'failed',
+      label: `${agent.name}: ${summaryText}`,
+      detail: call.name,
+      agentKey: agent.key,
+      actorName: agent.name,
+      entityType: 'agent_run',
+      entityId: run.id,
+    });
     await addStep(run, 'tool_result', summaryText, call.name, null, result);
     pushToolResult(call, JSON.stringify(result));
   }
@@ -393,6 +476,21 @@ export async function createAgentRun(args: {
     [args.workspaceId, args.agentId, args.parentRunId ?? null, task, args.trigger ?? 'user', args.userId]
   );
   const run = res.rows[0];
+  const queuedAgent = await queryOne<{ name: string; key: string }>(`SELECT name, key FROM agents WHERE id = $1`, [args.agentId]);
+  await emitNeural({
+    workspaceId: args.workspaceId,
+    opKey: `agent:${run.id}`,
+    kind: 'agent.queued',
+    tone: 'execution',
+    region: neuralRegionForAgent(queuedAgent?.key),
+    status: 'started',
+    label: `Queued: ${queuedAgent?.name ?? 'Agent'}`,
+    detail: task.replace(/\s+/g, ' ').slice(0, 120),
+    actorName: queuedAgent?.name ?? null,
+    agentKey: queuedAgent?.key ?? null,
+    entityType: 'agent_run',
+    entityId: run.id,
+  });
   await enqueue(args.workspaceId, 'agent.run', { runId: run.id }, { maxAttempts: 1 });
   await logActivity({ workspaceId: args.workspaceId, actorType: 'user', actorId: args.userId, action: 'agent.run_queued', entityType: 'agent_run', entityId: run.id, summary: `Agent task queued: ${task.replace(/\s+/g, ' ').slice(0, 90)}` });
   return run;
@@ -423,6 +521,20 @@ export async function executeAgentRun(runId: string): Promise<void> {
   }
   const d = await db();
   await d.query(`UPDATE agent_runs SET status = 'running', started_at = COALESCE(started_at, now()) WHERE id = $1`, [run.id]);
+  await emitNeural({
+    workspaceId: run.workspace_id,
+    opKey: `agent:${run.id}`,
+    kind: 'agent.started',
+    tone: 'execution',
+    region: neuralRegionForAgent(agent.key),
+    status: 'progress',
+    label: `${agent.name} is working`,
+    detail: run.task.replace(/\s+/g, ' ').slice(0, 120),
+    agentKey: agent.key,
+    actorName: agent.name,
+    entityType: 'agent_run',
+    entityId: run.id,
+  });
   const ctx: AgentToolContext = { workspaceId: run.workspace_id, userId: actor.id, agentId: agent.id, agentKey: agent.key, agentName: agent.name, runId: run.id, depth: run.parent_run_id ? 1 : 0 };
 
   let state: RunState;
@@ -462,6 +574,20 @@ export async function resumeAgentRun(runId: string): Promise<void> {
   }
   const d = await db();
   await d.query(`UPDATE agent_runs SET status = 'running', error = NULL WHERE id = $1`, [run.id]);
+  await emitNeural({
+    workspaceId: run.workspace_id,
+    opKey: `agent:${run.id}`,
+    kind: 'agent.resumed',
+    tone: 'execution',
+    region: neuralRegionForAgent(agent.key),
+    status: 'progress',
+    label: `${agent.name} resumed work`,
+    detail: 'Approval decided',
+    agentKey: agent.key,
+    actorName: agent.name,
+    entityType: 'agent_run',
+    entityId: run.id,
+  });
   const ctx: AgentToolContext = { workspaceId: run.workspace_id, userId: actor.id, agentId: agent.id, agentKey: agent.key, agentName: agent.name, runId: run.id, depth: run.parent_run_id ? 1 : 0 };
   const step = run.step_count ?? 0;
   if (state.remaining?.length) {
@@ -521,6 +647,19 @@ export async function decideApproval(args: {
     summary: `${userName} ${decision} ${approval.action === 'send_email' ? 'an email' : approval.action}: ${approval.summary}`,
     brain: { type: 'approval.decided', title: `Approval ${decision}: ${approval.summary.slice(0, 80)}`, detail: `by ${userName}`, entityType: 'approval', entityId: approvalId, nodeKey: 'agent:ceo', weight: 1.2 },
   });
+  await emitNeural({
+    workspaceId,
+    opKey: `approval:${approvalId}`,
+    kind: 'approval.decided',
+    tone: 'approval',
+    region: 'execution',
+    status: 'complete',
+    label: `${decision === 'approved' ? 'Approved' : 'Rejected'}: ${approval.summary}`,
+    detail: `Decided by ${userName}${decision === 'approved' ? ' · result: ' + message : ''}`,
+    actorName: userName,
+    entityType: 'approval',
+    entityId: approvalId,
+  });
 
   if (approval.agent_run_id) {
     const run = await queryOne<AgentRunRow>(`SELECT * FROM agent_runs WHERE id = $1 AND workspace_id = $2`, [approval.agent_run_id, workspaceId]);
@@ -561,6 +700,7 @@ export async function haltWorkspaceAgents(workspaceId: string, userId: string, u
     meta: { cancelled_jobs: cancelledJobs },
     brain: { type: 'agents.halted', title: 'Emergency stop activated', detail: reason || 'All agent workflows halted', entityType: 'workspace', entityId: workspaceId, weight: 3 },
   });
+  await emitNeural({ workspaceId, kind: 'system.halted', tone: 'error', region: 'execution', status: 'failed', label: 'Emergency stop activated', detail: reason.slice(0, 120) || 'All agent work halted', actorName: userName });
 }
 
 export async function resumeWorkspaceAgents(workspaceId: string, userId: string, userName: string): Promise<void> {
@@ -570,6 +710,7 @@ export async function resumeWorkspaceAgents(workspaceId: string, userId: string,
     [JSON.stringify({ halt_agents: false, halt_reason: null, halt_at: null }), workspaceId]
   );
   await logActivity({ workspaceId, actorType: 'user', actorId: userId, actorName: userName, action: 'agents.resumed', entityType: 'workspace', entityId: workspaceId, summary: 'Emergency stop lifted. Agents can run again.' });
+  await emitNeural({ workspaceId, kind: 'system.resumed', tone: 'execution', region: 'execution', status: 'progress', label: 'Emergency stop lifted', detail: 'Agents can run again', actorName: userName });
   await d.query(`UPDATE approvals SET status = 'rejected', decided_at = now(), decision_note = 'Auto-closed: emergency stop was active' WHERE workspace_id = $1 AND status = 'pending' AND agent_run_id IN (SELECT id FROM agent_runs WHERE workspace_id = $1 AND status = 'stopped')`, [workspaceId]);
 }
 

@@ -5,6 +5,7 @@ import { db, query, queryOne } from '../db';
 import { uploadDir } from '../config';
 import { ApiError, notFound } from '../http';
 import { record } from '../events';
+import { emitNeural } from '../neural';
 import { enqueue } from '../jobs';
 import { chatRole, embedTexts, vectorLiteral } from '../ai/router';
 import { createMemory } from '../brain/memory';
@@ -94,6 +95,8 @@ export async function processDocument(documentId: string): Promise<void> {
   const doc = await queryOne<DocumentRow>(`SELECT * FROM documents WHERE id = $1`, [documentId]);
   if (!doc) return;
   const d = await db();
+  const neuralOp = `document:${doc.id}`;
+  await emitNeural({ workspaceId: doc.workspace_id, opKey: neuralOp, kind: 'document.started', tone: 'knowledge', region: 'knowledge', status: 'started', label: 'Indexing document', detail: doc.name.slice(0, 100), actorName: 'Knowledge Center', entityType: 'document', entityId: doc.id });
   try {
     const buffer = await fs.readFile(path.join(uploadDir(), doc.storage_key || ''));
     const extracted = await extractDocument(doc.name, doc.mime || '', buffer);
@@ -193,10 +196,12 @@ export async function processDocument(documentId: string): Promise<void> {
         weight: 1.6,
       },
     });
+    await emitNeural({ workspaceId: doc.workspace_id, opKey: neuralOp, kind: 'document.completed', tone: 'knowledge', region: 'knowledge', status: 'complete', label: 'Document indexed', detail: `${doc.name.slice(0, 80)} · ${chunks.length} part${chunks.length === 1 ? '' : 's'}${embeddings ? ' · semantic' : ''}`, actorName: 'Knowledge Center', entityType: 'document', entityId: doc.id });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not process this document.';
     console.warn('[knowledge] ingest failed:', msg.slice(0, 200));
     await d.query(`UPDATE documents SET status = 'failed', error = $1, updated_at = now() WHERE id = $2`, [msg.slice(0, 500), doc.id]);
+    await emitNeural({ workspaceId: doc.workspace_id, opKey: neuralOp, kind: 'document.failed', tone: 'error', region: 'knowledge', status: 'failed', label: 'Document indexing failed', detail: `${doc.name.slice(0, 60)} · ${msg.slice(0, 100)}`, actorName: 'Knowledge Center', entityType: 'document', entityId: doc.id });
     await record({
       workspaceId: doc.workspace_id,
       actorType: 'system',

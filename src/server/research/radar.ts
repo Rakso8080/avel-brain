@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { db, query, queryOne } from '../db';
 import { ApiError, notFound } from '../http';
 import { record } from '../events';
+import { emitNeural } from '../neural';
 import { enqueue } from '../jobs';
 import { completeJson, resolveRouteForRole } from '../ai/router';
 import { createMemory } from '../brain/memory';
@@ -142,6 +143,8 @@ export async function processResearchRun(runId: string, userId: string | null): 
   if (run.status === 'completed') return;
   const d = await db();
   await d.query(`UPDATE research_runs SET status = 'running' WHERE id = $1`, [runId]);
+  const neuralOp = `research:${runId}`;
+  await emitNeural({ workspaceId: run.workspace_id, opKey: neuralOp, kind: 'research.started', tone: 'research', region: 'research', status: 'started', label: 'Researching the web', detail: run.query.replace(/\s+/g, ' ').slice(0, 110), actorName: 'Opportunity Radar', entityType: 'research_run', entityId: runId });
   let topic: TopicRow | null = null;
   if (run.topic_id) topic = await queryOne<TopicRow>(`SELECT * FROM research_topics WHERE id = $1`, [run.topic_id]);
   const year = new Date().getFullYear();
@@ -165,6 +168,7 @@ export async function processResearchRun(runId: string, userId: string | null): 
         runId,
       ]);
       await finishTopic();
+      await emitNeural({ workspaceId: run.workspace_id, opKey: neuralOp, kind: 'research.completed', tone: 'research', region: 'research', status: 'complete', label: 'Research finished: no results', detail: 'The search provider returned no results', actorName: 'Opportunity Radar', entityType: 'research_run', entityId: runId });
       return;
     }
     const sources = research.sources;
@@ -270,6 +274,7 @@ Extract the supported opportunities as JSON.`;
         weight: 2,
       },
     });
+    await emitNeural({ workspaceId: run.workspace_id, opKey: neuralOp, kind: 'research.completed', tone: 'research', region: 'research', status: 'complete', label: `Research complete: ${stored} opportunit${stored === 1 ? 'y' : 'ies'}`, detail: `${sources.length} source${sources.length === 1 ? '' : 's'} · ${q.slice(0, 70)}`, actorName: 'Opportunity Radar', entityType: 'research_run', entityId: runId });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Research failed.';
     await d.query(`UPDATE research_runs SET status = 'failed', error = $1, finished_at = now() WHERE id = $2`, [msg.slice(0, 800), runId]);
@@ -284,6 +289,7 @@ Extract the supported opportunities as JSON.`;
       entityId: runId,
       summary: `Research failed: ${msg.slice(0, 200)}`,
     });
+    await emitNeural({ workspaceId: run.workspace_id, opKey: neuralOp, kind: 'research.failed', tone: 'error', region: 'research', status: 'failed', label: 'Research failed', detail: msg.slice(0, 140), actorName: 'Opportunity Radar', entityType: 'research_run', entityId: runId });
     throw err;
   }
 }

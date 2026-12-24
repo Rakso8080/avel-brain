@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db, query, queryOne } from '../db';
 import { ApiError, notFound } from '../http';
 import { record } from '../events';
+import { emitNeural } from '../neural';
 import { enqueue } from '../jobs';
 import { completeJson, resolveRouteForRole } from '../ai/router';
 import { gatherWebSources, getWebSearchIntegration, fetchPageText, IntegrationMissingError, type GatheredSource } from '../research/search';
@@ -148,6 +149,8 @@ export async function processLegalResearch(runId: string): Promise<void> {
   if (!launch) return;
   const d = await db();
   await d.query(`UPDATE launch_research_runs SET status='running' WHERE id=$1`, [runId]);
+  const neuralOp = `legal:${runId}`;
+  await emitNeural({ workspaceId: launch.workspace_id, opKey: neuralOp, kind: 'legal_research.started', tone: 'research', region: 'research', status: 'started', label: 'Legal research', detail: `${launch.name.replace(/\s+/g, ' ').slice(0, 90)} · official sources`, actorName: 'AVEL Launch', entityType: 'launch_project', entityId: launch.id });
   await d.query(`UPDATE launch_projects SET legal_research_status='researching', legal_research_error=NULL, updated_at=now() WHERE id=$1`, [launch.id]);
 
   const finishError = async (message: string) => {
@@ -162,6 +165,7 @@ export async function processLegalResearch(runId: string): Promise<void> {
       entityId: launch.id,
       summary: `Legal research failed for ${launch.name}: ${msg.slice(0, 160)}`,
     });
+    await emitNeural({ workspaceId: launch.workspace_id, opKey: neuralOp, kind: 'legal_research.failed', tone: 'error', region: 'research', status: 'failed', label: 'Legal research failed', detail: msg.slice(0, 140), actorName: 'AVEL Launch', entityType: 'launch_project', entityId: launch.id });
   };
 
   try {
@@ -198,6 +202,7 @@ export async function processLegalResearch(runId: string): Promise<void> {
         runId,
       ]);
       await d.query(`UPDATE launch_projects SET legal_research_status='completed', legal_research_error=NULL, legal_research_at=now(), updated_at=now() WHERE id=$1`, [launch.id]);
+      await emitNeural({ workspaceId: launch.workspace_id, opKey: neuralOp, kind: 'legal_research.completed', tone: 'research', region: 'research', status: 'complete', label: 'Legal research finished: no results', detail: 'The search provider returned no results', actorName: 'AVEL Launch', entityType: 'launch_project', entityId: launch.id });
       return;
     }
 
@@ -394,6 +399,7 @@ Map only the requirements supported by these sources. Remember: no invented dead
       summary: `Legal research completed for ${launch.name}: ${mapped} possible requirements from ${sources.length} sources`,
       meta: { model, requirements: mapped, inserted, updated, superseded, skipped, sources: sources.length },
     });
+    await emitNeural({ workspaceId: launch.workspace_id, opKey: neuralOp, kind: 'legal_research.completed', tone: 'research', region: 'research', status: 'complete', label: 'Legal research complete', detail: `${mapped} possible requirement${mapped === 1 ? '' : 's'} · ${sources.length} source${sources.length === 1 ? '' : 's'}`, actorName: 'AVEL Launch', entityType: 'launch_project', entityId: launch.id });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Legal research failed.';
     console.warn('[launch.legal_research] failed:', message.slice(0, 240));

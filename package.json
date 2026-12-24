@@ -9,6 +9,7 @@
     "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
+    "brain:build": "tsx scripts/build-brain-surface.ts",
     "test:smoke": "tsx scripts/smoke-test.ts"
   },
   "dependencies": {

@@ -28,8 +28,7 @@ import { IDEA_STATUS_LABELS, type IdeaStatus } from '@/lib/types';
 import { AvelMark } from '@/components/Brand';
 import { useAuth } from '@/components/AuthProvider';
 import { Badge, Button, Card, EmptyState, ErrorState, InfoNote, Markdown, PageHeader, Progress, Skeleton, useToast } from '@/components/ui';
-import { CommandDeck } from '@/components/command/CommandDeck';
-import { coreSignalsFromAgentState, deriveCoreMode } from '@/components/three/coreState';
+import { NeuralBrainPanel } from '@/components/neural/NeuralBrainPanel';
 
 const QUICK_PROMPTS = [
   'What should I work on today?',
@@ -79,22 +78,6 @@ export default function CommandCenterPage() {
   const counts = o?.counts;
   const tz = me.workspace.timezone;
   const firstName = (o?.user?.name ?? me.user.name).split(' ')[0];
-  const orbitCounts = {
-    ideas: Number(counts?.ideas ?? 0),
-    projects: Number(counts?.projects_active ?? 0),
-    knowledge: Number(counts?.memories ?? 0) + Number(counts?.documents ?? 0),
-    agents: Number(counts?.agents ?? 0),
-    running: Number(counts?.active_runs ?? 0),
-  };
-  const coreMode = deriveCoreMode(
-    coreSignalsFromAgentState({
-      halted: !!o?.halted,
-      runs: ((o?.agents ?? []) as any[]).map((a) => a.last_run).filter(Boolean),
-      pendingApprovals: Number(counts?.pending_approvals ?? 0),
-      activeRuns: Number(counts?.active_runs ?? 0),
-    })
-  );
-
   const activeProjects = useMemo(
     () => (projects.data?.projects ?? []).filter((p) => p.status === 'active' && !p.archived_at).slice(0, 5),
     [projects.data]
@@ -236,13 +219,7 @@ export default function CommandCenterPage() {
             ) : null}
           </div>
           <div className="relative min-w-0">
-            {o ? (
-              <CommandDeck counts={orbitCounts} halted={!!o.halted} mode={coreMode} />
-            ) : (
-              <div className="flex h-[350px] items-center justify-center sm:h-[410px] lg:h-[478px]">
-                <Skeleton className="h-64 w-64 rounded-full" />
-              </div>
-            )}
+            <NeuralBrainPanel variant="deck" />
           </div>
         </div>
       </section>

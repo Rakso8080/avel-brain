@@ -3,6 +3,7 @@ import { db, query, queryOne } from '../db';
 import { ApiError, notFound } from '../http';
 import { enqueue } from '../jobs';
 import { record } from '../events';
+import { emitNeural, toolName, toolRoute } from '../neural';
 import { resolveRouteForRole, streamRole, embeddingStatus } from '../ai/router';
 import type { ChatMessage, StreamEvent } from '../ai/types';
 import { buildBrainContext } from './context';
@@ -58,6 +59,7 @@ export async function runBrainChat(args: { auth: AuthContext; conversationId?: s
   const workspaceId = auth.workspace.id;
   const userId = auth.user.id;
   const d = await db();
+  const requestId = crypto.randomUUID();
 
   // 1. Conversation
   let conversationId = args.conversationId || null;
@@ -72,6 +74,19 @@ export async function runBrainChat(args: { auth: AuthContext; conversationId?: s
   }
   await d.query(`INSERT INTO messages (conversation_id, workspace_id, role, content) VALUES ($1,$2,'user',$3)`, [conversationId, workspaceId, message]);
   await d.query(`UPDATE conversations SET updated_at = now() WHERE id = $1`, [conversationId]);
+  await emitNeural({
+    workspaceId,
+    requestId,
+    kind: 'request.received',
+    tone: 'input',
+    region: 'input',
+    status: 'progress',
+    label: 'Request received',
+    detail: 'Central Brain chat · workspace context next',
+    actorName: auth.user.name,
+    entityType: 'conversation',
+    entityId: conversationId,
+  });
 
   // 2. Route check (before streaming starts, so misconfiguration becomes a normal JSON error)
   const route = await resolveRouteForRole(workspaceId, 'brain');
@@ -87,6 +102,17 @@ export async function runBrainChat(args: { auth: AuthContext; conversationId?: s
     message
   );
   const embStatus = await embeddingStatus(workspaceId);
+  await emitNeural({
+    workspaceId,
+    requestId,
+    kind: 'context.retrieved',
+    tone: 'knowledge',
+    region: 'knowledge',
+    status: 'progress',
+    label: 'Workspace context retrieved',
+    detail: `${built.citations.length} source${built.citations.length === 1 ? '' : 's'} · ${built.retrieved.mode} retrieval`,
+    actorName: auth.user.name,
+  });
 
   send('meta', {
     conversation_id: conversationId,
@@ -122,30 +148,86 @@ export async function runBrainChat(args: { auth: AuthContext; conversationId?: s
     const contextMessages = messages.map((m, i) => ({ ...m }));
     contextMessages[0] = { role: 'system', content: built.system };
     let roundText = '';
-    const result = await streamRole(
+    const reasoningOp = `${requestId}:reasoning:${round}`;
+    await emitNeural({
       workspaceId,
-      'brain',
-      {
-        messages,
-        tools: BRAIN_TOOL_DEFS,
-        temperature: 0.4,
-      },
-      async (ev: StreamEvent) => {
-        if (ev.type === 'text') {
-          roundText += ev.delta;
-          send('delta', { text: ev.delta });
-        } else if (ev.type === 'tool') {
-          send('tool_start', { name: ev.name });
-        }
-      },
-      { source: 'brain.chat' }
-    );
+      requestId,
+      opKey: reasoningOp,
+      kind: round === 0 ? 'reasoning.started' : 'reasoning.continued',
+      tone: 'reasoning',
+      region: 'reasoning',
+      status: 'started',
+      label: round === 0 ? 'Reasoning over context' : 'Reviewing tool results',
+      detail: `Model ${route.primary.model}`,
+      actorName: auth.user.name,
+    });
+    let streaming = false;
+    let result: Awaited<ReturnType<typeof streamRole>>;
+    try {
+      result = await streamRole(
+        workspaceId,
+        'brain',
+        {
+          messages,
+          tools: BRAIN_TOOL_DEFS,
+          temperature: 0.4,
+        },
+        async (ev: StreamEvent) => {
+          if (ev.type === 'text') {
+            roundText += ev.delta;
+            send('delta', { text: ev.delta });
+            if (!streaming) {
+              streaming = true;
+              await emitNeural({
+                workspaceId,
+                requestId,
+                opKey: reasoningOp,
+                kind: 'reasoning.streaming',
+                tone: 'reasoning',
+                region: 'reasoning',
+                status: 'progress',
+                label: 'Writing response',
+                detail: 'Answer stream started',
+              });
+            }
+          } else if (ev.type === 'tool') {
+            send('tool_start', { name: ev.name });
+          }
+        },
+        { source: 'brain.chat' }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'The model request failed.';
+      await emitNeural({
+        workspaceId,
+        requestId,
+        opKey: reasoningOp,
+        kind: 'reasoning.failed',
+        tone: 'error',
+        region: 'reasoning',
+        status: 'failed',
+        label: 'Model step failed',
+        detail: msg.slice(0, 160),
+      });
+      throw err;
+    }
     tokensIn += result.usage.inputTokens;
     tokensOut += result.usage.outputTokens;
     cost += result.costUsd;
     usedModel = result.model;
     usedProvider = result.providerLabel;
     usedFallback = usedFallback || result.usedFallback;
+    await emitNeural({
+      workspaceId,
+      requestId,
+      opKey: reasoningOp,
+      kind: 'reasoning.completed',
+      tone: 'reasoning',
+      region: 'reasoning',
+      status: 'complete',
+      label: result.toolCalls.length ? 'Decided to use tools' : 'Model step completed',
+      detail: `${result.model}${result.usedFallback ? ' · fallback' : ''} · ${result.usage.outputTokens} output tokens`,
+    });
 
     if (result.text) answer += (answer && !answer.endsWith('\n') ? '\n\n' : '') + result.text;
 
@@ -153,33 +235,102 @@ export async function runBrainChat(args: { auth: AuthContext; conversationId?: s
 
     messages.push({ role: 'assistant', content: result.text || '', toolCalls: result.toolCalls });
     for (const call of result.toolCalls) {
+      const routeInfo = toolRoute(call.name);
+      const toolOp = `${requestId}:tool:${call.id}`;
+      await emitNeural({
+        workspaceId,
+        requestId,
+        opKey: toolOp,
+        kind: 'tool.started',
+        tone: routeInfo.tone,
+        region: routeInfo.region,
+        status: 'started',
+        label: toolName(call.name),
+        detail: 'Tool run in progress',
+      });
       const exec = await executeBrainTool(call.name, call.arguments, { workspaceId, userId, userName: auth.user.name });
       toolEvents.push({ name: call.name, ok: exec.ok, summary: exec.summary });
+      await emitNeural({
+        workspaceId,
+        requestId,
+        opKey: toolOp,
+        kind: exec.ok ? 'tool.completed' : 'tool.failed',
+        tone: exec.ok ? routeInfo.tone : 'error',
+        region: routeInfo.region,
+        status: exec.ok ? 'complete' : 'failed',
+        label: exec.summary,
+        detail: call.name,
+      });
       send('tool', { name: call.name, ok: exec.ok, summary: exec.summary });
       messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: exec.content });
     }
     if (round === MAX_TOOL_ROUNDS - 1) {
       // One last call without tools so the model must produce a final answer.
-      const last = await streamRole(
+      const finalOp = `${requestId}:reasoning:final`;
+      await emitNeural({
         workspaceId,
-        'brain',
-        {
-          messages: [...messages, { role: 'user', content: 'Now give your final answer to the user using the tool results above. Do not call more tools.' }],
-          temperature: 0.3,
-        },
-        async (ev) => {
-          if (ev.type === 'text') {
-            answer += (answer && !answer.endsWith('\n') ? '\n\n' : '') + ev.delta;
-            send('delta', { text: ev.delta });
-          }
-        },
-        { source: 'brain.chat.final' }
-      );
+        requestId,
+        opKey: finalOp,
+        kind: 'reasoning.started',
+        tone: 'reasoning',
+        region: 'reasoning',
+        status: 'started',
+        label: 'Forming the final answer',
+        detail: 'Closing model step',
+      });
+      let lastStreaming = false;
+      let last: Awaited<ReturnType<typeof streamRole>>;
+      try {
+        last = await streamRole(
+          workspaceId,
+          'brain',
+          {
+            messages: [...messages, { role: 'user', content: 'Now give your final answer to the user using the tool results above. Do not call more tools.' }],
+            temperature: 0.3,
+          },
+          async (ev) => {
+            if (ev.type === 'text') {
+              answer += (answer && !answer.endsWith('\n') ? '\n\n' : '') + ev.delta;
+              send('delta', { text: ev.delta });
+              if (!lastStreaming) {
+                lastStreaming = true;
+                await emitNeural({
+                  workspaceId,
+                  requestId,
+                  opKey: finalOp,
+                  kind: 'reasoning.streaming',
+                  tone: 'reasoning',
+                  region: 'reasoning',
+                  status: 'progress',
+                  label: 'Writing the final answer',
+                  detail: 'Answer stream started',
+                });
+              }
+            }
+          },
+          { source: 'brain.chat.final' }
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'The model request failed.';
+        await emitNeural({ workspaceId, requestId, opKey: finalOp, kind: 'reasoning.failed', tone: 'error', region: 'reasoning', status: 'failed', label: 'Final model step failed', detail: msg.slice(0, 160) });
+        throw err;
+      }
       tokensIn += last.usage.inputTokens;
       tokensOut += last.usage.outputTokens;
       cost += last.costUsd;
       usedModel = last.model;
       usedProvider = last.providerLabel;
+      await emitNeural({
+        workspaceId,
+        requestId,
+        opKey: finalOp,
+        kind: 'reasoning.completed',
+        tone: 'reasoning',
+        region: 'reasoning',
+        status: 'complete',
+        label: 'Reasoning complete',
+        detail: `${last.model} · ${last.usage.outputTokens} output tokens`,
+      });
     }
   }
 
@@ -204,6 +355,19 @@ export async function runBrainChat(args: { auth: AuthContext; conversationId?: s
     [titleFrom(message), conversationId]
   );
 
+  await emitNeural({
+    workspaceId,
+    requestId,
+    kind: 'response.completed',
+    tone: 'output',
+    region: 'output',
+    status: 'complete',
+    label: 'Answer ready',
+    detail: `${toolEvents.length} tool call${toolEvents.length === 1 ? '' : 's'} · ${usedModel}`,
+    actorName: auth.user.name,
+    entityType: 'conversation',
+    entityId: conversationId,
+  });
   send('usage', { input_tokens: tokensIn, output_tokens: tokensOut, cost_usd: Math.round(cost * 1e6) / 1e6 });
   send('done', {
     message_id: assistantId,

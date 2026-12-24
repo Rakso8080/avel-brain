@@ -1,6 +1,7 @@
 import { db, query, queryOne } from '../db';
 import { ApiError, notFound } from '../http';
 import { record } from '../events';
+import { emitNeural } from '../neural';
 import { enqueue } from '../jobs';
 import { chatRole, resolveRouteForRole } from '../ai/router';
 import { MODEL_ROLE_KEYS, type ModelRoleKey } from '@/lib/types';
@@ -51,6 +52,19 @@ export async function startTeamReview(args: { workspaceId: string; userId: strin
     children.push({ id: child.id, agent: agent.name, key: agent.key });
   }
   await enqueue(args.workspaceId, 'workflow.synthesize', { parentRunId: parent.id }, { runAfter: new Date(Date.now() + 8000), maxAttempts: 1 });
+  await emitNeural({
+    workspaceId: args.workspaceId,
+    opKey: `workflow:${parent.id}`,
+    kind: 'workflow.started',
+    tone: 'strategy',
+    region: 'strategy',
+    status: 'started',
+    label: 'Team review started',
+    detail: `${subject.replace(/\s+/g, ' ').slice(0, 100)} · ${children.map((c) => c.agent).join(', ')}`,
+    actorName: args.userName,
+    entityType: 'agent_run',
+    entityId: parent.id,
+  });
   await record({
     workspaceId: args.workspaceId,
     actorType: 'user',
@@ -98,6 +112,19 @@ async function finishParent(parent: AgentRunRow, agent: AgentRow | null, status:
       brain: { type: 'workflow.failed', title: 'Team review failed', detail: error?.slice(0, 140) ?? null, entityType: 'agent_run', entityId: parent.id, nodeKey: 'agent:ceo', weight: 0.6 },
     });
   }
+  await emitNeural({
+    workspaceId: parent.workspace_id,
+    opKey: `workflow:${parent.id}`,
+    kind: status === 'completed' ? 'workflow.completed' : status === 'failed' ? 'workflow.failed' : 'workflow.stopped',
+    tone: status === 'completed' ? 'output' : status === 'failed' ? 'error' : 'neutral',
+    region: status === 'completed' ? 'output' : 'strategy',
+    status: status === 'failed' ? 'failed' : 'complete',
+    label: status === 'completed' ? 'Team review completed' : status === 'failed' ? 'Team review failed' : 'Team review stopped',
+    detail: status === 'completed' ? subject : (error ?? subject).slice(0, 160),
+    actorName: agent?.name ?? 'Team review',
+    entityType: 'agent_run',
+    entityId: parent.id,
+  });
 }
 
 /** Waits for child agents, then has the CEO Agent synthesise their reports. */
@@ -156,14 +183,31 @@ Rules:
 - Structure your answer with markdown: "## Executive summary" (3-5 bullets), "## Key findings" (grouped by theme, mention which agent raised each point), "## Risks and open questions", "## Recommended decisions" (numbered), "## Next steps" (specific actions).
 - Be concise and decisive. Flag anything that needs the owner's approval or more data.`;
   const user = `Review subject: ${parent.task}\n\nTeam reports:\n\n${reports}`;
+  const synthOp = `workflow:${parent.id}:synthesis`;
+  await emitNeural({
+    workspaceId: parent.workspace_id,
+    opKey: synthOp,
+    kind: 'workflow.synthesis',
+    tone: 'reasoning',
+    region: 'reasoning',
+    status: 'started',
+    label: `${synth.name} is combining team reports`,
+    detail: `${done.length} report${done.length === 1 ? '' : 's'} · ${parent.task.replace(/\s+/g, ' ').slice(0, 80)}`,
+    agentKey: synth.key,
+    actorName: synth.name,
+    entityType: 'agent_run',
+    entityId: parent.id,
+  });
   try {
     const res = await chatRole(parent.workspace_id, modelRoleFor(synth), { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3 }, { source: 'workflow.synthesize' });
     const header = `**Team review** · Subject: ${parent.task.replace(/\s+/g, ' ').slice(0, 160)}\n**Contributors:** ${done.map((c) => c.agent_name ?? 'Agent').join(', ')} · **Synthesis:** ${synth.name} (${res.model})\n\n---\n\n`;
     const text = res.text.trim() || 'The synthesising model returned no text. Read the individual agent reports in Activity.';
     await d.query(`UPDATE agent_runs SET result = $1 WHERE id = $2`, [text.slice(0, 28000), parent.id]);
+    await emitNeural({ workspaceId: parent.workspace_id, opKey: synthOp, kind: 'workflow.synthesized', tone: 'reasoning', region: 'reasoning', status: 'complete', label: 'Synthesis complete', detail: `${synth.name} · ${res.model}`, agentKey: synth.key, actorName: synth.name, entityType: 'agent_run', entityId: parent.id });
     await finishParent(parent, synth, 'completed', header + text, null);
   } catch (err) {
     const msg = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Synthesis failed.';
+    await emitNeural({ workspaceId: parent.workspace_id, opKey: synthOp, kind: 'workflow.synthesis_failed', tone: 'error', region: 'reasoning', status: 'failed', label: 'Synthesis failed', detail: msg.slice(0, 160), agentKey: synth.key, actorName: synth.name, entityType: 'agent_run', entityId: parent.id });
     await finishParent(parent, synth, 'failed', null, `The team agents finished, but the synthesis step failed: ${msg}`);
   }
 }

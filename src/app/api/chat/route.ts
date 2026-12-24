@@ -4,6 +4,7 @@ import { parseBody } from '@/server/http';
 import { rateLimit } from '@/server/rate-limit';
 import { assertWithinLimit, resolveRouteForRole } from '@/server/ai/router';
 import { runBrainChat } from '@/server/brain/chat';
+import { emitNeural } from '@/server/neural';
 
 export const maxDuration = 180;
 
@@ -19,6 +20,21 @@ export const POST = authed(async (req, auth) => {
   await resolveRouteForRole(auth.workspace.id, 'brain');
   await assertWithinLimit(auth.workspace.id);
   return sseResponse(async (send) => {
-    await runBrainChat({ auth, conversationId: body.conversation_id ?? null, message: body.message, send });
+    try {
+      await runBrainChat({ auth, conversationId: body.conversation_id ?? null, message: body.message, send });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'The request failed.';
+      await emitNeural({
+        workspaceId: auth.workspace.id,
+        kind: 'request.failed',
+        tone: 'error',
+        region: 'reasoning',
+        status: 'failed',
+        label: 'Request failed',
+        detail: msg.slice(0, 160),
+        actorName: auth.user.name,
+      });
+      throw err;
+    }
   });
 });
