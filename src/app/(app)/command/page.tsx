@@ -58,6 +58,7 @@ export default function CommandCenterPage() {
   const ideas = useApi<{ ideas: any[] }>('/api/ideas');
   const [prompt, setPrompt] = useState('');
   const [briefingBusy, setBriefingBusy] = useState(false);
+  const [report, setReport] = useState<{ title: string; text: string; loading: boolean } | null>(null);
 
   // Keep the core state fresh while the page stays open; refresh on focus and tab return.
   useEffect(() => {
@@ -90,6 +91,18 @@ export default function CommandCenterPage() {
         .slice(0, 5),
     [ideas.data]
   );
+
+  async function openReport(kind: 'weekly' | 'monthly') {
+    const title = kind === 'weekly' ? 'Weekly idea review' : 'Monthly business summary';
+    setReport({ title, text: '', loading: true });
+    try {
+      const res = await api<any>('/api/briefing', { body: { kind } });
+      setReport({ title, text: res.briefing?.text || '', loading: false });
+    } catch (err) {
+      setReport(null);
+      toastError('Report not generated', errorMessage(err));
+    }
+  }
 
   async function generateBriefing(force = false) {
     setBriefingBusy(true);
@@ -334,6 +347,35 @@ export default function CommandCenterPage() {
                 </div>
               )}
             </div>
+          </Card>
+
+          {/* Scheduled reviews */}
+          <Card className="ops-panel" padded={false}>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <div>
+                <h2 className="font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">Scheduled reviews</h2>
+                <p className="text-[11px] text-mist-500">The Brain writes a weekly idea review and a monthly summary on its own. Open one or generate it now.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button variant="secondary" size="sm" onClick={() => openReport('weekly')}>
+                  Weekly idea review
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => openReport('monthly')}>
+                  Monthly summary
+                </Button>
+              </div>
+            </div>
+            {report ? (
+              <div className="border-t border-white/[0.06] px-4 py-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-mist-500">{report.title}</p>
+                  <button type="button" onClick={() => setReport(null)} className="text-[11.5px] text-mist-400 hover:text-mist-100">
+                    Close
+                  </button>
+                </div>
+                {report.loading ? <p className="text-[12.5px] text-mist-400">Writing the report…</p> : <Markdown>{report.text}</Markdown>}
+              </div>
+            ) : null}
           </Card>
 
           {/* Active projects */}

@@ -17,6 +17,8 @@ import {
   RotateCcw,
   Sparkles,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Wrench,
   X,
@@ -41,6 +43,9 @@ interface UiMessage {
   tools?: UiTool[];
   pending?: boolean;
   error?: string;
+  dbId?: string;
+  feedback?: 'up' | 'down';
+  feedback_note?: string;
 }
 
 interface ConversationSummary {
@@ -191,6 +196,9 @@ export function ChatPanel({
             content: m.content || '',
             citations: Array.isArray(m.citations) ? m.citations : undefined,
             tools: Array.isArray(m.tool_calls) ? m.tool_calls : undefined,
+            dbId: m.role === 'assistant' ? m.id : undefined,
+            feedback: m.feedback === 'up' || m.feedback === 'down' ? m.feedback : undefined,
+            feedback_note: m.feedback_note || undefined,
           }))
       );
       if (compact) setHistoryOpen(false);
@@ -244,6 +252,22 @@ export function ChatPanel({
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
+  }, []);
+
+  const [noteFor, setNoteFor] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState('');
+  const [fbBusy, setFbBusy] = useState<string | null>(null);
+  const giveFeedback = useCallback(async (m: UiMessage, value: 'up' | 'down' | null, note?: string) => {
+    if (!m.dbId) return;
+    setFbBusy(m.id);
+    try {
+      await api('/api/chat/feedback', { body: { message_id: m.dbId, feedback: value, note } });
+      setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, feedback: value ?? x.feedback, feedback_note: note || x.feedback_note } : x)));
+    } catch {
+      /* feedback is optional and must not interrupt the chat */
+    } finally {
+      setFbBusy(null);
+    }
   }, []);
 
   const send = useCallback(
@@ -339,6 +363,7 @@ export function ChatPanel({
                 cites = d.citations;
                 patchAssistant({ citations: cites });
               }
+              if (d.message_id) patchAssistant({ dbId: String(d.message_id) });
               finished = true;
             } else if (ev.event === 'error') {
               sseError = d.error || 'The AI request failed.';
@@ -581,6 +606,58 @@ export function ChatPanel({
                               </span>
                             </Link>
                           ))}
+                        </div>
+                      ) : null}
+                      {m.role === 'assistant' && !m.pending && m.dbId ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/[0.05] pt-2">
+                          <span className="mr-1 text-[10.5px] font-medium uppercase tracking-[0.1em] text-mist-500">Helpful?</span>
+                          <button
+                            type="button"
+                            onClick={() => void giveFeedback(m, 'up')}
+                            disabled={fbBusy === m.id}
+                            aria-label="Helpful answer"
+                            title="Helpful"
+                            className={clsx('rounded-md border px-1.5 py-1 transition', m.feedback === 'up' ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200' : 'border-white/10 text-mist-400 hover:text-mist-100')}
+                          >
+                            <ThumbsUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNoteFor(noteFor === m.id ? null : m.id);
+                              setNoteText(m.feedback_note || '');
+                              void giveFeedback(m, 'down');
+                            }}
+                            disabled={fbBusy === m.id}
+                            aria-label="Not helpful answer"
+                            title="Not helpful"
+                            className={clsx('rounded-md border px-1.5 py-1 transition', m.feedback === 'down' ? 'border-rose-400/40 bg-rose-500/15 text-rose-200' : 'border-white/10 text-mist-400 hover:text-mist-100')}
+                          >
+                            <ThumbsDown size={12} />
+                          </button>
+                          {m.feedback_note ? <span className="text-[11px] text-mist-500">Saved — the Brain remembers this note.</span> : null}
+                          {noteFor === m.id ? (
+                            <div className="mt-1 flex w-full flex-wrap items-center gap-1.5">
+                              <input
+                                value={noteText}
+                                onChange={(e) => setNoteText(e.target.value)}
+                                maxLength={600}
+                                placeholder="What should the Brain do better next time?"
+                                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-2.5 py-1.5 text-[12px] text-mist-100 outline-none focus:border-azure-400/50"
+                              />
+                              <button
+                                type="button"
+                                disabled={!noteText.trim() || fbBusy === m.id}
+                                onClick={async () => {
+                                  await giveFeedback(m, 'down', noteText.trim());
+                                  setNoteFor(null);
+                                }}
+                                className="btn btn-secondary btn-sm"
+                              >
+                                Save note
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>

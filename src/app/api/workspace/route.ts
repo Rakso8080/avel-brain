@@ -14,6 +14,8 @@ const patchSchema = z.object({
   timezone: z.string().max(80).optional(),
   currency: z.string().max(8).optional(),
   kind: z.enum(['personal', 'team']).optional(),
+  schedule_reports: z.boolean().optional(),
+  retention_days: z.number().int().min(7).max(3650).nullable().optional(),
 });
 
 export const GET = authed(async (_req, auth) => {
@@ -47,10 +49,19 @@ export const PATCH = authed(
       }
       push('kind', body.kind);
     }
+    const settingsPatch: Record<string, unknown> = {};
+    if (body.schedule_reports !== undefined) settingsPatch.schedule_reports = body.schedule_reports;
+    if (body.retention_days !== undefined) settingsPatch.retention_days = body.retention_days;
     if (sets.length) {
       params.push(wsId);
       const d = await db();
       await d.query(`UPDATE workspaces SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+    }
+    if (Object.keys(settingsPatch).length) {
+      const d = await db();
+      await d.query(`UPDATE workspaces SET settings = COALESCE(settings, '{}'::jsonb) || $1::jsonb WHERE id = $2`, [JSON.stringify(settingsPatch), wsId]);
+    }
+    if (sets.length || Object.keys(settingsPatch).length) {
       await record({ workspaceId: wsId, actorId: auth.user.id, actorName: auth.user.name, action: 'workspace.updated', entityType: 'workspace', entityId: wsId, summary: `Workspace settings updated` });
     }
     const ws = await queryOne(`SELECT id, name, kind, language, timezone, currency, settings FROM workspaces WHERE id = $1`, [wsId]);

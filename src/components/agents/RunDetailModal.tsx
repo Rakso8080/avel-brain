@@ -18,6 +18,14 @@ const STEP_TONE: Record<string, string> = {
   delegation: 'border-amber-400/25 bg-amber-500/10 text-amber-200',
 };
 
+function formatDuration(start: string, end: string): string {
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+  return `${Math.floor(ms / 3_600_000)}h ${Math.round((ms % 3_600_000) / 60_000)}m`;
+}
+
 function stepTypeLabel(type: string, tool?: string | null): string {
   const t = (type || '').toLowerCase();
   if (t === 'tool' || t === 'tool_call' || t === 'tool_use') return tool ? `Tool: ${tool}` : 'Tool call';
@@ -175,6 +183,11 @@ export function RunDetailModal({
             {run.agent_avatar ? <span className="h-3 w-3 rounded-sm" style={{ background: run.agent_avatar }} /> : null}
             {run.agent_role ? <span className="text-[11.5px] text-mist-500">{run.agent_role}</span> : null}
             {run.step_count != null ? <span className="text-[11.5px] text-mist-500">· {run.step_count} step{run.step_count === 1 ? '' : 's'}</span> : null}
+            {run.tool_count != null ? <span className="text-[11.5px] text-mist-500">· {run.tool_count} tool call{run.tool_count === 1 ? '' : 's'}</span> : null}
+            {run.started_at && run.finished_at ? (
+              <span className="text-[11.5px] text-mist-500">· {formatDuration(run.started_at, run.finished_at)}</span>
+            ) : null}
+            {Number(run.cost_usd) > 0 ? <span className="text-[11.5px] text-mist-500">· ${Number(run.cost_usd).toFixed(4)} AI cost</span> : null}
             {isActive ? (
               <span className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-azure-200">
                 <Spinner size={11} /> Live — updates automatically

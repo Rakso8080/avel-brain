@@ -8,6 +8,7 @@ import { api, errorMessage } from '@/lib/client';
 import { CURRENCIES, LANGUAGES } from '@/lib/types';
 import { Button, Card, Field, InfoNote, Input, Modal, PageHeader, Select, useToast } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
+import { DataTools } from '@/components/workspace/DataTools';
 
 function timezoneList(current: string): string[] {
   let list: string[] = [];
@@ -246,6 +247,8 @@ export default function WorkspaceSettingsPage() {
               <span className="text-[11.5px] text-mist-500">Uploaded files themselves stay in your server’s uploads folder.</span>
             </div>
           </Card>
+
+          <DataTools canManage={canManage} isAdmin={me.role === 'admin' || me.role === 'owner'} />
 
           {/* Danger zone */}
           <Card className="rounded-2xl border-rose-400/20">

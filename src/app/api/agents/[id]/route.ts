@@ -16,6 +16,8 @@ const patchSchema = z.object({
   tools: z.array(z.string()).max(30).optional(),
   autonomy: z.number().int().min(1).max(4).optional(),
   max_steps: z.number().int().min(1).max(20).optional(),
+  daily_budget_usd: z.number().min(0).max(10000).nullable().optional(),
+  max_runs_per_day: z.number().int().min(1).max(500).nullable().optional(),
   enabled: z.boolean().optional(),
 });
 
@@ -44,6 +46,8 @@ export const PATCH = authed(
     if (body.tools !== undefined) push('tools', Array.from(new Set(body.tools)));
     if (body.autonomy !== undefined) push('autonomy', body.autonomy);
     if (body.max_steps !== undefined) push('max_steps', body.max_steps);
+    if (body.daily_budget_usd !== undefined) push('daily_budget_usd', body.daily_budget_usd);
+    if (body.max_runs_per_day !== undefined) push('max_runs_per_day', body.max_runs_per_day);
     if (body.enabled !== undefined) push('enabled', body.enabled);
     if (!sets.length) return ok({ agent });
     sets.push('updated_at = now()');

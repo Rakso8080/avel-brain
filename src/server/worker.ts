@@ -3,6 +3,7 @@ import { workerEnabled } from './config';
 import { PermanentJobError, recoverStaleJobs, type Job } from './jobs';
 import { JOB_HANDLERS } from './job-handlers';
 import { scheduleDueResearch } from './research/radar';
+import { scheduleDueReports } from './scheduler';
 import { enqueueWorkflowSynthesisForParent } from './agents/runner-helpers';
 import { cleanupNeuralEvents } from './neural';
 
@@ -44,12 +45,17 @@ async function failJob(job: Job, err: unknown): Promise<void> {
 
 async function loop(): Promise<void> {
   let lastScheduled = 0;
+  let lastReports = 0;
   let lastNeuralCleanup = 0;
   while (true) {
     try {
       if (Date.now() - lastScheduled > 15_000) {
         lastScheduled = Date.now();
         await scheduleDueResearch().catch((e) => console.warn('[worker] schedule error:', e instanceof Error ? e.message.slice(0, 160) : e));
+        if (Date.now() - lastReports > 60_000) {
+          lastReports = Date.now();
+          await scheduleDueReports().catch((e) => console.warn('[worker] report schedule error:', e instanceof Error ? e.message.slice(0, 160) : e));
+        }
         if (Date.now() - lastNeuralCleanup > 3_600_000) {
           lastNeuralCleanup = Date.now();
           await cleanupNeuralEvents().catch(() => undefined);

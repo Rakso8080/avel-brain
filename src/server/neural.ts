@@ -248,4 +248,13 @@ export async function neuralSnapshot(workspaceId: string): Promise<NeuralSnapsho
 /** Keep the feed table small: drop rows older than three days. */
 export async function cleanupNeuralEvents(): Promise<void> {
   await query(`DELETE FROM neural_events WHERE created_at < now() - interval '3 days'`);
+  // Workspaces can set a data retention period. Apply it to logs and error records.
+  const rows = await query<{ id: string; days: number }>(
+    `SELECT id, (settings->>'retention_days')::int AS days FROM workspaces WHERE settings ? 'retention_days' AND (settings->>'retention_days') ~ '^[0-9]+$'`
+  );
+  for (const r of rows) {
+    if (!r.days || r.days < 7) continue;
+    await query(`DELETE FROM neural_events WHERE workspace_id = $1 AND created_at < now() - ($2::int * interval '1 day')`, [r.id, r.days]);
+    await query(`DELETE FROM app_errors WHERE workspace_id = $1 AND created_at < now() - ($2::int * interval '1 day')`, [r.id, r.days]);
+  }
 }

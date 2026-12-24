@@ -4,6 +4,7 @@ import { ApiError, assertSameOrigin, errorResponse, unauthorized } from './http'
 import { ACCESS_COOKIE, hasAccessCookie } from './access';
 import type { Role } from '@/lib/types';
 import { ensureWorker } from './ensure-worker';
+import { recordAppError } from './errors';
 
 type RouteCtx<P> = { params: Promise<P> };
 
@@ -27,6 +28,15 @@ export function route<P = Record<string, string>>(
       const params = ctx?.params ? await ctx.params : ({} as P);
       return await handler(req, params);
     } catch (err) {
+      if (!(err instanceof ApiError)) {
+        void recordAppError({
+          source: 'server',
+          message: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack ?? null : null,
+          url: req.nextUrl?.pathname,
+          meta: { method: req.method },
+        });
+      }
       return errorResponse(err);
     }
   };
@@ -38,16 +48,29 @@ export function authed<P = Record<string, string>>(
   opts: { role?: Role } = {}
 ): (req: NextRequest, ctx: RouteCtx<P>) => Promise<Response> {
   return async (req, ctx) => {
+    let authRef: AuthContext | null = null;
     try {
       assertAccess(req);
       assertSameOrigin(req);
       ensureWorker();
       const auth = await getAuth();
       if (!auth) throw unauthorized();
+      authRef = auth;
       if (opts.role) requireMinRole(auth, opts.role);
       const params = ctx?.params ? await ctx.params : ({} as P);
       return await handler(req, auth, params);
     } catch (err) {
+      if (!(err instanceof ApiError)) {
+        void recordAppError({
+          workspaceId: authRef?.workspace.id ?? null,
+          userId: authRef?.user.id ?? null,
+          source: 'server',
+          message: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack ?? null : null,
+          url: req.nextUrl?.pathname,
+          meta: { method: req.method },
+        });
+      }
       return errorResponse(err);
     }
   };

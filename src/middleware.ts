@@ -7,6 +7,7 @@ const PUBLIC_PATHS = new Set([
   '/api/access',
   '/api/access/lock',
   '/api/health',
+  '/privacy',
   '/favicon.ico',
   '/robots.txt',
   '/local/icon.svg',

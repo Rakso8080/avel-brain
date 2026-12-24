@@ -82,6 +82,7 @@ function AgentsInner() {
   const [resetAgent, setResetAgent] = useState<any | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const [haltOpen, setHaltOpen] = useState(false);
   const [resumeBusy, setResumeBusy] = useState(false);
   const [toggleBusy, setToggleBusy] = useState<string | null>(null);
@@ -208,6 +209,11 @@ function AgentsInner() {
             <Button variant="secondary" size="sm" icon={RefreshCw} onClick={refreshAll}>
               Refresh
             </Button>
+            {canWrite ? (
+              <Button variant="secondary" size="sm" icon={Sparkles} onClick={() => setTemplateOpen(true)}>
+                Templates
+              </Button>
+            ) : null}
             {canWrite ? (
               <Button variant="secondary" size="sm" icon={Users} onClick={() => setTeamOpen(true)} disabled={!aiConfigured || halted}>
                 Team review
@@ -546,6 +552,15 @@ function AgentsInner() {
         }}
       />
 
+      {/* Agent templates modal */}
+      <TemplateModal
+        open={templateOpen}
+        onClose={() => setTemplateOpen(false)}
+        onCreated={() => {
+          refreshAll();
+        }}
+      />
+
       {/* Reset modal */}
       <Modal
         open={!!resetAgent}
@@ -696,6 +711,8 @@ function AgentConfigModal({
   const [modelRole, setModelRole] = useState('');
   const [autonomy, setAutonomy] = useState(2);
   const [maxSteps, setMaxSteps] = useState(8);
+  const [dailyBudget, setDailyBudget] = useState('');
+  const [maxRuns, setMaxRuns] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [selectedTools, setSelectedTools] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -711,6 +728,8 @@ function AgentConfigModal({
     setModelRole(agent.model_role || '');
     setAutonomy(agent.autonomy ?? 2);
     setMaxSteps(agent.max_steps ?? 8);
+    setDailyBudget(agent.daily_budget_usd != null ? String(agent.daily_budget_usd) : '');
+    setMaxRuns(agent.max_runs_per_day != null ? String(agent.max_runs_per_day) : '');
     setEnabled(!!agent.enabled);
     setSelectedTools(toolsOf(agent));
     setError(null);
@@ -743,6 +762,8 @@ function AgentConfigModal({
           model_role: modelRole || undefined,
           autonomy,
           max_steps: Math.max(1, Math.min(20, Math.round(maxSteps))),
+          daily_budget_usd: dailyBudget.trim() === '' ? null : Math.max(0, Number(dailyBudget) || 0),
+          max_runs_per_day: maxRuns.trim() === '' ? null : Math.max(1, Math.round(Number(maxRuns) || 1)),
           enabled,
           tools: selectedTools,
         },
@@ -814,6 +835,15 @@ function AgentConfigModal({
           </Field>
         </div>
 
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Daily AI budget (USD)" hint="Stop the agent for today when its AI cost reaches this amount. Empty means no budget limit.">
+            <Input type="number" min={0} step="0.01" value={dailyBudget} onChange={(e) => setDailyBudget(e.target.value)} placeholder="No limit" />
+          </Field>
+          <Field label="Max runs per day" hint="Stop new runs for today after this count. Empty means no run limit.">
+            <Input type="number" min={1} max={500} value={maxRuns} onChange={(e) => setMaxRuns(e.target.value)} placeholder="No limit" />
+          </Field>
+        </div>
+
         <div>
           <Field label="Autonomy level" hint={currentLevel?.detail || currentLevel?.description || ''}>
             <Select value={String(autonomy)} onChange={(e) => { setAutonomy(Number(e.target.value)); if (modelRole === ('' as any)) setModelRole(''); }}>
@@ -861,6 +891,67 @@ function AgentConfigModal({
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-mist-500">Tools run server-side with allowlisted handlers. Agents never get shell or filesystem access. Tools marked “approval” always pause for a human decision.</p>
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- Agent templates ---------- */
+function TemplateModal({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
+  const { success, error: toastError } = useToast();
+  const [templates, setTemplates] = useState<any[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    api<any>('/api/agents/templates')
+      .then((res) => setTemplates(res.templates || []))
+      .catch((err) => setError(errorMessage(err)));
+  }, [open]);
+
+  async function useTemplate(key: string) {
+    if (busy) return;
+    setBusy(key);
+    try {
+      await api('/api/agents/templates', { body: { template: key } });
+      success('Agent created from template', 'You can edit its instructions, tools and limits at any time.');
+      onCreated();
+      onClose();
+    } catch (err) {
+      toastError('Could not create agent', errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Agent templates"
+      description="Start with a ready-made agent for common jobs. Each template sets instructions, tools, autonomy and a step limit; you can change all of it after."
+      icon={Sparkles}
+      footer={<Button variant="secondary" onClick={onClose}>Close</Button>}
+    >
+      {error ? <InfoNote tone="red">{error}</InfoNote> : null}
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        {templates.map((t) => (
+          <div key={t.key} className="flex flex-col rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
+            <div className="flex items-center gap-2">
+              <span className="h-3.5 w-3.5 shrink-0 rotate-45 rounded-[3px]" style={{ background: t.avatar || '#63a6ff' }} />
+              <span className="font-display text-[13px] font-semibold text-mist-50">{t.name}</span>
+            </div>
+            <p className="mt-1.5 flex-1 text-[12px] leading-relaxed text-mist-400">{t.description}</p>
+            <div className="mt-2.5 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-mist-500">L{t.autonomy} · up to {t.max_steps} steps</span>
+              <Button variant="secondary" size="sm" loading={busy === t.key} onClick={() => useTemplate(t.key)}>
+                Use template
+              </Button>
+            </div>
+          </div>
+        ))}
       </div>
     </Modal>
   );

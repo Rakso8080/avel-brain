@@ -23,6 +23,8 @@ export interface AgentRow {
   tools: string[];
   autonomy: number;
   max_steps: number;
+  daily_budget_usd: number | null;
+  max_runs_per_day: number | null;
   enabled: boolean;
   is_default: boolean;
   created_at: string;
@@ -336,8 +338,12 @@ async function processToolCalls(args: {
       else if (target.id === agent.id) result = { error: 'You cannot delegate to yourself.' };
       else if (ctx.depth >= 1) result = { error: 'Delegation depth limit reached. Finish your own work.' };
       else {
-        const child = await createAgentRun({ workspaceId: run.workspace_id, agentId: target.id, task: `${a.data.task}\n\n(Context: delegated by ${agent.name} during run ${run.id}.)`, userId: run.created_by, trigger: 'delegation', parentRunId: run.id });
-        result = { delegated: true, run_id: child.id, agent: target.name, status: 'queued', note: 'The agent runs in the background. Its result will appear in Activity; do not wait for it.' };
+        try {
+          const child = await createAgentRun({ workspaceId: run.workspace_id, agentId: target.id, task: `${a.data.task}\n\n(Context: delegated by ${agent.name} during run ${run.id}.)`, userId: run.created_by, trigger: 'delegation', parentRunId: run.id });
+          result = { delegated: true, run_id: child.id, agent: target.name, status: 'queued', note: 'The agent runs in the background. Its result will appear in Activity; do not wait for it.' };
+        } catch (err) {
+          result = { error: err instanceof ApiError ? err.message : 'The delegated run could not start.' };
+        }
       }
       await emitNeural({
         workspaceId: run.workspace_id,
@@ -471,6 +477,27 @@ export async function createAgentRun(args: {
   if (!task) throw new ApiError(422, 'Describe the task for the agent.');
   if (task.length > 8000) throw new ApiError(422, 'The task description is too long (max 8,000 characters).');
   const d = await db();
+  const agentRow = await queryOne<AgentRow>(`SELECT * FROM agents WHERE id = $1 AND workspace_id = $2`, [args.agentId, args.workspaceId]);
+  if (agentRow) {
+    if (agentRow.max_runs_per_day != null) {
+      const used = await queryOne<{ n: number }>(
+        `SELECT count(*)::int AS n FROM agent_runs WHERE agent_id = $1 AND workspace_id = $2 AND created_at >= date_trunc('day', now())`,
+        [agentRow.id, args.workspaceId]
+      );
+      if ((used?.n ?? 0) >= agentRow.max_runs_per_day) {
+        throw new ApiError(429, `${agentRow.name} reached its daily limit of ${agentRow.max_runs_per_day} run${agentRow.max_runs_per_day === 1 ? '' : 's'}. Try again tomorrow or raise the limit in the agent settings.`, 'agent_run_limit');
+      }
+    }
+    if (agentRow.daily_budget_usd != null) {
+      const spend = await queryOne<{ c: number }>(
+        `SELECT COALESCE(SUM(cost_usd), 0)::float8 AS c FROM usage_events WHERE workspace_id = $1 AND source = $2 AND created_at >= date_trunc('day', now())`,
+        [args.workspaceId, `agent.${agentRow.key}`]
+      );
+      if ((spend?.c ?? 0) >= Number(agentRow.daily_budget_usd)) {
+        throw new ApiError(402, `${agentRow.name} reached its daily AI budget of $${Number(agentRow.daily_budget_usd).toFixed(2)}. Raise the budget in the agent settings or try again tomorrow.`, 'agent_budget');
+      }
+    }
+  }
   const res = await d.query<AgentRunRow>(
     `INSERT INTO agent_runs (workspace_id, agent_id, parent_run_id, task, trigger, status, created_by) VALUES ($1,$2,$3,$4,$5,'queued',$6) RETURNING *`,
     [args.workspaceId, args.agentId, args.parentRunId ?? null, task, args.trigger ?? 'user', args.userId]

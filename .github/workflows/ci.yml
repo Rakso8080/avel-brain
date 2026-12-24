@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+jobs:
+  verify:
+    name: Typecheck, build and asset check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sh scripts/check-public-assets.sh
+      - run: npm run typecheck
+      - run: npm run build
+
+  smoke:
+    name: Live smoke test
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Start app and run smoke test
+        run: |
+          DATA_DIR=/tmp/avel-smoke-data UPLOAD_DIR=/tmp/avel-smoke-uploads \
+            APP_SECRET=smoke-test-secret-0123456789 COOKIE_SECURE=false \
+            ACCESS_CODE=smoke-access-code-12345 \
+            RESEARCH_FETCH_GATEWAY=http://127.0.0.1:43117 \
+            PORT=3100 npm start > /tmp/avel-server.log 2>&1 &
+          READY=0
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3100/api/health > /dev/null; then READY=1; break; fi
+            sleep 2
+          done
+          if [ "$READY" != "1" ]; then
+            echo "Server did not start"
+            cat /tmp/avel-server.log
+            exit 1
+          fi
+          SMOKE_BASE_URL=http://127.0.0.1:3100 SMOKE_ACCESS_CODE=smoke-access-code-12345 npm run test:smoke
+      - name: Show server log on failure
+        if: failure()
+        run: tail -n 120 /tmp/avel-server.log || true

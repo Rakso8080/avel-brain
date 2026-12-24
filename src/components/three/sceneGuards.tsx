@@ -1,6 +1,7 @@
 'use client';
 
 import { Component, type ReactNode } from 'react';
+import { reportClientError } from '@/lib/reportError';
 
 let webglProbe: boolean | null = null;
 
@@ -25,7 +26,8 @@ export class SceneBoundary extends Component<{ children: ReactNode; onError: () 
   static getDerivedStateFromError() {
     return { failed: true };
   }
-  componentDidCatch() {
+  componentDidCatch(error: Error) {
+    reportClientError(error, { scope: 'scene' });
     this.props.onError();
   }
   render() {

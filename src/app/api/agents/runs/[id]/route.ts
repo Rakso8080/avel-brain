@@ -26,5 +26,16 @@ export const GET = authed(async (_req, auth, params: { id: string }) => {
     [id]
   );
   const parent = run.parent_run_id ? await queryOne<any>(`SELECT id, status, task FROM agent_runs WHERE id = $1 AND workspace_id = $2`, [run.parent_run_id, auth.workspace.id]) : null;
-  return ok({ run, steps, approvals, children, parent });
+  // Cost of model calls made by this agent during the run window (usage events carry the agent key).
+  let costUsd = 0;
+  if (run.agent_key && run.started_at) {
+    const cost = await queryOne<{ c: number }>(
+      `SELECT COALESCE(SUM(cost_usd), 0)::float8 AS c FROM usage_events
+       WHERE workspace_id = $1 AND source = $2 AND created_at >= $3 AND created_at <= COALESCE($4, now())`,
+      [auth.workspace.id, `agent.${run.agent_key}`, run.started_at, run.finished_at]
+    );
+    costUsd = Number(cost?.c ?? 0);
+  }
+  const toolCount = steps.filter((s: any) => s.type === 'tool_call' || s.type === 'tool_use' || s.type === 'tool').length;
+  return ok({ run: { ...run, cost_usd: costUsd, tool_count: toolCount }, steps, approvals, children, parent });
 });
