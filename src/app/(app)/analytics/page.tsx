@@ -165,15 +165,15 @@ export default function AnalyticsPage() {
         {kpis.map((k, i) => (
           <div key={k.label} className="instrument-cell relative px-4 py-3.5">
             <span aria-hidden className="absolute left-0 top-0 h-px w-10 bg-gradient-to-r from-[rgba(var(--env-a),0.85)] to-transparent" style={{ opacity: i < 4 ? 1 : 0.35 }} />
-            <div className="flex items-center justify-between gap-2">
-              <p className="hud-label truncate">
+            <div className="flex items-start justify-between gap-2">
+              <p className="hud-label min-w-0 break-words leading-snug">
                 <span className="mr-1.5 text-mist-600">0{i + 1}</span>
                 {k.label}
               </p>
-              <k.icon size={13} className={k.tone} />
+              <k.icon size={13} className={clsx('mt-0.5 shrink-0', k.tone)} />
             </div>
             <p className="mt-1.5 font-display text-[21px] font-semibold leading-none tracking-tight tabular-nums text-mist-50">{k.value}</p>
-            <p className="mt-1.5 truncate text-[10.5px] text-mist-500">{k.sub}</p>
+            <p className="mt-1.5 break-words text-[10.5px] text-mist-500">{k.sub}</p>
           </div>
         ))}
       </div>

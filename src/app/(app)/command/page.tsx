@@ -302,9 +302,9 @@ export default function CommandCenterPage() {
         </div>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         {/* Left column */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {/* Daily briefing */}
           <Card className="ops-panel" padded={false}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
@@ -497,7 +497,7 @@ export default function CommandCenterPage() {
         </div>
 
         {/* Right column */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {/* Recommended next steps */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">

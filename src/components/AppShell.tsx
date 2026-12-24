@@ -452,7 +452,7 @@ function Shell({ children }: { children: ReactNode }) {
               <span className="font-mono text-[9.5px] font-medium uppercase tracking-[0.2em] text-mist-500">{current?.group ?? 'Workspace'}</span>
             </span>
             {current ? <ChevronRight size={12} className="hidden text-mist-600 sm:block" /> : null}
-            <span className="truncate text-[13px] font-medium text-mist-100">{current?.item.label ?? 'AVEL BRAIN'}</span>
+            <span className="hidden truncate text-[13px] font-medium text-mist-100 sm:inline">{current?.item.label ?? 'AVEL BRAIN'}</span>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <div className="mr-1 hidden items-center gap-2.5 border-r border-white/[0.07] pr-3.5 2xl:flex">
@@ -473,8 +473,10 @@ function Shell({ children }: { children: ReactNode }) {
             <button onClick={() => setPaletteOpen(true)} className="rounded-lg p-2 text-mist-300 transition hover:bg-white/8 md:hidden" aria-label="Search">
               <Search size={17} />
             </button>
-            <CosmosTour />
-            <CosmosLiveFeed />
+            <div className="hidden items-center gap-2 sm:flex">
+              <CosmosTour />
+              <CosmosLiveFeed />
+            </div>
             <button
               type="button"
               onClick={() => setMotionReduced(!motionReduced)}
