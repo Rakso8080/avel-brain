@@ -4,8 +4,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { HoloParallax, HoloSpectralShell } from '@/components/three/Holo';
 import type { TwinLink, TwinNode, TwinNodeType } from '@/server/twin';
-import { HoloBloom, HoloParticles, HoloPlatform, HoloStudio } from '@/components/three/Holo';
+import {
+  HoloBloom,
+  HoloDais,
+  HoloFloor,
+  HoloFresnelShell,
+  HoloParticles,
+  HoloPointerLight,
+  HoloStudio,
+  sceneProfile,
+} from '@/components/three/Holo';
 
 export const TWIN_TYPE_COLORS: Record<TwinNodeType, string> = {
   launch: '#f58ac6',
@@ -110,48 +120,59 @@ function BusinessCore({ animate }: { animate: boolean }) {
   });
 
   return (
-    <group position={[0, 0.4, 0]}>
-      {/* optical obsidian core — the whole business as one living object */}
+    <group position={[0, 0.4, 0]} scale={1.18}>
+      {/* optical field wrapping the physical core */}
+      <HoloFresnelShell colorA="#6fcfff" colorB="#b08cff" opacity={0.36} scale={[1.22, 1.22, 1.22]} position={[0, 0.05, 0]} speed={0.17} />
+      <HoloSpectralShell colorA="#6ed8ff" colorB="#a78cff" colorC="#ffd9f2" opacity={0.34} scale={[1.09, 1.09, 1.09]} position={[0, 0.05, 0]} />
+      <HoloFresnelShell colorA="#ff9fd0" colorB="#78cfff" opacity={0.06} scale={[1.58, 1.58, 1.58]} position={[0, 0.05, 0]} speed={-0.1} segments={40} />
+      {/* optical obsidian-glass core — the whole business as one living object */}
       <mesh ref={outer}>
         <icosahedronGeometry args={[0.72, 4]} />
         <meshPhysicalMaterial
-          color="#091a2c"
-          roughness={0.1}
-          metalness={0.42}
+          color="#081b2e"
+          roughness={0.05}
+          metalness={0.12}
           clearcoat={1}
-          clearcoatRoughness={0.06}
-          transmission={0.38}
-          thickness={1.4}
-          ior={1.42}
-          iridescence={0.95}
-          iridescenceIOR={1.6}
-          envMapIntensity={1.6}
+          clearcoatRoughness={0.035}
+          transmission={0.64}
+          thickness={1.7}
+          ior={1.46}
+          iridescence={1}
+          iridescenceIOR={1.75}
+          iridescenceThicknessRange={[120, 500]}
+          envMapIntensity={2}
+          attenuationColor="#145b90"
+          attenuationDistance={2.6}
           transparent
-          opacity={0.94}
+          opacity={0.88}
         />
       </mesh>
       <mesh ref={wire} scale={1.48}>
         <icosahedronGeometry args={[0.72, 2]} />
-        <meshStandardMaterial color="#8bbdff" wireframe transparent opacity={0.16} metalness={0.8} roughness={0.25} />
+        <meshStandardMaterial color="#a8cdf5" wireframe transparent opacity={0.2} metalness={1} roughness={0.2} envMapIntensity={1.8} />
       </mesh>
       <mesh ref={inner} scale={0.5}>
         <octahedronGeometry args={[1, 1]} />
-        <meshPhysicalMaterial color="#7fd4ff" emissive="#2b86ff" emissiveIntensity={1.9} roughness={0.14} metalness={0.35} flatShading />
+        <meshPhysicalMaterial color="#c8efff" emissive="#2f8dff" emissiveIntensity={2.5} roughness={0.08} metalness={0.4} clearcoat={1} flatShading toneMapped={false} />
       </mesh>
       <mesh ref={halo} scale={1.08}>
         <sphereGeometry args={[0.6, 28, 28]} />
-        <meshBasicMaterial color="#4b9dff" transparent opacity={0.075} blending={THREE.AdditiveBlending} depthWrite={false} />
+        <meshBasicMaterial color="#4b9dff" transparent opacity={0.07} blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
-      {/* polished orbit band + light ring */}
+      {/* polished orbit bands + light rings */}
       <mesh ref={ringA} rotation={[0.95, 0.2, 0]}>
-        <torusGeometry args={[2.25, 0.011, 8, 160]} />
-        <meshPhysicalMaterial color="#a9bfdb" metalness={0.92} roughness={0.2} envMapIntensity={1.4} />
+        <torusGeometry args={[2.25, 0.015, 10, 180]} />
+        <meshPhysicalMaterial color="#cfdcec" metalness={1} roughness={0.14} envMapIntensity={2.2} />
+      </mesh>
+      <mesh rotation={[0.45, 0.7, 0.25]}>
+        <torusGeometry args={[1.36, 0.008, 8, 160]} />
+        <meshPhysicalMaterial color="#99b6d8" metalness={1} roughness={0.2} envMapIntensity={2} />
       </mesh>
       <mesh ref={ringB} rotation={[1.05, 0, 0.3]}>
-        <torusGeometry args={[2.95, 0.006, 8, 170]} />
-        <meshBasicMaterial color="#76c8ff" transparent opacity={0.4} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+        <torusGeometry args={[2.95, 0.007, 8, 180]} />
+        <meshBasicMaterial color="#76c8ff" transparent opacity={0.5} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </mesh>
-      <pointLight color="#5aa8ff" intensity={6} distance={7} decay={2} />
+      <pointLight color="#5aa8ff" intensity={8} distance={8} decay={2} />
     </group>
   );
 }
@@ -172,6 +193,7 @@ function NodeMesh({
   const group = useRef<THREE.Group>(null);
   const gem = useRef<THREE.Mesh>(null);
   const halo = useRef<THREE.Mesh>(null);
+  const band = useRef<THREE.Mesh>(null);
   const [hovered, setHovered] = useState(false);
   const color = TWIN_TYPE_COLORS[node.type] ?? '#93c2ff';
   const radius = Math.max(0.07, Math.min(0.19, 0.06 + node.size * 0.07));
@@ -195,16 +217,19 @@ function NodeMesh({
     if (gem.current) {
       gem.current.rotation.y += delta * (selected || hovered ? 0.55 : 0.16);
     }
+    if (band.current) {
+      band.current.rotation.y += delta * (selected || hovered ? 0.5 : 0.14);
+    }
     if (halo.current) {
       const mat = halo.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = selected ? 0.32 + Math.sin(state.clock.elapsedTime * 3) * 0.06 : hovered ? 0.22 : 0.1;
+      mat.opacity = selected ? 0.22 + Math.sin(state.clock.elapsedTime * 3) * 0.05 : hovered ? 0.14 : 0.055;
     }
   });
 
   return (
     <group ref={group} position={[position.x, position.y, position.z]}>
-      <mesh ref={gem}>
-        <icosahedronGeometry args={[radius, 1]} />
+      <mesh ref={gem} scale={radius}>
+        <icosahedronGeometry args={[1, 0]} />
         <meshPhysicalMaterial
           color={color}
           emissive={color}
@@ -216,12 +241,22 @@ function NodeMesh({
           iridescence={0.7}
           envMapIntensity={1.6}
         />
+        {/* internal light octahedron */}
+        <mesh scale={0.44}>
+          <octahedronGeometry args={[1, 0]} />
+          <meshBasicMaterial color={hovered || selected ? '#ffffff' : '#dff4ff'} toneMapped={false} />
+        </mesh>
       </mesh>
-      <mesh ref={halo} scale={2.1}>
+      {/* machined equatorial band — instrument read around the crystal */}
+      <mesh ref={band} rotation={[0.42, 0.2, 0.25]}>
+        <torusGeometry args={[radius * 1.24, radius * 0.055, 6, 44]} />
+        <meshPhysicalMaterial color="#d3e3f4" metalness={1} roughness={0.17} envMapIntensity={2.2} />
+      </mesh>
+      <mesh ref={halo} scale={1.72}>
         <sphereGeometry args={[radius, 14, 14]} />
-        <meshBasicMaterial color={color} transparent opacity={0.1} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+        <meshBasicMaterial color={color} transparent opacity={0.055} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </mesh>
-      <pointLight color={color} intensity={selected ? 2.2 : hovered ? 1.2 : 0.25} distance={1.6} decay={2} />
+      <pointLight color={color} intensity={selected ? 2.2 : hovered ? 1.2 : 0.2} distance={1.5} decay={2} />
       {selected ? (
         <>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
@@ -426,7 +461,7 @@ function LinkFlow({
           void main() {
             float d = length(gl_PointCoord - 0.5);
             if (d > 0.5) discard;
-            float core = smoothstep(0.5, 0.0, d);
+            float core = 1.0 - smoothstep(0.0, 0.5, d);
             gl_FragColor = vec4(mix(vColor, vec3(1.0), core * 0.6) * 1.15, core * vLife);
           }
         `}
@@ -450,6 +485,11 @@ function SceneContent({
 }) {
   const positions = useMemo(() => clusterPositions(nodes), [nodes]);
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const clusterAnchors = useMemo(() => {
+    const used = new Map<TwinNodeType, [number, number, number]>();
+    for (const n of nodes) if (!used.has(n.type)) used.set(n.type, CLUSTER_CENTERS[n.type]);
+    return Array.from(used.entries()).map(([type, center]) => ({ type, center, color: TWIN_TYPE_COLORS[type] }));
+  }, [nodes]);
   const controls = useRef<any>(null);
   const selectedPos = selectedId ? positions.get(selectedId) : null;
   const centerTarget = useMemo(() => new THREE.Vector3(0, 0.4, 0), []);
@@ -462,19 +502,38 @@ function SceneContent({
     c.update();
   });
 
+  const profile = useMemo(() => sceneProfile(), []);
+
   return (
     <>
-      <fogExp2 attach="fog" args={['#04070d', 0.018]} />
+      <fogExp2 attach="fog" args={['#03070c', 0.028]} />
       <HoloStudio primary="#589fff" secondary="#b28cff" warm="#ff9bcf" />
-      <BusinessCore animate={animate} />
-      <LinkNetwork links={links} positions={positions} nodesById={nodesById} selectedId={selectedId} />
-      {nodes.map((n) => {
-        const p = positions.get(n.id);
-        if (!p) return null;
-        return <NodeMesh key={n.id} node={n} position={p} selected={selectedId === n.id} onSelect={onSelect} animate={animate} />;
-      })}
-      <HoloPlatform y={-2.5} radius={7.2} color="#5a9bff" opacity={0.3} />
-      <HoloParticles count={320} radius={8.5} height={5.5} size={0.04} colorA="#7fc4ff" colorB="#b09aff" speed={0.12} seed={451} opacity={0.45} />
+      <HoloPointerLight color="#c2e4ff" accent="#b58cff" intensity={12} />
+      <HoloParallax strength={0.028} disabled={!animate}>
+        <BusinessCore animate={animate} />
+        <LinkNetwork links={links} positions={positions} nodesById={nodesById} selectedId={selectedId} />
+        {nodes.map((n) => {
+          const p = positions.get(n.id);
+          if (!p) return null;
+          return <NodeMesh key={n.id} node={n} position={p} selected={selectedId === n.id} onSelect={onSelect} animate={animate} />;
+        })}
+      </HoloParallax>
+      <HoloFloor y={-2.72} size={84} polished glow="#4f96ff" />
+      <HoloDais y={-2.66} radius={8.35} color="#6aa8ff" ticks={96} thickness={0.12} />
+      {/* floor map: one anchor ring per real cluster, sitting just above the dais surface (-2.60) */}
+      {clusterAnchors.map(({ type, center, color }) => (
+        <group key={type} position={[center[0], -2.59, center[2]]}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.34, 0.365, 48]} />
+            <meshBasicMaterial color={color} transparent opacity={0.5} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
+          </mesh>
+          <mesh rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.52, 0.53, 48]} />
+            <meshBasicMaterial color={color} transparent opacity={0.2} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
+          </mesh>
+        </group>
+      ))}
+      <HoloParticles count={profile.low ? 190 : 320} radius={8.5} height={5.5} size={0.038} colorA="#7fc4ff" colorB="#b09aff" speed={0.12} seed={451} opacity={0.42} />
       <OrbitControls
         ref={controls}
         makeDefault
@@ -487,7 +546,7 @@ function SceneContent({
         autoRotateSpeed={0.24}
         enablePan={false}
       />
-      <HoloBloom intensity={0.72} />
+      {profile.low ? null : <HoloBloom intensity={0.58} />}
     </>
   );
 }
@@ -506,11 +565,12 @@ export default function TwinScene({
   reducedMotion: boolean;
 }) {
   const animate = !reducedMotion;
+  const profile = useMemo(() => sceneProfile(), []);
   return (
     <Canvas
-      camera={{ position: [0.5, 2.5, 12], fov: 43, near: 0.1, far: 90 }}
-      dpr={[1, 1.7]}
-      gl={{ antialias: true, powerPreference: 'high-performance', alpha: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.04 }}
+      camera={{ position: [0.5, 2.7, 12.4], fov: 42, near: 0.1, far: 90 }}
+      dpr={profile.dpr}
+      gl={{ antialias: true, powerPreference: 'high-performance', alpha: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
       onPointerMissed={() => onSelect(null)}
       aria-label="Interactive 3D Business Digital Twin"
       style={{ touchAction: 'none' }}

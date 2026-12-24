@@ -206,6 +206,30 @@ function Shell({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, []);
 
+  // Ambient pointer light: updates CSS variables directly, throttled with rAF.
+  useEffect(() => {
+    const root = document.documentElement;
+    let raf = 0;
+    let nx = 50;
+    let ny = 28;
+    const move = (e: PointerEvent) => {
+      nx = (e.clientX / Math.max(1, window.innerWidth)) * 100;
+      ny = (e.clientY / Math.max(1, window.innerHeight)) * 100;
+      if (!raf) {
+        raf = requestAnimationFrame(() => {
+          root.style.setProperty('--ptr-x', `${nx.toFixed(2)}%`);
+          root.style.setProperty('--ptr-y', `${ny.toFixed(2)}%`);
+          raf = 0;
+        });
+      }
+    };
+    window.addEventListener('pointermove', move, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', move);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+
   // Session expiry → login
   useEffect(() => {
     const onUnauthorized = () => router.replace('/login');
@@ -254,7 +278,9 @@ function Shell({ children }: { children: ReactNode }) {
   const current = bestMatch(pathname || '');
 
   return (
-    <div className="min-h-screen">
+    <div className="relative min-h-screen">
+      <div aria-hidden className="cursor-light" />
+      <ArrivalVeil />
       {/* Mobile sidebar backdrop */}
       <AnimatePresence>
         {mobileOpen ? (
@@ -268,18 +294,18 @@ function Shell({ children }: { children: ReactNode }) {
         ) : null}
       </AnimatePresence>
 
-      {/* Navigation rail — a floating optical instrument panel */}
+      {/* Navigation rail — a floating optical instrument console */}
       <aside
         className={clsx(
-          'glass-strong fixed bottom-0 left-0 top-0 z-[100] flex w-[264px] flex-col overflow-hidden transition-transform duration-300 lg:bottom-3 lg:left-3 lg:top-3 lg:w-[232px] lg:translate-x-0 lg:rounded-[26px]',
+          'side-console fixed bottom-0 left-0 top-0 z-[100] flex w-[248px] flex-col overflow-hidden transition-transform duration-300 lg:bottom-2 lg:left-2 lg:top-2 lg:w-[222px] lg:translate-x-0 lg:rounded-[10px]',
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
-        <span aria-hidden className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white/35 to-transparent" />
-        <span aria-hidden className="pointer-events-none absolute bottom-24 right-0 top-24 hidden w-px bg-gradient-to-b from-transparent via-[rgba(var(--env-a),0.5)] to-transparent lg:block" />
-        <div className="flex items-center justify-between px-4 pb-3 pt-5">
-          <Link href="/command" className="rounded-xl outline-none" aria-label="AVEL BRAIN — Command Center">
-            <Brand />
+        <span aria-hidden className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent" />
+        <span aria-hidden className="pointer-events-none absolute bottom-28 right-0 top-28 hidden w-px bg-gradient-to-b from-transparent via-[rgba(var(--env-a),0.42)] to-transparent lg:block" />
+        <div className="flex items-center justify-between px-3.5 pb-2.5 pt-4">
+          <Link href="/command" className="rounded-md outline-none" aria-label="AVEL BRAIN — Command Center">
+            <Brand size={28} />
           </Link>
           <button onClick={() => setMobileOpen(false)} className="rounded-lg p-1.5 text-mist-400 hover:bg-white/8 hover:text-mist-100 lg:hidden" aria-label="Close navigation">
             <X size={16} />
@@ -288,15 +314,15 @@ function Shell({ children }: { children: ReactNode }) {
 
         <WorkspaceSwitcher onNew={() => setNewWorkspaceOpen(true)} />
 
-        <nav className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-1">
+        <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
           {NAV.map((group) => (
-            <div key={group.label} className="mb-3.5">
-              <p className="mb-1.5 flex items-center gap-2 px-2.5 font-mono text-[9px] font-medium uppercase tracking-[0.22em] text-mist-500">
-                <span className="h-1 w-1 rounded-full bg-[rgba(var(--env-a),0.75)] shadow-[0_0_6px_rgba(var(--env-a),0.9)]" />
+            <div key={group.label} className="mb-2.5">
+              <p className="mb-1 flex items-center gap-2 px-2 font-mono text-[8px] font-medium uppercase tracking-[0.24em] text-mist-500">
+                <span className="h-[3px] w-[3px] rotate-45 bg-[rgba(var(--env-a),0.8)] shadow-[0_0_6px_rgba(var(--env-a),0.9)]" />
                 {group.label}
-                <span className="ml-auto h-px flex-1 bg-white/[0.055]" />
+                <span className="ml-auto h-px flex-1 bg-white/[0.05]" />
               </p>
-              <div className="space-y-0.5">
+              <div className="space-y-px">
                 {group.items.map((item) => {
                   const active = current?.item.href === item.href;
                   const Icon = item.icon;
@@ -307,24 +333,24 @@ function Shell({ children }: { children: ReactNode }) {
                       key={item.href}
                       href={item.href}
                       className={clsx(
-                        'group relative flex items-center gap-2.5 rounded-xl px-2.5 py-[7px] text-[12.5px] font-medium transition-all duration-200',
-                        active ? 'text-mist-50' : 'text-mist-400 hover:translate-x-0.5 hover:bg-white/[0.04] hover:text-mist-100'
+                        'group relative flex items-center gap-2.5 rounded-[6px] px-2 py-[6px] text-[12px] font-medium tracking-[-0.005em] transition-all duration-200',
+                        active ? 'text-mist-50' : 'text-mist-400 hover:bg-white/[0.035] hover:text-mist-100'
                       )}
                     >
                       {active ? (
                         <motion.span
                           layoutId="nav-active"
-                          className="absolute inset-0 rounded-xl border border-[rgba(var(--env-a),0.26)] bg-[linear-gradient(90deg,rgba(var(--env-a),0.19),rgba(var(--env-a),0.035))] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_0_26px_-14px_rgba(var(--env-a),0.8)]"
+                          className="absolute inset-0 rounded-[6px] border border-[rgba(var(--env-a),0.22)] bg-[linear-gradient(90deg,rgba(var(--env-a),0.16),rgba(var(--env-a),0.025))] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.09),0_0_24px_-16px_rgba(var(--env-a),0.8)]"
                           transition={{ type: 'spring', stiffness: 500, damping: 40 }}
                         />
                       ) : null}
-                      {active ? <span className="absolute left-0 top-1/2 z-10 h-4 w-[2px] -translate-y-1/2 rounded-full bg-[rgb(var(--env-a))] shadow-[0_0_10px_rgba(var(--env-a),0.95)]" /> : null}
-                      <Icon size={15.5} className={clsx('relative z-10 shrink-0 transition-colors', active ? 'text-[rgb(var(--env-a))]' : 'text-mist-500 group-hover:text-mist-300')} />
+                      {active ? <span className="absolute left-0 top-1/2 z-10 h-3.5 w-[2px] -translate-y-1/2 bg-[rgb(var(--env-a))] shadow-[0_0_9px_rgba(var(--env-a),0.95)]" /> : null}
+                      <Icon size={14.5} className={clsx('relative z-10 shrink-0 transition-colors', active ? 'text-[rgb(var(--env-a))]' : 'text-mist-500 group-hover:text-mist-300')} />
                       <span className="relative z-10 flex-1 truncate">{item.label}</span>
                       {badge ? (
                         <span
                           className={clsx(
-                            'relative z-10 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold',
+                            'relative z-10 flex h-[16px] min-w-[16px] items-center justify-center rounded-[4px] px-1 text-[9.5px] font-semibold',
                             badge === '!' ? 'bg-rose-500/25 text-rose-200' : 'bg-amber-400/20 text-amber-200'
                           )}
                         >
@@ -339,9 +365,9 @@ function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="space-y-2 border-t border-white/[0.055] p-3">
+        <div className="space-y-2 border-t border-white/[0.055] p-2.5">
           {/* AI status */}
-          <div className="glass-subtle relative flex items-center gap-2.5 overflow-hidden rounded-xl px-3 py-2.5">
+          <div className="glass-subtle relative flex items-center gap-2.5 overflow-hidden rounded-[6px] px-2.5 py-2">
             <span aria-hidden className="absolute inset-y-0 left-0 w-px bg-[rgba(var(--env-a),0.65)]" />
             <span className="relative flex h-2 w-2 shrink-0">
               <span className={clsx('absolute inline-flex h-full w-full rounded-full opacity-60', aiConfigured ? 'animate-ping bg-emerald-400' : 'bg-amber-400')} />
@@ -364,9 +390,9 @@ function Shell({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Main column */}
-      <div className="relative flex min-h-screen flex-col lg:pl-[244px]">
-        <header className="sticky top-0 z-[60] flex h-[60px] items-center gap-3 border-b border-white/[0.055] bg-[rgba(4,7,13,0.55)] px-3 backdrop-blur-2xl sm:px-5 lg:px-8">
-          <button onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-mist-300 transition hover:bg-white/8 hover:text-mist-50 lg:hidden" aria-label="Open navigation">
+      <div className="relative z-10 flex min-h-screen flex-col lg:pl-[234px]">
+        <header className="app-header sticky top-0 z-[60] flex h-[54px] items-center gap-3 px-3 sm:px-5 lg:px-7">
+          <button onClick={() => setMobileOpen(true)} className="rounded-md p-2 text-mist-300 transition hover:bg-white/8 hover:text-mist-50 lg:hidden" aria-label="Open navigation">
             <Menu size={18} />
           </button>
           <div className="flex min-w-0 items-center gap-2.5">
@@ -387,7 +413,7 @@ function Shell({ children }: { children: ReactNode }) {
             </div>
             <button
               onClick={() => setPaletteOpen(true)}
-              className="hidden h-9 items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.035] px-3 text-[12.5px] text-mist-400 transition hover:border-[rgba(var(--env-a),0.35)] hover:bg-white/[0.06] hover:text-mist-100 md:inline-flex"
+              className="hidden h-8 items-center gap-2 rounded-md border border-white/[0.075] bg-white/[0.03] px-2.5 text-[12px] text-mist-400 transition hover:border-[rgba(var(--env-a),0.32)] hover:bg-white/[0.055] hover:text-mist-100 md:inline-flex"
             >
               <Search size={14} />
               <span className="pr-8">Search workspace…</span>
@@ -397,7 +423,7 @@ function Shell({ children }: { children: ReactNode }) {
               <Search size={17} />
             </button>
             <VoiceControl />
-            <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-9 shadow-[0_0_28px_-8px_rgba(var(--env-a),0.75)]">
+            <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-8 shadow-[0_0_24px_-10px_rgba(var(--env-a),0.7)]">
               Ask Brain
             </Button>
           </div>
@@ -420,12 +446,22 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         ) : null}
 
-        <main className="mx-auto w-full max-w-[1480px] flex-1 px-4 py-7 sm:px-6 lg:px-9 lg:py-8">
+        <main className="relative mx-auto w-full max-w-[1560px] flex-1 px-3.5 py-5 sm:px-5 lg:px-7 lg:py-6">
+          {/* Environment arrival wash — one fast light pass per module change */}
+          <motion.div
+            key={`env-${pathname}`}
+            aria-hidden
+            className="env-arrival pointer-events-none absolute inset-x-0 top-0 z-20"
+            initial={{ opacity: 0.62 }}
+            animate={{ opacity: 0 }}
+            transition={{ duration: 0.72, ease: 'easeOut' }}
+          />
           <motion.div
             key={pathname}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+            className="relative"
+            initial={{ opacity: 0, y: 14, scale: 0.994 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.46, ease: [0.22, 1, 0.36, 1] }}
           >
             {children}
           </motion.div>
@@ -449,7 +485,7 @@ function Shell({ children }: { children: ReactNode }) {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 36 }}
-              className="glass-strong absolute inset-y-0 right-0 flex w-full flex-col border-l border-white/10 sm:w-[490px] sm:rounded-l-3xl"
+              className="glass-strong absolute inset-y-0 right-0 flex w-full flex-col border-l border-white/10 sm:w-[490px] sm:rounded-l-[10px]"
               role="complementary"
               aria-label="Business Brain assistant"
             >
@@ -490,6 +526,44 @@ function Shell({ children }: { children: ReactNode }) {
       />
 
       <NewWorkspaceModal open={newWorkspaceOpen} onClose={() => setNewWorkspaceOpen(false)} />
+    </div>
+  );
+}
+
+// ───────────────────────────── Cinematic arrival ─────────────────────────────
+
+function ArrivalVeil() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    try {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (sessionStorage.getItem('avel.arrived') === '1') return;
+      sessionStorage.setItem('avel.arrived', '1');
+    } catch {
+      return;
+    }
+    setShow(true);
+    const t = window.setTimeout(() => setShow(false), 1400);
+    return () => window.clearTimeout(t);
+  }, []);
+  if (!show) return null;
+  return (
+    <div aria-hidden className="arrival-veil">
+      <span className="arrival-scan" />
+      <div className="arrival-core">
+        <div className="relative">
+          <span className="absolute -inset-5 rounded-full bg-[rgba(var(--env-a),0.18)] blur-2xl" />
+          <span className="relative block rounded-[10px] ring-1 ring-white/15">
+            <AvelMark size={56} />
+          </span>
+        </div>
+        <div className="text-center">
+          <p className="font-display text-[20px] font-semibold tracking-[0.3em] text-mist-50">AVEL</p>
+          <p className="mt-1 font-mono text-[9px] font-medium uppercase tracking-[0.42em] text-[rgba(var(--env-a),0.9)]">Brain</p>
+        </div>
+        <span className="arrival-bar" />
+        <p className="font-mono text-[8px] uppercase tracking-[0.26em] text-mist-500">Initializing intelligence environment</p>
+      </div>
     </div>
   );
 }

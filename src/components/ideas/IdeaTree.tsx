@@ -62,11 +62,17 @@ class SceneBoundary extends Component<{ children: ReactNode; onError: () => void
   }
 }
 
+let webglProbe: boolean | null = null;
 function hasWebGL(): boolean {
+  if (webglProbe !== null) return webglProbe;
   try {
     const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
+    webglProbe = !!gl;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return webglProbe;
   } catch {
+    webglProbe = false;
     return false;
   }
 }
@@ -74,7 +80,7 @@ function hasWebGL(): boolean {
 export function IdeaTree({ initialSelect, className }: { initialSelect?: string | null; className?: string }) {
   const graph = useApi<{ ideas: GraphIdea[]; links: GraphLink[] }>('/api/ideas/graph');
   const [view, setView] = useState<'3d' | 'list'>('3d');
-  const [can3d, setCan3d] = useState(true);
+  const [can3d, setCan3d] = useState(false);
   const [failed, setFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelect ?? null);
   const [category, setCategory] = useState<string | null>(null);
@@ -139,9 +145,13 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
 
   return (
     <div className={clsx('space-y-3', className)}>
-      <Card padded={false} className="relative overflow-hidden rounded-3xl">
-        <div className="relative h-[500px] w-full sm:h-[600px]">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_78%,rgba(var(--env-a),0.13),transparent_62%)]" />
+      <div className="scene-frame relative overflow-hidden rounded-2xl">
+        <span aria-hidden className="pointer-events-none absolute left-3 top-3 z-20 h-4 w-4 border-l border-t border-white/25" />
+        <span aria-hidden className="pointer-events-none absolute right-3 top-3 z-20 h-4 w-4 border-r border-t border-white/25" />
+        <span aria-hidden className="pointer-events-none absolute bottom-3 left-3 z-20 h-4 w-4 border-b border-l border-white/15" />
+        <span aria-hidden className="pointer-events-none absolute bottom-3 right-3 z-20 h-4 w-4 border-b border-r border-white/15" />
+        <div className={clsx('relative w-full', use3d ? 'h-[540px] sm:h-[640px]' : 'min-h-[280px]')}>
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_76%,rgba(var(--env-a),0.11),transparent_62%)]" />
           {use3d ? (
             <SceneBoundary onError={() => setFailed(true)}>
               <IdeaTreeScene ideas={ideas} links={links} categoryFilter={category} selectedId={selectedId} onSelect={onSelect} />
@@ -151,38 +161,40 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
           )}
 
           {/* Top-left stats */}
-          <div className="pointer-events-none absolute left-4 top-4 flex flex-wrap gap-2">
-            <span className="chip border-azure-400/20 bg-ink-900/70 backdrop-blur">
-              <Network size={11} className="text-azure-300" /> {ideas.length} ideas · {categories.length} categories · {links.length} links
+          <div className="pointer-events-none absolute left-12 top-4 z-20 flex max-w-[calc(100%-11rem)] items-center gap-2 pr-1 sm:max-w-none">
+            <p className="truncate font-mono text-[8px] font-medium uppercase tracking-[0.24em] text-[rgba(var(--env-a),0.86)]">Idea universe · live canopy</p>
+            <span className="hidden h-3 w-px bg-white/15 sm:block" />
+            <span className="hidden items-center gap-1 font-mono text-[8px] uppercase tracking-[0.16em] text-mist-500 sm:inline-flex">
+              <Network size={10} className="text-azure-300" /> {ideas.length} ideas · {categories.length} categories · {links.length} links
             </span>
           </div>
 
           {/* View toggle + refresh */}
-          <div className="absolute right-3 top-3 flex items-center gap-1 rounded-xl border border-white/[0.07] bg-ink-900/70 p-1 backdrop-blur">
+          <div className="absolute right-12 top-3.5 z-20 flex items-center gap-0.5 rounded-md border border-white/[0.07] bg-[#040910]/70 p-0.5 backdrop-blur">
             <button
-              onClick={() => (can3d ? setView('3d') : undefined)}
-              disabled={!can3d}
-              title={can3d ? '3D idea tree' : '3D is disabled by reduced-motion settings or missing WebGL'}
-              className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition', use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100 disabled:opacity-40')}
+              onClick={() => (can3d && !failed ? setView('3d') : undefined)}
+              disabled={!can3d || failed}
+              title={failed ? '3D scene could not start on this device' : can3d ? '3D idea tree' : '3D is disabled by reduced-motion settings or missing WebGL'}
+              className={clsx('inline-flex items-center gap-1 rounded-[4px] px-2 py-1 text-[10.5px] font-medium transition', use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100 disabled:opacity-40')}
             >
-              <Boxes size={13} /> 3D tree
+              <Boxes size={12} /> 3D
             </button>
             <button
               onClick={() => setView('list')}
-              className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition', !use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100')}
+              className={clsx('inline-flex items-center gap-1 rounded-[4px] px-2 py-1 text-[10.5px] font-medium transition', !use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100')}
             >
-              <List size={13} /> Graph & list
+              <List size={12} /> List
             </button>
-            <button onClick={() => graph.refresh()} className="rounded-lg p-1.5 text-mist-400 transition hover:bg-white/8 hover:text-mist-100" aria-label="Refresh graph" title="Refresh">
-              <RefreshCw size={13} />
+            <button onClick={() => graph.refresh()} className="rounded-[4px] p-1 text-mist-400 transition hover:bg-white/8 hover:text-mist-100" aria-label="Refresh graph" title="Refresh">
+              <RefreshCw size={12} />
             </button>
           </div>
 
           {/* Category filter chips */}
-          <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center gap-1.5">
+          <div className="absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center gap-1 sm:left-12 sm:right-12">
             <button
               onClick={() => setCategory(null)}
-              className={clsx('rounded-full border px-2.5 py-1 text-[11px] font-medium backdrop-blur transition', !category ? 'border-azure-400/40 bg-azure-500/20 text-azure-50' : 'border-white/10 bg-ink-900/70 text-mist-300 hover:text-mist-50')}
+              className={clsx('rounded-[4px] border px-2 py-0.5 text-[10px] font-medium backdrop-blur transition', !category ? 'border-[rgba(var(--env-a),0.4)] bg-[rgba(var(--env-a),0.16)] text-mist-50' : 'border-white/[0.08] bg-[#040910]/70 text-mist-400 hover:text-mist-100')}
             >
               All categories
             </button>
@@ -191,8 +203,8 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
                 key={c}
                 onClick={() => setCategory(category === c ? null : c)}
                 className={clsx(
-                  'rounded-full border px-2.5 py-1 text-[11px] font-medium backdrop-blur transition',
-                  category === c ? 'border-azure-400/40 bg-azure-500/20 text-azure-50' : 'border-white/10 bg-ink-900/70 text-mist-300 hover:text-mist-50'
+                  'rounded-[4px] border px-2 py-0.5 text-[10px] font-medium backdrop-blur transition',
+                  category === c ? 'border-[rgba(var(--env-a),0.4)] bg-[rgba(var(--env-a),0.16)] text-mist-50' : 'border-white/[0.08] bg-[#040910]/70 text-mist-400 hover:text-mist-100'
                 )}
               >
                 {c}
@@ -207,7 +219,7 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}
-                className="glass-strong absolute left-4 top-16 w-[300px] max-w-[calc(100%-2rem)] rounded-2xl p-4"
+                className="glass-strong absolute left-4 top-16 z-30 w-[300px] max-w-[calc(100%-2rem)] rounded-lg p-3.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-mist-500">{selected.category || 'Uncategorized'}</span>
@@ -253,7 +265,7 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
             ) : null}
           </AnimatePresence>
         </div>
-      </Card>
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-mist-400">
@@ -311,7 +323,7 @@ function GraphList({
   }, [ideas, category]);
 
   return (
-    <div className="h-full overflow-y-auto px-4 pb-16 pt-16 sm:px-6">
+    <div className="px-4 pb-16 pt-14 sm:px-6 sm:pb-14">
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {grouped.map(([cat, list]) => (
           <div key={cat}>

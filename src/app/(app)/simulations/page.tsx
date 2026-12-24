@@ -355,7 +355,7 @@ export default function SimulationsPage() {
       <div className="grid gap-5 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         {/* LEFT: inputs + saved list */}
         <div className="space-y-5">
-          <Card className="rounded-2xl">
+          <Card className="ops-panel">
             <div className="mb-4 flex items-center justify-between gap-2">
               <h2 className="inline-flex items-center gap-2 font-display text-[15px] font-semibold text-mist-50">
                 <FlaskConical size={15} className="text-azure-300" /> Assumptions
@@ -455,7 +455,7 @@ export default function SimulationsPage() {
           </Card>
 
           {/* Save panel */}
-          <Card className="rounded-2xl">
+          <Card className="ops-panel">
             <h2 className="mb-3 font-display text-[15px] font-semibold text-mist-50">Save this simulation</h2>
             {saveError ? (
               <div className="mb-3">
@@ -492,7 +492,7 @@ export default function SimulationsPage() {
           </Card>
 
           {/* Saved list */}
-          <Card className="rounded-2xl" padded={false}>
+          <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3.5">
               <h2 className="font-display text-[14px] font-semibold text-mist-50">Saved simulations</h2>
               <span className="text-[11px] tabular-nums text-mist-500">{simulations.length}</span>
@@ -568,7 +568,7 @@ export default function SimulationsPage() {
           ) : null}
 
           {!results ? (
-            <Card className="rounded-2xl">
+            <Card className="ops-panel">
               <div className="flex flex-col items-center px-4 py-16 text-center">
                 <Calculator size={24} className="text-mist-500" />
                 <p className="mt-3 font-display text-[15px] font-semibold text-mist-100">Calculating your first projection…</p>
@@ -587,7 +587,7 @@ export default function SimulationsPage() {
                       key={s.scenario}
                       onClick={() => setSimTab(s.scenario)}
                       className={clsx(
-                        'inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium transition',
+                        'inline-flex items-center gap-2 rounded-[4px] border px-3.5 py-1.5 text-[12.5px] font-medium transition',
                         active
                           ? s.scenario === 'best'
                             ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100'
@@ -611,8 +611,8 @@ export default function SimulationsPage() {
                     <span className="font-medium text-mist-200">{scenario.label}:</span> {scenario.label_note}
                   </p>
 
-                  {/* Headline numbers */}
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  {/* Headline numbers — one instrument strip, not four cards */}
+                  <div className="instrument-panel grid grid-cols-2 lg:grid-cols-4">
                     {[
                       { label: 'Total revenue', value: money(scenario.totals.revenue, currency, true), tone: 'text-mist-50' },
                       { label: 'Net profit', value: money(scenario.totals.profit, currency, true), tone: scenario.totals.profit >= 0 ? 'text-emerald-300' : 'text-rose-300' },
@@ -622,10 +622,14 @@ export default function SimulationsPage() {
                         value: scenario.metrics.gross_margin_pct != null ? formatPercent(scenario.metrics.gross_margin_pct / 100) : '—',
                         tone: 'text-mist-50',
                       },
-                    ].map((k) => (
-                      <div key={k.label} className="glass rounded-2xl px-4 py-3.5">
-                        <p className="text-[10.5px] font-medium uppercase tracking-[0.12em] text-mist-500">{k.label}</p>
-                        <p className={clsx('mt-1.5 font-display text-[21px] font-semibold tracking-tight tabular-nums', k.tone)}>{k.value}</p>
+                    ].map((k, i) => (
+                      <div key={k.label} className="instrument-cell relative px-4 py-3.5">
+                        <span aria-hidden className="absolute left-0 top-0 h-px w-10 bg-gradient-to-r from-[rgba(var(--env-a),0.85)] to-transparent" style={{ opacity: i === 0 ? 1 : 0.4 }} />
+                        <p className="hud-label truncate">
+                          <span className="mr-1.5 text-mist-600">0{i + 1}</span>
+                          {k.label}
+                        </p>
+                        <p className={clsx('mt-1.5 font-display text-[21px] font-semibold leading-none tracking-tight tabular-nums', k.tone)}>{k.value}</p>
                       </div>
                     ))}
                   </div>
@@ -648,7 +652,7 @@ export default function SimulationsPage() {
                       { label: sub ? 'Customers acquired' : 'Units sold', value: formatNumber(scenario.metrics.customers_acquired) },
                       { label: 'Total costs', value: money(scenario.totals.cogs + scenario.totals.marketing + scenario.totals.fixed_costs, currency, true) },
                     ].map((k) => (
-                      <div key={k.label} className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
+                      <div key={k.label} className="rounded-[3px] border border-white/[0.055] bg-white/[0.016] px-3.5 py-2.5">
                         <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-mist-500">{k.label}</p>
                         <p className={clsx('mt-1 truncate text-[14px] font-semibold tabular-nums', k.warn ? 'text-amber-300' : k.good ? 'text-emerald-300' : 'text-mist-100')}>{k.value}</p>
                       </div>
@@ -656,7 +660,7 @@ export default function SimulationsPage() {
                   </div>
 
                   {/* Chart */}
-                  <Card className="rounded-2xl">
+                  <Card className="ops-panel">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <h2 className="font-display text-[14px] font-semibold text-mist-50">
                         {overlayActive ? 'Scenario overlay — base, best and worst' : `${scenario.label} — monthly projection`}
@@ -743,7 +747,7 @@ export default function SimulationsPage() {
                   </Card>
 
                   {/* Compare scenarios */}
-                  <Card className="rounded-2xl">
+                  <Card className="ops-panel">
                     <h2 className="mb-3 font-display text-[14px] font-semibold text-mist-50">Compare scenarios</h2>
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[520px] text-right text-[12.5px]">
@@ -792,7 +796,7 @@ export default function SimulationsPage() {
                   </Card>
 
                   {results.notes?.length ? (
-                    <Card className="rounded-2xl">
+                    <Card className="ops-panel">
                       <h2 className="mb-2 font-display text-[14px] font-semibold text-mist-50">Assumptions & method</h2>
                       <ul className="space-y-1.5">
                         {results.notes.map((n, i) => (

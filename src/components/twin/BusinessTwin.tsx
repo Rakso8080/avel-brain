@@ -62,11 +62,17 @@ class SceneBoundary extends Component<{ children: ReactNode; onError: () => void
   }
 }
 
+let webglProbe: boolean | null = null;
 function hasWebGL(): boolean {
+  if (webglProbe !== null) return webglProbe;
   try {
     const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
+    webglProbe = !!gl;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return webglProbe;
   } catch {
+    webglProbe = false;
     return false;
   }
 }
@@ -87,7 +93,7 @@ function metaLabel(key: string): string {
 export function BusinessTwin() {
   const apiData = useApi<any>('/api/twin');
   const [view, setView] = useState<'3d' | 'list'>('3d');
-  const [can3d, setCan3d] = useState(true);
+  const [can3d, setCan3d] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [failed, setFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -202,10 +208,10 @@ export function BusinessTwin() {
           <div className="flex items-center gap-1 rounded-xl border border-white/[0.07] bg-white/[0.025] p-1">
             <button
               type="button"
-              onClick={() => (can3d ? setView('3d') : setView('list'))}
-              disabled={!can3d}
-              className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition', view === '3d' ? 'bg-white/[0.08] text-mist-50' : 'text-mist-400 hover:text-mist-200', !can3d && 'cursor-not-allowed opacity-40')}
-              title={can3d ? '3D view' : 'WebGL is not available in this browser'}
+              onClick={() => (can3d && !failed ? setView('3d') : setView('list'))}
+              disabled={!can3d || failed}
+              className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition', use3d ? 'bg-white/[0.08] text-mist-50' : 'text-mist-400 hover:text-mist-200', (!can3d || failed) && 'cursor-not-allowed opacity-40')}
+              title={failed ? '3D scene could not start on this device' : can3d ? '3D view' : 'WebGL is not available in this browser'}
             >
               <Boxes size={13} /> 3D Twin
             </button>
@@ -242,10 +248,14 @@ export function BusinessTwin() {
         </p>
       </Card>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_350px]">
-        <Card padded={false} className="relative overflow-hidden rounded-3xl">
-          <div className="relative h-[560px] w-full sm:h-[660px]">
-            <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(var(--env-a),0.13),transparent_62%)]" />
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="scene-frame relative overflow-hidden rounded-2xl">
+          <span aria-hidden className="pointer-events-none absolute left-3 top-3 z-20 h-4 w-4 border-l border-t border-white/25" />
+          <span aria-hidden className="pointer-events-none absolute right-3 top-3 z-20 h-4 w-4 border-r border-t border-white/25" />
+          <span aria-hidden className="pointer-events-none absolute bottom-3 left-3 z-20 h-4 w-4 border-b border-l border-white/15" />
+          <span aria-hidden className="pointer-events-none absolute bottom-3 right-3 z-20 h-4 w-4 border-b border-r border-white/15" />
+          <div className="relative h-[600px] w-full sm:h-[690px]">
+            <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_45%,rgba(var(--env-a),0.11),transparent_62%)]" />
             {visibleNodes.length === 0 ? (
               <div className="relative z-10 flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
                 <Search size={22} className="text-mist-500" />
@@ -289,24 +299,26 @@ export function BusinessTwin() {
 
             {use3d ? (
               <>
-                <div className="pointer-events-none absolute left-4 top-4 z-20 flex flex-wrap gap-2">
-                  <span className="chip border-white/10 bg-ink-900/70 text-mist-300 backdrop-blur">
-                    <Network size={11} className="text-azure-300" /> {visibleNodes.length} nodes · {visibleLinks.length} links
+                <div className="pointer-events-none absolute left-12 top-4 z-20 flex max-w-[calc(100%-11rem)] items-center gap-2 pr-1 sm:max-w-none sm:flex-wrap">
+                  <p className="truncate font-mono text-[8px] font-medium uppercase tracking-[0.24em] text-[rgba(var(--env-a),0.86)]">Business twin · live graph</p>
+                  <span className="hidden h-3 w-px bg-white/15 sm:block" />
+                  <span className="hidden items-center gap-1 font-mono text-[8px] uppercase tracking-[0.16em] text-mist-500 sm:inline-flex">
+                    <Network size={10} className="text-azure-300" /> {visibleNodes.length} nodes · {visibleLinks.length} links
                   </span>
                   {selected ? (
-                    <span className="chip border-azure-400/30 bg-ink-900/75 text-azure-100 backdrop-blur">
-                      Selected: {selected.label.slice(0, 40)}
+                    <span className="chip hidden border-azure-400/30 bg-[#040910]/75 text-azure-100 backdrop-blur sm:inline-flex">
+                      {selected.label.slice(0, 34)}
                     </span>
                   ) : null}
                 </div>
-                <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-ink-900/70 px-3 py-1.5 text-[11px] text-mist-300 backdrop-blur">
-                  Drag to orbit · scroll to zoom · click a node to focus its real relationships
+                <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 hidden -translate-x-1/2 rounded-[4px] border border-white/[0.07] bg-[#040910]/70 px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.16em] text-mist-400 backdrop-blur sm:block">
+                  Drag to orbit · Scroll to zoom · Click a node to focus real relationships
                 </div>
                 {selected ? (
                   <button
                     type="button"
                     onClick={() => setSelectedId(null)}
-                    className="absolute right-4 top-4 z-20 inline-flex items-center gap-1 rounded-lg border border-white/10 bg-ink-900/75 px-2 py-1.5 text-[11px] text-mist-300 backdrop-blur transition hover:text-mist-50"
+                    className="absolute right-12 top-3.5 z-20 inline-flex items-center gap-1 rounded-[4px] border border-white/10 bg-[#040910]/75 px-2 py-1 text-[10.5px] text-mist-300 backdrop-blur transition hover:text-mist-50"
                   >
                     <X size={11} /> Clear selection
                   </button>
@@ -314,10 +326,10 @@ export function BusinessTwin() {
               </>
             ) : null}
           </div>
-        </Card>
+        </div>
 
         {/* Inspector */}
-        <div className="space-y-4">
+        <div className="space-y-3">
           {selected ? (
             <Card className="rounded-3xl">
               <div className="flex items-start justify-between gap-2">

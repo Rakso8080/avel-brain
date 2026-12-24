@@ -105,24 +105,54 @@ function KnowledgeInner() {
         }
       />
 
-      <div className="mb-5 grid gap-4 xl:grid-cols-[minmax(0,1fr)_290px]">
-        <Card className="rounded-3xl">
+      <div className="mb-4 grid gap-3 xl:grid-cols-[minmax(0,1fr)_264px]">
+        <Card className="rounded-2xl p-3.5">
           <KnowledgeConstellation docs={list} onOpen={(id) => setDetailId(id)} />
         </Card>
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-2">
-          {[
-            ['Documents', stats.total, 'In this workspace'],
-            ['Ready & indexed', stats.ready, 'Searchable by Brain'],
-            ['Processing', stats.processing, 'Extracting text'],
-            ['Failed', stats.failed, 'Needs attention'],
-          ].map(([label, value, sub], i) => (
-            <div key={String(label)} className="glass relative flex flex-col justify-between overflow-hidden rounded-2xl px-4 py-3.5">
-              <span className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-[rgba(var(--env-a),0.7)] to-transparent" />
-              <p className="font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-mist-500">{label}</p>
-              <p className="mt-2 font-display text-[32px] font-semibold leading-none tracking-[-0.04em] tabular-nums text-mist-50">{value}</p>
-              <p className="mt-1.5 text-[10.5px] text-mist-500">{sub}</p>
+        <div className="flex flex-col gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            {[
+              ['Documents', stats.total, 'In this workspace'],
+              ['Ready & indexed', stats.ready, 'Searchable by Brain'],
+              ['Processing', stats.processing, 'Extracting text'],
+              ['Failed', stats.failed, 'Needs attention'],
+            ].map(([label, value, sub]) => (
+              <div key={String(label)} className="glass relative flex flex-col justify-between overflow-hidden rounded-xl px-3 py-2.5">
+                <span className="pointer-events-none absolute inset-x-3 top-0 h-px bg-gradient-to-r from-transparent via-[rgba(var(--env-a),0.65)] to-transparent" />
+                <p className="font-mono text-[8px] font-medium uppercase tracking-[0.18em] text-mist-500">{label}</p>
+                <p className="mt-1.5 font-display text-[24px] font-semibold leading-none tracking-[-0.04em] tabular-nums text-mist-50">{value}</p>
+                <p className="mt-1 text-[9.5px] text-mist-500">{sub}</p>
+              </div>
+            ))}
+          </div>
+          <div className="glass relative flex-1 overflow-hidden rounded-xl p-3">
+            <div className="flex items-center justify-between">
+              <p className="font-mono text-[8px] font-medium uppercase tracking-[0.2em] text-mist-500">Folder index</p>
+              <span className="font-mono text-[8px] uppercase tracking-[0.14em] text-mist-500">{folders.length} clusters</span>
             </div>
-          ))}
+            {folders.length === 0 ? (
+              <p className="mt-2 text-[11px] leading-relaxed text-mist-500">Folders appear here when you upload documents.</p>
+            ) : (
+              <div className="mt-2.5 space-y-2">
+                {folders.slice(0, 6).map((f) => {
+                  const count = list.filter((d) => (d.folder || 'General') === f).length;
+                  const pct = Math.max(8, Math.round((count / Math.max(1, list.length)) * 100));
+                  return (
+                    <div key={f}>
+                      <div className="flex items-baseline justify-between gap-2 text-[10.5px]">
+                        <span className="truncate text-mist-300">{f}</span>
+                        <span className="shrink-0 font-mono text-[9px] tabular-nums text-mist-500">{count}</span>
+                      </div>
+                      <div className="mt-1 h-[2px] w-full overflow-hidden rounded-full bg-white/[0.055]">
+                        <div className="h-full rounded-full bg-gradient-to-r from-[rgba(var(--env-a),0.75)] to-[rgba(var(--env-c),0.65)]" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+                {folders.length > 6 ? <p className="text-[9.5px] text-mist-500">+{folders.length - 6} more folders in the filter above.</p> : null}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -189,7 +219,7 @@ function KnowledgeInner() {
               <button
                 key={d.id}
                 onClick={() => setDetailId(d.id)}
-                className="glass glass-hover flex w-full items-center gap-3.5 rounded-2xl px-4 py-3.5 text-left"
+                className="glass glass-hover flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-azure-200">
                   <Icon size={18} />

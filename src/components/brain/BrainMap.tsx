@@ -83,11 +83,17 @@ class SceneErrorBoundary extends Component<{ children: ReactNode; onError: () =>
   }
 }
 
+let webglProbe: boolean | null = null;
 function hasWebGL(): boolean {
+  if (webglProbe !== null) return webglProbe;
   try {
     const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
+    webglProbe = !!gl;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return webglProbe;
   } catch {
+    webglProbe = false;
     return false;
   }
 }
@@ -108,7 +114,7 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [view, setView] = useState<'3d' | 'list'>('3d');
   const [sceneFailed, setSceneFailed] = useState(false);
-  const [canRender3D, setCanRender3D] = useState(true);
+  const [canRender3D, setCanRender3D] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const sinceRef = useRef<string>(new Date(Date.now() - 60 * 60 * 1000).toISOString());
   const seenRef = useRef<Set<string>>(new Set());
@@ -199,12 +205,16 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
   }
 
   return (
-    <div className={clsx('grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]', className)}>
+    <div className={clsx('grid gap-3 lg:grid-cols-[minmax(0,1fr)_310px]', className)}>
       <div className="min-w-0">
-        <Card padded={false} className="relative overflow-hidden rounded-3xl">
+        <div className="scene-frame relative overflow-hidden rounded-2xl">
+          <span aria-hidden className="pointer-events-none absolute left-3 top-3 z-20 h-4 w-4 border-l border-t border-white/25" />
+          <span aria-hidden className="pointer-events-none absolute right-3 top-3 z-20 h-4 w-4 border-r border-t border-white/25" />
+          <span aria-hidden className="pointer-events-none absolute bottom-3 left-3 z-20 h-4 w-4 border-b border-l border-white/15" />
+          <span aria-hidden className="pointer-events-none absolute bottom-3 right-3 z-20 h-4 w-4 border-b border-r border-white/15" />
           {/* Visualisation canvas */}
-          <div className="relative h-[460px] w-full sm:h-[560px]">
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(var(--env-a),0.14),transparent_64%)]" />
+          <div className="relative h-[490px] w-full sm:h-[590px]">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(var(--env-a),0.12),transparent_62%)]" />
             {use3d ? (
               <SceneErrorBoundary onError={() => setSceneFailed(true)}>
                 <DreamingBrainScene nodes={nodes} links={links} pulse={pulse} selectedKey={selectedKey} onSelect={onSelect} />
@@ -214,34 +224,35 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
             )}
 
             {/* Header overlay */}
-            <div className="pointer-events-none absolute left-4 top-4 flex flex-wrap items-center gap-2">
-              <span className="chip border-azure-400/20 bg-ink-900/70 backdrop-blur">
-                <Radio size={11} className="text-azure-300" />
+            <div className="pointer-events-none absolute left-12 top-4 z-20 flex flex-wrap items-center gap-2">
+              <p className="font-mono text-[8px] font-medium uppercase tracking-[0.24em] text-[rgba(var(--env-a),0.86)]">Neural field · live</p>
+              <span className="hidden h-3 w-px bg-white/15 sm:block" />
+              <span className="hidden font-mono text-[8px] uppercase tracking-[0.18em] text-mist-500 sm:block">
                 {stats?.memories ?? 0} memories · {stats?.ideas ?? 0} ideas · {stats?.links ?? 0} connections
               </span>
               {pulse ? <span className="hidden" /> : null}
             </div>
 
-            <div className="absolute right-3 top-3 flex items-center gap-1 rounded-xl border border-white/[0.07] bg-ink-900/70 p-1 backdrop-blur">
+            <div className="absolute right-12 top-3.5 z-20 flex items-center gap-0.5 rounded-md border border-white/[0.07] bg-[#040910]/70 p-0.5 backdrop-blur">
               <button
-                onClick={() => (canRender3D ? setView('3d') : setView('list'))}
-                disabled={!canRender3D}
-                title={canRender3D ? '3D brain view' : '3D is disabled by reduced-motion settings or missing WebGL'}
-                className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition', use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100 disabled:opacity-40')}
+                onClick={() => (canRender3D && !sceneFailed ? setView('3d') : setView('list'))}
+                disabled={!canRender3D || sceneFailed}
+                title={sceneFailed ? '3D scene could not start on this device' : canRender3D ? '3D brain view' : '3D is disabled by reduced-motion settings or missing WebGL'}
+                className={clsx('inline-flex items-center gap-1 rounded-[4px] px-2 py-1 text-[10.5px] font-medium transition', use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100 disabled:opacity-40')}
               >
-                <Boxes size={13} /> 3D
+                <Boxes size={12} /> 3D
               </button>
               <button
                 onClick={() => setView('list')}
-                className={clsx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition', !use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100')}
+                className={clsx('inline-flex items-center gap-1 rounded-[4px] px-2 py-1 text-[10.5px] font-medium transition', !use3d ? 'bg-azure-500/20 text-azure-100' : 'text-mist-400 hover:text-mist-100')}
               >
-                <List size={13} /> List
+                <List size={12} /> List
               </button>
             </div>
 
             {use3d ? (
-              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/[0.06] bg-ink-900/60 px-3 py-1 text-[10.5px] text-mist-400 backdrop-blur">
-                Drag to orbit · Scroll to zoom · Click a node to inspect · Pulses are real brain events
+              <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded-[4px] border border-white/[0.07] bg-[#040910]/70 px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.16em] text-mist-400 backdrop-blur sm:block">
+                Drag to orbit · Scroll to zoom · Click a node · Pulses are real brain events
               </div>
             ) : null}
 
@@ -258,7 +269,7 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 8 }}
-                  className="glass-strong absolute bottom-10 left-3 right-3 mx-auto max-w-md rounded-2xl p-4 sm:bottom-4 sm:left-4 sm:right-auto sm:w-[320px]"
+                  className="glass-strong absolute bottom-12 left-3 right-3 z-30 mx-auto max-w-md rounded-lg p-3.5 sm:bottom-14 sm:left-4 sm:right-auto sm:w-[320px]"
                 >
                   <div className="flex items-start gap-3">
                     <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]" style={{ color: selected.color }}>
@@ -296,10 +307,10 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
               ) : null}
             </AnimatePresence>
           </div>
-        </Card>
+        </div>
 
         {/* Stats strip */}
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <SmallStat icon={BrainCircuit} label="Memories" value={stats?.memories ?? 0} />
           <SmallStat icon={Lightbulb} label="Ideas indexed" value={stats?.ideas ?? 0} />
           <SmallStat icon={GitBranch} label="Connections" value={stats?.links ?? 0} />
@@ -313,8 +324,8 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
       </div>
 
       {/* Timeline */}
-      <Card padded={false} className="flex max-h-[560px] min-h-[420px] flex-col overflow-hidden rounded-3xl">
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+      <Card padded={false} className="flex max-h-[590px] min-h-[420px] flex-col overflow-hidden rounded-2xl">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-3">
           <div className="flex items-center gap-2">
             <span className="relative flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-azure-400 opacity-60" />
@@ -366,9 +377,9 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
 
 function SmallStat({ icon: Icon, label, value, small = false }: { icon: any; label: string; value: string | number; small?: boolean }) {
   return (
-    <div className="glass-subtle flex items-center gap-2.5 rounded-xl px-3 py-2.5">
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-azure-400/20 bg-azure-500/10 text-azure-300">
-        <Icon size={13} />
+    <div className="glass-subtle flex items-center gap-2 rounded-md px-2.5 py-2">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] border border-azure-400/20 bg-azure-500/10 text-azure-300">
+        <Icon size={12} />
       </span>
       <div className="min-w-0">
         <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-mist-500">{label}</p>

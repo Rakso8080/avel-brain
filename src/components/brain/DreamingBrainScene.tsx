@@ -4,7 +4,18 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import { HoloBloom, HoloParticles, HoloPlatform, HoloStudio } from '@/components/three/Holo';
+import {
+  HoloBloom,
+  HoloDais,
+  HoloFloor,
+  HoloFresnelShell,
+  HoloLightShaft,
+  HoloParallax,
+  HoloParticles,
+  HoloPointerLight,
+  HoloStudio,
+  sceneProfile,
+} from '@/components/three/Holo';
 
 export interface BrainMapNode {
   key: string;
@@ -86,27 +97,148 @@ function buildBrainCloud(): CloudPoint[] {
     pts.push({ pos: [px, py, pz], phase: rand() * Math.PI * 2, size: (0.7 + rand() * 0.9) * sizeBase, warm: rand() > 0.86 });
   };
 
-  // Cerebrum — folded shell, denser near the cortex
-  for (let i = 0; i < 3600; i++) {
+  // Cerebrum — sparser shell so the membrane and real node markers read clearly
+  for (let i = 0; i < 1450; i++) {
     const theta = rand() * Math.PI * 2;
     const phi = Math.acos(2 * rand() - 1);
-    const r = 0.94 + rand() * 0.11;
+    const r = 0.95 + rand() * 0.1;
     push(Math.sin(phi) * Math.cos(theta) * r, Math.cos(phi) * r, Math.sin(phi) * Math.sin(theta) * r, 1);
   }
   // Cerebellum (lower back)
-  for (let i = 0; i < 720; i++) {
+  for (let i = 0; i < 280; i++) {
     const theta = rand() * Math.PI * 2;
     const phi = Math.acos(2 * rand() - 1);
     const r = 0.82 + rand() * 0.18;
     push(0.66 * r * Math.sin(phi) * Math.cos(theta), -0.62 + 0.28 * r * Math.cos(phi), -0.72 + 0.34 * r * Math.sin(phi) * Math.sin(theta), 0.92);
   }
   // Brainstem
-  for (let i = 0; i < 280; i++) {
+  for (let i = 0; i < 130; i++) {
     const a = rand() * Math.PI * 2;
     const rr = 0.075 + rand() * 0.055;
     push(Math.cos(a) * rr, -0.68 - rand() * 0.38, -0.14 + Math.sin(a) * rr, 0.82);
   }
+  // Sparse bright sparks along the cortical rim
+  for (let i = 0; i < 42; i++) {
+    const theta = rand() * Math.PI * 2;
+    const phi = Math.acos(2 * rand() - 1);
+    const r = 0.985 + rand() * 0.035;
+    push(Math.sin(phi) * Math.cos(theta) * r, Math.cos(phi) * r, Math.sin(phi) * Math.sin(theta) * r, 2.15);
+  }
   return pts;
+}
+
+/**
+ * Organic cortical veil. A displaced ellipsoid with a fissure and animated gyri,
+ * shaded as a thin translucent tissue: grazing-angle Fresnel rim, fold-crest
+ * scatter, slow film interference and a soft sheen travelling across the surface.
+ */
+function CorticalMembrane({ impulseRef, low }: { impulseRef: React.MutableRefObject<number>; low: boolean }) {
+  const mat = useRef<THREE.ShaderMaterial>(null);
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uPulse: { value: 0 },
+      uOpacity: { value: 0.9 },
+      uColorA: { value: new THREE.Color('#3aa8ff') },
+      uColorB: { value: new THREE.Color('#9088ff') },
+      uColorC: { value: new THREE.Color('#68f2d8') },
+    }),
+    []
+  );
+  useFrame((_, dt) => {
+    if (!mat.current) return;
+    mat.current.uniforms.uTime.value += dt;
+    mat.current.uniforms.uPulse.value = impulseRef.current;
+  });
+  return (
+    <group>
+      <mesh renderOrder={3} frustumCulled={false}>
+        <sphereGeometry args={[1, low ? 56 : 120, low ? 40 : 84]} />
+        <shaderMaterial
+          ref={mat}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          vertexShader={/* glsl */ `
+            uniform float uTime;
+            uniform float uPulse;
+            varying vec3 vNormalW;
+            varying vec3 vViewDir;
+            varying vec3 vLocal;
+            varying float vFold;
+            varying float vPulse;
+            vec3 organ(vec3 p) {
+              float frontal = p.z > 0.0 ? 1.0 - p.z * 0.1 : 1.0;
+              float px = p.x * 1.22 * frontal;
+              if (abs(px) < 0.068) px = sign(px + 0.0001) * (0.068 + abs(p.y) * 0.022);
+              return vec3(px, p.y * 0.8 + 0.05, p.z * 0.95);
+            }
+            void main() {
+              vec3 q = organ(position);
+              vec3 d = normalize(q - organ(vec3(0.0)) + vec3(0.0001));
+              float t = uTime;
+              float n1 = sin(q.x * 10.0 + sin(q.y * 8.0 + t * 0.2) * 1.6 + q.z * 6.0);
+              float n2 = sin(q.y * 15.0 + q.z * 11.0 - t * 0.15);
+              float n3 = sin(q.z * 19.0 + q.x * 7.0 + 1.7);
+              float fold = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
+              float crest = smoothstep(-0.35, 0.9, fold);
+              q += d * (0.006 + crest * 0.06) * (1.0 + uPulse * 0.35);
+              vLocal = q;
+              vFold = fold;
+              vPulse = uPulse;
+              vec4 world = modelMatrix * vec4(q, 1.0);
+              vNormalW = normalize(mat3(modelMatrix) * normal);
+              vViewDir = normalize(cameraPosition - world.xyz);
+              gl_Position = projectionMatrix * viewMatrix * world;
+            }
+          `}
+          fragmentShader={/* glsl */ `
+            uniform float uTime;
+            uniform float uOpacity;
+            uniform vec3 uColorA;
+            uniform vec3 uColorB;
+            uniform vec3 uColorC;
+            varying vec3 vNormalW;
+            varying vec3 vViewDir;
+            varying vec3 vLocal;
+            varying float vFold;
+            varying float vPulse;
+            void main() {
+              float ndv = clamp(dot(normalize(vNormalW), normalize(vViewDir)), 0.0, 1.0);
+              float fres = pow(1.0 - ndv, 2.6);
+              float crest = smoothstep(0.05, 0.85, vFold);
+              float phase = vFold * 2.4 + vLocal.y * 2.2 + fres * 3.2 + uTime * 0.16;
+              float film = 0.5 + 0.5 * sin(phase);
+              vec3 col = mix(uColorA, uColorB, smoothstep(-0.3, 0.8, vFold));
+              col = mix(col, uColorC, smoothstep(0.45, 1.0, crest) * 0.5);
+              float sheen = pow(max(0.0, sin(vLocal.x * 4.1 - vLocal.y * 3.3 + uTime * 0.28)), 14.0) * 0.3;
+              float alpha = (fres * 0.38 + crest * 0.1 + film * 0.025 + sheen + 0.006) * uOpacity * (1.0 + vPulse * 0.5);
+              gl_FragColor = vec4(col * (0.58 + fres * 1.3 + crest * 0.32 + film * 0.12), clamp(alpha, 0.0, 1.0));
+            }
+          `}
+        />
+      </mesh>
+      {/* cerebellum lobe — smoked glass behind the sparks */}
+      <mesh position={[0.68, -0.6, -0.72]} scale={[0.56, 0.26, 0.34]} renderOrder={2}>
+        <sphereGeometry args={[1, 36, 24]} />
+        <meshPhysicalMaterial
+          color="#0a1d31"
+          roughness={0.1}
+          metalness={0.08}
+          transmission={0.6}
+          thickness={1.2}
+          ior={1.4}
+          clearcoat={1}
+          transparent
+          opacity={0.34}
+          envMapIntensity={1.7}
+          attenuationColor="#155c8f"
+          attenuationDistance={2.2}
+        />
+      </mesh>
+    </group>
+  );
 }
 
 function CorticalCloud({ impulseRef }: { impulseRef: React.MutableRefObject<number> }) {
@@ -200,10 +332,10 @@ function CorticalCloud({ impulseRef }: { impulseRef: React.MutableRefObject<numb
               gl_Position = projectionMatrix * mv;
               float twinkle = 0.55 + 0.45 * sin(uTime * 1.7 + aPhase * 4.0);
               float surge = smoothstep(0.45, 1.0, wave) * (0.35 + uPulse * 1.8);
-              vGlow = 0.45 + twinkle * 0.55 + surge;
+              vGlow = 0.42 + twinkle * 0.5 + surge;
               vWarm = aTint;
               vPulse = uPulse;
-              gl_PointSize = (20.0 + aSize * 11.0) * uPixelRatio * (1.0 + surge * 0.5) / max(0.6, -mv.z);
+              gl_PointSize = (9.0 + aSize * 6.2) * uPixelRatio * (1.0 + surge * 0.5) / max(0.6, -mv.z);
             }
           `}
           fragmentShader={/* glsl */ `
@@ -214,7 +346,7 @@ function CorticalCloud({ impulseRef }: { impulseRef: React.MutableRefObject<numb
               vec2 c = gl_PointCoord - 0.5;
               float d = length(c);
               if (d > 0.5) discard;
-              float core = smoothstep(0.5, 0.0, d);
+              float core = 1.0 - smoothstep(0.0, 0.5, d);
               float halo = pow(core, 2.2);
               vec3 cool = vec3(0.32, 0.74, 1.0);
               vec3 ice = vec3(0.78, 0.95, 1.0);
@@ -223,7 +355,7 @@ function CorticalCloud({ impulseRef }: { impulseRef: React.MutableRefObject<numb
               vec3 col = mix(cool, ice, smoothstep(0.35, 1.0, core));
               col = mix(col, vWarm > 0.5 ? mint : violet, halo * 0.42);
               col += vec3(0.4, 0.75, 1.0) * vPulse * 0.7;
-              gl_FragColor = vec4(col * (0.85 + halo * 1.0), (core * 0.56 + halo * 0.36) * min(1.2, vGlow));
+              gl_FragColor = vec4(col * (0.72 + halo * 0.85), (core * 0.36 + halo * 0.2) * min(1.05, vGlow));
             }
           `}
         />
@@ -308,7 +440,7 @@ function SynapticFlow({ linkCurves, impulseRef }: { linkCurves: { a: THREE.Vecto
           void main() {
             float d = length(gl_PointCoord - 0.5);
             if (d > 0.5) discard;
-            float core = smoothstep(0.5, 0.0, d);
+            float core = 1.0 - smoothstep(0.0, 0.5, d);
             vec3 col = mix(vec3(0.4, 0.72, 1.0), vec3(0.84, 0.98, 1.0), core);
             gl_FragColor = vec4(col * 1.15, core * vLife);
           }
@@ -340,8 +472,8 @@ function HaloRings({ pulseRef }: { pulseRef: React.MutableRefObject<number> }) {
   return (
     <group>
       <mesh ref={a} rotation={[Math.PI / 2 + 0.32, 0, 0]}>
-        <torusGeometry args={[1.78, 0.006, 6, 180]} />
-        <meshBasicMaterial color="#68c8ff" transparent opacity={0.3} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+        <torusGeometry args={[1.78, 0.005, 6, 180]} />
+        <meshBasicMaterial color="#68c8ff" transparent opacity={0.2} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
       </mesh>
       <mesh ref={b} rotation={[1.2, 0.3, 0.5]}>
         <torusGeometry args={[2.04, 0.004, 6, 180]} />
@@ -350,6 +482,15 @@ function HaloRings({ pulseRef }: { pulseRef: React.MutableRefObject<number> }) {
       <mesh ref={scan} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[1.38, 0.004, 6, 140]} />
         <meshBasicMaterial color="#b6f4ff" transparent opacity={0.15} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
+      </mesh>
+      {/* machined meridian arcs for a physical instrument frame */}
+      <mesh rotation={[1.2, 0.25, 0.45]}>
+        <torusGeometry args={[1.92, 0.0055, 10, 190, Math.PI * 1.45]} />
+        <meshPhysicalMaterial color="#5f7fa3" metalness={1} roughness={0.34} envMapIntensity={0.85} />
+      </mesh>
+      <mesh rotation={[1.38, -0.3, -0.62]}>
+        <torusGeometry args={[2.16, 0.004, 8, 190, Math.PI * 1.1]} />
+        <meshPhysicalMaterial color="#4d6888" metalness={1} roughness={0.38} envMapIntensity={0.75} />
       </mesh>
     </group>
   );
@@ -446,6 +587,7 @@ function NodeMarker({
 
 function SceneContent({ nodes, links, pulse, selectedKey, onSelect }: Props) {
   const impulseRef = useRef(0);
+  const profile = useMemo(() => sceneProfile(), []);
   const { camera } = useThree();
   const shown = useMemo(() => nodes.slice(0, MAX_NODE_MARKERS), [nodes]);
 
@@ -525,7 +667,11 @@ function SceneContent({ nodes, links, pulse, selectedKey, onSelect }: Props) {
 
   return (
     <>
+      <fogExp2 attach="fog" args={['#03070c', 0.026]} />
       <HoloStudio primary="#4ecbff" secondary="#9b7dff" warm="#5ff0cd" />
+      <HoloPointerLight color="#c4efff" accent="#9c86ff" intensity={11} />
+      <HoloLightShaft position={[0.3, 2.2, -1.9]} rotation={[0.08, 0, 0.04]} color="#4cc3ff" opacity={0.028} height={6.8} bottomRadius={2.7} />
+      <HoloLightShaft position={[-1.6, 1.6, -2.2]} rotation={[0.15, 0.3, 0.18]} color="#8a84ff" opacity={0.018} height={6} bottomRadius={1.7} />
       <OrbitControls
         enablePan={false}
         enableDamping
@@ -539,32 +685,42 @@ function SceneContent({ nodes, links, pulse, selectedKey, onSelect }: Props) {
         autoRotate={!selectedKey}
         autoRotateSpeed={0.32}
       />
+      <HoloParallax strength={0.05} disabled={profile.low}>
       <group rotation={[0.08, 0, -0.03]} position={[0, 0.04, 0]}>
+        {/* optical field around the cortical cloud */}
+        <HoloFresnelShell colorA="#62d8ff" colorB="#8f9cff" opacity={0.3} scale={[1.38, 1.05, 1.23]} position={[0, 0.03, 0]} speed={0.16} />
+        <HoloFresnelShell colorA="#9ceeff" colorB="#6dffd8" opacity={0.07} scale={[1.54, 1.16, 1.36]} position={[0, 0.03, 0]} speed={-0.09} segments={40} />
         {/* refractive inner volume */}
-        <mesh scale={[0.97, 0.74, 0.84]} position={[0, 0.03, 0]}>
-          <sphereGeometry args={[1, 48, 48]} />
+        <mesh scale={[0.86, 0.68, 0.78]} position={[0, 0.03, 0]}>
+          <sphereGeometry args={[1, 56, 56]} />
           <meshPhysicalMaterial
             color="#0a1d31"
-            roughness={0.18}
-            metalness={0.1}
-            transmission={0.68}
-            thickness={1.6}
-            ior={1.38}
+            roughness={0.08}
+            metalness={0.08}
+            transmission={0.78}
+            thickness={1.9}
+            ior={1.4}
             clearcoat={1}
-            iridescence={0.9}
+            clearcoatRoughness={0.04}
+            iridescence={0.95}
+            iridescenceIOR={1.7}
             transparent
-            opacity={0.5}
-            envMapIntensity={1.1}
+            opacity={0.22}
+            envMapIntensity={1.8}
+            attenuationColor="#155c8f"
+            attenuationDistance={2.6}
           />
         </mesh>
-        <mesh scale={[0.27, 0.19, 0.23]} position={[0, 0.03, 0]}>
+        <mesh scale={[0.18, 0.13, 0.15]} position={[0, 0.03, 0]}>
           <icosahedronGeometry args={[1, 2]} />
-          <meshPhysicalMaterial color="#7fd6ff" emissive="#247dff" emissiveIntensity={1.6} roughness={0.15} metalness={0.4} />
+          <meshPhysicalMaterial color="#c9efff" emissive="#2f88ff" emissiveIntensity={2.1} roughness={0.1} metalness={0.42} clearcoat={1} toneMapped={false} />
         </mesh>
+        <pointLight position={[0, 0.08, 0.25]} color="#64c8ff" intensity={4.4} distance={5.5} decay={2} />
         <mesh scale={0.82}>
           <sphereGeometry args={[1, 24, 24]} />
-          <meshBasicMaterial color="#3f9dff" transparent opacity={0.055} blending={THREE.AdditiveBlending} depthWrite={false} />
+          <meshBasicMaterial color="#3f9dff" transparent opacity={0.05} blending={THREE.AdditiveBlending} depthWrite={false} />
         </mesh>
+        <CorticalMembrane impulseRef={impulseRef} low={profile.low} />
         <CorticalCloud impulseRef={impulseRef} />
         {linkGeometry.attributes.position ? (
           <lineSegments geometry={linkGeometry} frustumCulled={false}>
@@ -577,10 +733,12 @@ function SceneContent({ nodes, links, pulse, selectedKey, onSelect }: Props) {
           <NodeMarker key={n.key} node={n} position={nodePositions.get(n.key)!} selected={selectedKey === n.key} onSelect={onSelect} />
         ))}
         {targetPos && impulseRef.current > 0.02 ? <PulseRipple position={targetPos} impulseRef={impulseRef} /> : null}
-        <HoloPlatform y={-1.42} radius={3.1} color="#57b9ff" opacity={0.24} />
-        <HoloParticles count={200} radius={4.2} height={3} size={0.028} colorA="#7fdcff" colorB="#b09aff" speed={0.2} seed={77} opacity={0.6} />
       </group>
-      <HoloBloom intensity={0.64} />
+      </HoloParallax>
+      <HoloFloor y={-1.56} size={52} polished glow="#3f8cff" />
+      <HoloDais y={-1.5} radius={3.32} color="#58c8ff" ticks={84} />
+      <HoloParticles count={profile.low ? 130 : 220} radius={4.4} height={3.1} size={0.028} colorA="#7fdcff" colorB="#b09aff" speed={0.2} seed={77} opacity={0.58} />
+      {profile.low ? null : <HoloBloom intensity={0.56} />}
     </>
   );
 }
@@ -602,9 +760,10 @@ function PulseRipple({ position, impulseRef }: { position: [number, number, numb
 }
 
 export default function DreamingBrainScene(props: Props) {
+  const profile = useMemo(() => sceneProfile(), []);
   return (
     <Canvas
-      dpr={[1, 1.7]}
+      dpr={profile.dpr}
       camera={{ position: [0, 0.2, 4.7], fov: 38, near: 0.1, far: 60 }}
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
       style={{ touchAction: 'none' }}

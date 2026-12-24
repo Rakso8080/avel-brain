@@ -45,9 +45,10 @@ const config: Config = {
         mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
       },
       borderRadius: {
-        xl: '0.9rem',
-        '2xl': '1.15rem',
-        '3xl': '1.5rem',
+        lg: '0.42rem',
+        xl: '0.48rem',
+        '2xl': '0.6rem',
+        '3xl': '0.76rem',
       },
       boxShadow: {
         glass: '0 1px 0 0 rgba(255,255,255,0.06) inset, 0 20px 50px -24px rgba(0,0,0,0.8)',

@@ -4,7 +4,16 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import { HoloBloom, HoloParticles, HoloPlatform, HoloStudio } from '@/components/three/Holo';
+import {
+  HoloBloom,
+  HoloDais,
+  HoloFloor,
+  HoloParallax,
+  HoloParticles,
+  HoloPointerLight,
+  HoloStudio,
+  sceneProfile,
+} from '@/components/three/Holo';
 
 export interface TreeIdea {
   id: string;
@@ -92,10 +101,11 @@ function buildLayout(ideas: TreeIdea[]) {
     const perp = V(-Math.sin(angle), 0, Math.cos(angle));
     const out: CatLayout['ideas'] = [];
     catIdeas.forEach((idea, ii) => {
-      const t = 0.56 + ((ii + 0.5) / Math.max(1, catIdeas.length + 0.6)) * 0.42;
+      const count = catIdeas.length;
+      const t = 0.56 + ((ii + 0.5) / Math.max(1, count + 0.6)) * 0.42;
       const p = bezier(start, ctrl, end, t);
-      const side = ((ii % 3) - 1) * 0.17 + (rand() - 0.5) * 0.07;
-      const up = 0.035 + (ii % 2) * 0.075 + ((ii * 13) % 5) * 0.02;
+      const side = count === 1 ? (rand() - 0.5) * 0.06 : (ii - (count - 1) / 2) * 0.19 + (rand() - 0.5) * 0.05;
+      const up = 0.04 + (count === 1 ? 0.02 : (ii % 2) * 0.06) + ((ii * 13) % 5) * 0.012;
       const pos = V(p.x + perp.x * side + Math.cos(angle) * ((t - 0.5) * 0.14), p.y + up, p.z + perp.z * side + Math.sin(angle) * ((t - 0.5) * 0.14));
       positions.set(idea.id, pos);
       out.push({ ...idea, pos });
@@ -109,25 +119,31 @@ function buildLayout(ideas: TreeIdea[]) {
 function Branch({ layout, dimmed }: { layout: CatLayout; dimmed: boolean }) {
   const geo = useMemo(() => {
     const curve = new THREE.QuadraticBezierCurve3(layout.start, layout.ctrl, layout.end);
-    return new THREE.TubeGeometry(curve, 32, 0.026, 7, false);
+    return new THREE.TubeGeometry(curve, 44, 0.026, 12, false);
   }, [layout]);
   useEffect(() => () => geo.dispose(), [geo]);
   const color = useMemo(() => new THREE.Color(layout.color), [layout.color]);
   return (
-    <mesh geometry={geo} frustumCulled={false}>
-      <meshPhysicalMaterial
-        color={color}
-        emissive={color}
-        emissiveIntensity={dimmed ? 0.16 : 0.4}
-        roughness={0.2}
-        metalness={0.5}
-        clearcoat={1}
-        clearcoatRoughness={0.12}
-        transparent
-        opacity={dimmed ? 0.16 : 0.88}
-        envMapIntensity={1.2}
-      />
-    </mesh>
+    <group>
+      <mesh geometry={geo} frustumCulled={false}>
+        <meshPhysicalMaterial
+          color={color}
+          emissive={color}
+          emissiveIntensity={dimmed ? 0.08 : 0.13}
+          roughness={0.12}
+          metalness={0.55}
+          clearcoat={1}
+          clearcoatRoughness={0.05}
+          iridescence={0.9}
+          transparent
+          opacity={dimmed ? 0.1 : 0.8}
+          envMapIntensity={2.1}
+        />
+      </mesh>
+      <mesh geometry={geo} scale={0.28} frustumCulled={false}>
+        <meshBasicMaterial color={layout.color} transparent opacity={dimmed ? 0.04 : 0.11} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group>
   );
 }
 
@@ -136,7 +152,7 @@ function Twig({ from, to, color, dimmed, delay }: { from: THREE.Vector3; to: THR
     const mid = from.clone().lerp(to, 0.5);
     mid.y += 0.14;
     const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
-    return new THREE.TubeGeometry(curve, 12, 0.011, 5, false);
+    return new THREE.TubeGeometry(curve, 14, 0.009, 6, false);
   }, [from, to]);
   useEffect(() => () => geo.dispose(), [geo]);
   return (
@@ -144,12 +160,12 @@ function Twig({ from, to, color, dimmed, delay }: { from: THREE.Vector3; to: THR
       <meshPhysicalMaterial
         color={color}
         emissive={color}
-        emissiveIntensity={dimmed ? 0.12 : 0.62 + delay * 0.22}
-        roughness={0.26}
-        metalness={0.32}
-        clearcoat={0.7}
+        emissiveIntensity={dimmed ? 0.06 : 0.24 + delay * 0.1}
+        roughness={0.18}
+        metalness={0.46}
+        clearcoat={0.9}
         transparent
-        opacity={dimmed ? 0.1 : 0.72}
+        opacity={dimmed ? 0.07 : 0.72}
       />
     </mesh>
   );
@@ -158,13 +174,13 @@ function Twig({ from, to, color, dimmed, delay }: { from: THREE.Vector3; to: THR
 /** Rooted, organic glass trunk with a metallic inner light column. */
 function Trunk({ dimmed }: { dimmed: boolean }) {
   const geos = useMemo(() => {
-    const trunkCurve = new THREE.CatmullRomCurve3([V(0, -1.18, 0), V(0.04, -0.78, 0.03), V(-0.03, -0.4, -0.02), V(0.02, -0.05, 0.02), V(0, 0.12, 0)]);
-    const trunk = new THREE.TubeGeometry(trunkCurve, 24, 0.105, 10, false);
-    const inner = new THREE.TubeGeometry(trunkCurve, 24, 0.036, 8, false);
+    const trunkCurve = new THREE.CatmullRomCurve3([V(0, -1.17, 0), V(0.012, -0.82, 0.004), V(-0.008, -0.44, 0.008), V(0.005, -0.08, 0.004), V(0, 0.14, 0)]);
+    const trunk = new THREE.TubeGeometry(trunkCurve, 28, 0.118, 20, false);
+    const inner = new THREE.TubeGeometry(trunkCurve, 28, 0.03, 10, false);
     const roots = Array.from({ length: 5 }, (_, i) => {
       const a = (i / 5) * Math.PI * 2 + 0.5;
-      const rootCurve = new THREE.CatmullRomCurve3([V(0, -1.12, 0), V(Math.cos(a) * 0.28, -1.16, Math.sin(a) * 0.28), V(Math.cos(a) * 0.58, -1.19, Math.sin(a) * 0.58)]);
-      return new THREE.TubeGeometry(rootCurve, 12, 0.044, 6, false);
+      const rootCurve = new THREE.CatmullRomCurve3([V(0, -1.13, 0), V(Math.cos(a) * 0.2, -1.18, Math.sin(a) * 0.2), V(Math.cos(a) * 0.48, -1.22, Math.sin(a) * 0.48)]);
+      return new THREE.TubeGeometry(rootCurve, 14, 0.023, 8, false);
     });
     return { trunk, inner, roots };
   }, []);
@@ -179,14 +195,21 @@ function Trunk({ dimmed }: { dimmed: boolean }) {
   return (
     <group>
       <mesh geometry={geos.trunk}>
-        <meshPhysicalMaterial color="#0c2233" roughness={0.18} metalness={0.5} clearcoat={1} iridescence={0.7} envMapIntensity={1.4} transparent opacity={dimmed ? 0.35 : 0.94} />
+        <meshPhysicalMaterial color="#0a1d2e" roughness={0.12} metalness={0.62} clearcoat={1} clearcoatRoughness={0.05} iridescence={0.95} envMapIntensity={1.8} transparent opacity={dimmed ? 0.25 : 0.9} />
       </mesh>
       <mesh geometry={geos.inner}>
-        <meshPhysicalMaterial color="#8fe4ff" emissive="#4cb8ff" emissiveIntensity={dimmed ? 0.5 : 1.7} roughness={0.2} metalness={0.2} transparent opacity={dimmed ? 0.3 : 0.92} />
+        <meshPhysicalMaterial color="#78c9f0" emissive="#3f9fe6" emissiveIntensity={dimmed ? 0.3 : 0.9} roughness={0.2} metalness={0.32} transparent opacity={dimmed ? 0.24 : 0.88} />
       </mesh>
       {geos.roots.map((g, i) => (
         <mesh key={i} geometry={g}>
-          <meshPhysicalMaterial color="#7fd4ff" emissive="#3f9dff" emissiveIntensity={0.7} roughness={0.3} metalness={0.5} transparent opacity={dimmed ? 0.16 : 0.7} />
+          <meshPhysicalMaterial color="#14364f" emissive="#1f5f8f" emissiveIntensity={dimmed ? 0.12 : 0.32} roughness={0.24} metalness={0.66} clearcoat={0.8} envMapIntensity={1.4} transparent opacity={dimmed ? 0.1 : 0.68} />
+        </mesh>
+      ))}
+      {/* brushed instrument collars at the branch junctions */}
+      {[[-0.78, 0.131], [-0.36, 0.129], [0.06, 0.128]].map(([y, r], i) => (
+        <mesh key={i} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[r, 0.01, 8, 48]} />
+          <meshPhysicalMaterial color="#cfdff0" metalness={1} roughness={i === 0 ? 0.34 : 0.16} envMapIntensity={2.1} transparent opacity={dimmed ? 0.3 : 0.95} />
         </mesh>
       ))}
     </group>
@@ -198,7 +221,7 @@ function Leaf({ idea, selected, dimmed, onSelect }: { idea: TreeIdea & { pos: TH
   const halo = useRef<THREE.Mesh>(null);
   const ring = useRef<THREE.Mesh>(null);
   const color = useMemo(() => new THREE.Color(STATUS_COLORS[idea.status] || '#63a6ff'), [idea.status]);
-  const base = 0.078 + Math.min(10, idea.score ?? 4) * 0.0085;
+  const base = 0.086 + Math.min(10, idea.score ?? 4) * 0.0088;
   const delay = (hashStr(idea.id) % 100) / 100;
 
   useFrame((state, dt) => {
@@ -214,7 +237,7 @@ function Leaf({ idea, selected, dimmed, onSelect }: { idea: TreeIdea & { pos: TH
     mesh.position.y = Math.sin(t * 1.15 + delay * 6.28) * 0.02;
     if (halo.current) {
       const mat = halo.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = selected ? 0.3 + Math.sin(t * 4) * 0.06 : dimmed ? 0.03 : 0.09;
+      mat.opacity = selected ? 0.2 + Math.sin(t * 4) * 0.05 : dimmed ? 0.015 : 0.04;
     }
     if (ring.current) ring.current.rotation.z += dt * 0.8;
   });
@@ -239,20 +262,20 @@ function Leaf({ idea, selected, dimmed, onSelect }: { idea: TreeIdea & { pos: TH
         <meshPhysicalMaterial
           color={color}
           emissive={color}
-          emissiveIntensity={selected ? 2.3 : dimmed ? 0.25 : 1.25}
-          roughness={0.12}
-          metalness={0.32}
+          emissiveIntensity={selected ? 1.8 : dimmed ? 0.18 : 0.8}
+          roughness={0.1}
+          metalness={0.42}
           clearcoat={1}
-          clearcoatRoughness={0.06}
-          iridescence={0.85}
+          clearcoatRoughness={0.05}
+          iridescence={1}
           envMapIntensity={1.5}
           transparent
           opacity={dimmed ? 0.28 : 0.97}
         />
       </mesh>
-      <mesh ref={halo} scale={1.65}>
-        <sphereGeometry args={[base, 12, 12]} />
-        <meshBasicMaterial color={color} transparent opacity={0.1} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+      <mesh ref={halo} scale={1.5}>
+        <sphereGeometry args={[base, 16, 16]} />
+        <meshBasicMaterial color={color} transparent opacity={0.04} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
       </mesh>
       {selected ? (
         <>
@@ -314,6 +337,7 @@ function IdeaLinks({ links, positions }: { links: TreeLink[]; positions: Map<str
 function TreeContent({ ideas, links, categoryFilter, selectedId, onSelect }: Props) {
   const { layouts, positions } = useMemo(() => buildLayout(ideas), [ideas]);
   const rootRef = useRef<THREE.Group>(null);
+  const profile = useMemo(() => sceneProfile(), []);
 
   const twigs = useMemo(() => {
     let budget = 140;
@@ -339,20 +363,23 @@ function TreeContent({ ideas, links, categoryFilter, selectedId, onSelect }: Pro
 
   return (
     <>
+      <fogExp2 attach="fog" args={['#03070c', 0.03]} />
       <HoloStudio primary="#4fe0cc" secondary="#a78cff" warm="#ffcf8f" />
+      <HoloPointerLight color="#c6fff4" accent="#b79cff" intensity={11} />
       <OrbitControls
         enablePan={false}
         enableDamping
         dampingFactor={0.075}
-        target={[0, 0.64, 0]}
-        minDistance={3.8}
-        maxDistance={11}
+        target={[0, 0.52, 0]}
+        minDistance={3.2}
+        maxDistance={9.4}
         minPolarAngle={Math.PI * 0.16}
-        maxPolarAngle={Math.PI * 0.55}
+        maxPolarAngle={Math.PI * 0.56}
         autoRotate={!selectedId}
         autoRotateSpeed={0.28}
         rotateSpeed={0.62}
       />
+      <HoloParallax strength={0.036} disabled={profile.low}>
       <group ref={rootRef}>
         <Trunk dimmed={!!categoryFilter} />
         {layouts.map((l) => (
@@ -369,20 +396,24 @@ function TreeContent({ ideas, links, categoryFilter, selectedId, onSelect }: Pro
             <Leaf key={idea.id} idea={idea} selected={selectedId === idea.id} dimmed={!!categoryFilter && categoryFilter !== l.category} onSelect={onSelect} />
           ))
         )}
-        <HoloPlatform y={-1.2} radius={2.6} color="#58d6c2" opacity={0.17} />
-        <HoloParticles count={240} radius={3.8} height={3.4} size={0.03} colorA="#8ff2e0" colorB="#c0a4ff" speed={0.16} seed={811} opacity={0.6} />
+        <pointLight position={[0, 0.9, 0.2]} color="#62e8d2" intensity={3.4} distance={5} decay={2} />
       </group>
-      <HoloBloom intensity={0.66} />
+      </HoloParallax>
+      <HoloFloor y={-1.48} size={44} polished glow="#3fd6c2" />
+      <HoloDais y={-1.42} radius={3.2} color="#58d6c2" ticks={84} />
+      <HoloParticles count={profile.low ? 170 : 280} radius={3.6} height={3.5} size={0.03} colorA="#8ff2e0" colorB="#c0a4ff" speed={0.16} seed={811} opacity={0.42} />
+      {profile.low ? null : <HoloBloom intensity={0.42} />}
     </>
   );
 }
 
 /** The Idea Tree — a living 3D tree of the workspace's real idea library. */
 export default function IdeaTreeScene(props: Props) {
+  const profile = useMemo(() => sceneProfile(), []);
   return (
     <Canvas
-      dpr={[1, 1.7]}
-      camera={{ position: [0, 2.05, 6.6], fov: 40, near: 0.1, far: 60 }}
+      dpr={profile.dpr}
+      camera={{ position: [0, 1.72, 5.55], fov: 38, near: 0.1, far: 60 }}
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
       style={{ touchAction: 'none' }}
       onPointerMissed={() => props.onSelect(null)}

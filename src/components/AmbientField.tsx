@@ -25,6 +25,12 @@ export function AmbientField() {
     let visible = true;
     let last = 0;
     const pointer = { x: 0.5, y: 0.42, tx: 0.5, ty: 0.42 };
+    let s = 20261223 >>> 0;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const dust = Array.from({ length: 72 }, () => ({ x: rand(), y: rand(), r: 0.35 + rand() * 1.05, p: rand() * 6.283, sp: 0.6 + rand() * 1.8 }));
 
     const rgb = (name: string, fallback: string) => {
       const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -91,21 +97,66 @@ export function AmbientField() {
 
       const pulseA = 0.5 + Math.sin(t * 0.17) * 0.5;
       const pulseB = 0.5 + Math.cos(t * 0.13) * 0.5;
-      glow(w * 0.22 + px * 0.5 + Math.sin(t * 0.08) * 40, h * 0.12 + py * 0.4, Math.max(w, 700) * 0.56, a, 0.15 + pulseA * 0.035);
-      glow(w * 0.86 + px * 0.7 + Math.cos(t * 0.07) * 50, h * 0.62 + py * 0.5, Math.max(w, 700) * 0.52, b, 0.11 + pulseB * 0.03);
-      glow(w * 0.46 - px * 0.4, h * 1.02 + py * 0.3, Math.max(w, 700) * 0.46, c, 0.07 + pulseA * 0.02);
+      glow(w * 0.2 + px * 0.5 + Math.sin(t * 0.08) * 40, h * 0.1 + py * 0.4, Math.max(w, 700) * 0.6, a, 0.13 + pulseA * 0.032);
+      glow(w * 0.88 + px * 0.7 + Math.cos(t * 0.07) * 50, h * 0.58 + py * 0.5, Math.max(w, 700) * 0.52, b, 0.095 + pulseB * 0.028);
+      glow(w * 0.46 - px * 0.4, h * 1.02 + py * 0.3, Math.max(w, 700) * 0.46, c, 0.06 + pulseA * 0.018);
+
+      // Spectral horizon: a thin luminous atmospheric band and a receding floor plane.
+      const horizonY = h * 0.74 + py * 14;
+      const horizon = ctx!.createLinearGradient(0, horizonY - 90, 0, horizonY + 90);
+      horizon.addColorStop(0, 'rgba(0,0,0,0)');
+      horizon.addColorStop(0.5, `rgba(${a}, 0.055)`);
+      horizon.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx!.fillStyle = horizon;
+      ctx!.fillRect(0, horizonY - 90, w, 180);
+
+      ctx!.save();
+      ctx!.lineWidth = 0.65;
+      ctx!.strokeStyle = `rgba(${a}, 0.032)`;
+      for (let i = 0; i <= 18; i++) {
+        const x = (i / 18) * w;
+        const bx = w * 0.5 + (x - w * 0.5) * 2.7;
+        const tx = w * 0.5 + (x - w * 0.5) * 0.16;
+        ctx!.beginPath();
+        ctx!.moveTo(tx, horizonY);
+        ctx!.lineTo(bx, h * 1.04);
+        ctx!.stroke();
+      }
+      for (let j = 1; j <= 12; j++) {
+        const f = Math.pow(j / 12, 2.35);
+        const y = horizonY + (h * 1.02 - horizonY) * f;
+        ctx!.strokeStyle = `rgba(${a}, ${0.024 * (1 - f * 0.45)})`;
+        ctx!.beginPath();
+        ctx!.moveTo(0, y);
+        ctx!.lineTo(w, y);
+        ctx!.stroke();
+      }
+      ctx!.restore();
+
+      // Suspended dust motes catching the volumetric light.
+      for (const d of dust) {
+        const drift = Math.sin(t * 0.08 * d.sp + d.p) * 26;
+        const dy = Math.cos(t * 0.05 * d.sp + d.p * 1.7) * 18;
+        const dx = d.x * w + drift + px * 0.3 * (d.r / 1.4);
+        const dyy = d.y * h + dy + py * 0.3 * (d.r / 1.4);
+        const aDust = (0.18 + 0.3 * (0.5 + 0.5 * Math.sin(t * 0.7 * d.sp + d.p))) * 0.28;
+        ctx!.beginPath();
+        ctx!.fillStyle = `rgba(190, 225, 255, ${aDust})`;
+        ctx!.arc(dx, dyy, d.r, 0, Math.PI * 2);
+        ctx!.fill();
+      }
 
       // Magnetic observatory contours — anchored to the viewport, gently lagging the cursor.
       const cx = w * 0.68 + px * 0.55;
       const cy = h * 0.42 + py * 0.55;
-      const rows = window.innerWidth < 768 ? 7 : 13;
+      const rows = window.innerWidth < 768 ? 6 : 11;
       for (let i = 0; i < rows; i++) {
         const k = i / (rows - 1);
         const rx = 180 + k * Math.max(w, h) * 0.62;
         const ry = rx * (0.26 + k * 0.14);
-        const alpha = 0.055 * (1 - k * 0.78) + (i === 0 ? 0.035 : 0);
+        const alpha = 0.045 * (1 - k * 0.78) + (i === 0 ? 0.03 : 0);
         contour(cx, cy, rx, ry, -0.32 + Math.sin(t * 0.05 + i) * 0.014, alpha, i % 3 === 0 ? b : a);
-        contour(cx, cy, rx * 0.965, ry * 0.965, -0.32 + Math.cos(t * 0.04 + i) * 0.014, alpha * 0.36, c);
+        contour(cx, cy, rx * 0.965, ry * 0.965, -0.32 + Math.cos(t * 0.04 + i) * 0.014, alpha * 0.34, c);
       }
 
       // Slow data meridian: a single spectral arc sweeping across the field.

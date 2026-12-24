@@ -30,6 +30,7 @@ const TONE_TEXT: Record<string, string> = {
   violet: '#c4b5fd',
 };
 
+/** Precision horizontal measurement rows: hairline track, exact end tick, monospace index. */
 export function HBarChart({
   data,
   format,
@@ -52,35 +53,42 @@ export function HBarChart({
   const max = Math.max(1, ...rows.map((d) => Math.abs(d.value)));
   const total = rows.reduce((s, d) => s + Math.abs(d.value), 0) || 1;
   return (
-    <div className={clsx('space-y-3', className)}>
+    <div className={clsx('divide-y divide-white/[0.045]', className)}>
       {rows.map((d, i) => {
-        const pct = Math.max(2, (Math.abs(d.value) / max) * 100);
+        const pct = Math.max(1.5, (Math.abs(d.value) / max) * 100);
         const tone = d.tone ?? 'azure';
         return (
           <div
             key={`${d.label}-${i}`}
-            className="group relative rounded-lg px-1 py-0.5 transition-colors hover:bg-white/[0.035]"
+            className="group relative py-[7px] first:pt-1 last:pb-1"
             onMouseEnter={() => setHover(i)}
             onMouseLeave={() => setHover(null)}
             title={`${d.label}: ${format ? format(d.value) : d.value}${d.sub ? ` (${d.sub})` : ''}`}
           >
-            <div className="flex items-baseline justify-between gap-3 text-[12px]">
-              <span className="min-w-0 truncate capitalize text-mist-300 transition-colors group-hover:text-mist-100">{d.label}</span>
-              <span className="shrink-0 font-mono text-[11.5px] font-medium tabular-nums text-mist-100">
-                {format ? format(d.value) : d.value}
-                {d.sub ? <span className="ml-1.5 font-sans font-normal text-mist-500">{d.sub}</span> : null}
-              </span>
+            <div className="flex items-baseline gap-2.5 text-[12px]">
+              <span className="w-4 shrink-0 font-mono text-[9px] tabular-nums text-mist-600">{String(i + 1).padStart(2, '0')}</span>
+              <span className="min-w-0 flex-1 truncate capitalize text-mist-300 transition-colors group-hover:text-mist-100">{d.label}</span>
+              {d.sub ? <span className="hidden shrink-0 max-w-[46%] truncate text-[10.5px] text-mist-500 sm:inline">{d.sub}</span> : null}
+              <span className="shrink-0 font-mono text-[11.5px] font-medium tabular-nums text-mist-50">{format ? format(d.value) : d.value}</span>
             </div>
-            <div className="relative mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-white/[0.055]">
+            <div className="relative mt-[6px] h-[2px] w-full overflow-visible bg-white/[0.055]" style={{ marginLeft: '26px', width: 'calc(100% - 26px)' }}>
               <div
-                className={clsx('relative h-full rounded-full bg-gradient-to-r transition-[width,filter] duration-700 ease-out', TONE_BAR[tone], hover === i && 'brightness-125')}
-                style={{ width: mounted ? `${pct}%` : '0%', boxShadow: hover === i ? `0 0 16px ${TONE_TEXT[tone]}66` : undefined }}
+                className={clsx('relative h-full bg-gradient-to-r transition-[width,filter,opacity] duration-700 ease-out', TONE_BAR[tone], hover === null || hover === i ? 'opacity-100' : 'opacity-45')}
+                style={{
+                  width: mounted ? `${pct}%` : '0%',
+                  transitionDelay: `${Math.min(i * 45, 360)}ms`,
+                  boxShadow: hover === i ? `0 0 14px ${TONE_TEXT[tone]}55` : undefined,
+                }}
               >
-                <span className="absolute inset-0 rounded-full bg-gradient-to-b from-white/35 to-transparent opacity-60" />
-                <span className="absolute -right-0.5 top-1/2 h-[7px] w-[7px] -translate-y-1/2 rounded-full bg-white/90" style={{ boxShadow: `0 0 10px ${TONE_TEXT[tone]}` }} />
+                <span className="absolute inset-0 bg-gradient-to-b from-white/40 to-transparent opacity-50" />
+                <span
+                  aria-hidden
+                  className="absolute -top-[3px] right-0 h-[8px] w-px transition-all duration-300"
+                  style={{ background: TONE_TEXT[tone], opacity: hover === i ? 1 : 0.72, boxShadow: hover === i ? `0 0 8px ${TONE_TEXT[tone]}` : undefined }}
+                />
               </div>
+              {hover === i ? <span aria-hidden className="absolute inset-x-0 -top-1 h-px bg-white/[0.06]" style={{ width: `${pct}%` }} /> : null}
             </div>
-            <span className="pointer-events-none absolute -bottom-0.5 left-1 h-px bg-white/10 transition-all duration-300 group-hover:w-[calc(100%-8px)]" style={{ width: 0 }} />
             <span className="sr-only">{Math.round((Math.abs(d.value) / total) * 100)}% of charted total</span>
           </div>
         );
@@ -97,6 +105,7 @@ export interface VBarDatum {
   parts?: { value: number; className: string }[];
 }
 
+/** Precision vertical columns: square caps, hairline rails, a fine peak tick and instrument tooltip. */
 export function VBarChart({
   data,
   height = 150,
@@ -117,31 +126,36 @@ export function VBarChart({
   const peak = data.reduce((best, d, i) => (d.value > data[best].value ? i : best), 0);
   const fmt = format ?? ((n: number) => String(n));
   const active = hover !== null ? data[hover] : null;
+  const sparse = data.length < 8;
 
   return (
     <div className={clsx('relative', className)}>
+      {/* fine measurement guides across the full plot width */}
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 flex flex-col justify-between" style={{ height }}>
+        {[0, 1, 2, 3, 4].map((i) => (
+          <span key={i} className={clsx('block w-full', i === 4 ? 'h-px bg-white/[0.1]' : 'h-px bg-white/[0.04]')} />
+        ))}
+      </div>
+      <span aria-hidden className="pointer-events-none absolute left-0 top-0 w-px bg-white/[0.08]" style={{ height }} />
+      <div className="relative mx-auto" style={sparse ? { maxWidth: `${data.length * 46}px` } : undefined}>
       {active && hover !== null ? (
         <div
-          className="pointer-events-none absolute -top-2 z-20 w-max max-w-[260px] -translate-y-full rounded-xl border border-white/10 bg-[#070d17]/95 px-3 py-2 text-[11px] leading-relaxed text-mist-200 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.9)] backdrop-blur-xl"
-          style={{ left: `${clamp(((hover + 0.5) / data.length) * 100, 10, 90)}%`, transform: 'translate(-50%, -100%)' }}
+          className="pointer-events-none absolute -top-3 z-20 w-max max-w-[260px] -translate-y-full rounded-[3px] border border-white/[0.12] bg-[#050b14]/96 px-3 py-2 text-[11px] leading-relaxed text-mist-200 shadow-[0_20px_44px_-14px_rgba(0,0,0,0.95)] backdrop-blur-xl"
+          style={{ left: `${clamp(((hover + 0.5) / data.length) * 100, 12, 88)}%`, transform: 'translate(-50%, -100%)' }}
         >
+          <span aria-hidden className="pointer-events-none absolute left-0 top-0 h-2 w-2 border-l border-t border-azure-200/70" />
+          <span aria-hidden className="pointer-events-none absolute bottom-0 right-0 h-2 w-2 border-b border-r border-azure-200/45" />
           {active.hint ?? (
             <>
               <span className="block font-medium text-mist-50">{active.label}</span>
-              <span className="text-azure-200">{fmt(active.value)}</span>
+              <span className="font-mono text-azure-200">{fmt(active.value)}</span>
             </>
           )}
         </div>
       ) : null}
-      <div className="relative flex items-end gap-[3px]" style={{ height }} role="img" aria-label={`Bar chart with ${data.length} entries`}>
-        {/* subtle measurement guides */}
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 inset-y-0 flex flex-col justify-between">
-          {[0, 1, 2, 3].map((i) => (
-            <span key={i} className="block h-px w-full bg-white/[0.045]" />
-          ))}
-        </div>
+      <div className="relative flex items-end gap-[2px]" style={{ height }} role="group" aria-label={`Bar chart with ${data.length} entries`}>
         {data.map((d, i) => {
-          const h = d.value > 0 ? Math.max(4, Math.round((d.value / max) * 100)) : 0;
+          const h = d.value > 0 ? Math.max(2, (d.value / max) * 100) : 0;
           const isHover = hover === i;
           const isPeak = i === peak && d.value > 0;
           return (
@@ -152,51 +166,75 @@ export function VBarChart({
               onMouseLeave={() => setHover(null)}
               onFocus={() => setHover(i)}
               onBlur={() => setHover(null)}
-              className="group relative flex h-full min-w-0 flex-1 cursor-crosshair items-end outline-none"
+              className="group relative flex h-full min-w-0 flex-1 cursor-crosshair items-end focus-visible:bg-white/[0.035]"
               aria-label={d.hint ?? `${d.label}: ${fmt(d.value)}`}
             >
               <div className="relative h-full w-full">
+                {isHover ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-x-[-1px] inset-y-0 border-x border-white/[0.07] bg-gradient-to-b from-white/[0.055] to-transparent"
+                  />
+                ) : null}
+                {d.value > 0 ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute left-1/2 h-px -translate-x-1/2 bg-white"
+                    style={{
+                      ...(h >= 99 ? { top: '4px' } : { bottom: `calc(${h}% + 3px)` }),
+                      width: isPeak || isHover ? '70%' : '38%',
+                      opacity: isPeak || isHover ? 0.85 : 0.35,
+                    }}
+                  />
+                ) : null}
                 <div className="absolute inset-x-0 bottom-0 top-0 flex flex-col justify-end">
                   <div
-                    className="chart-bar relative w-full overflow-hidden rounded-t-[4px] transition-[filter,box-shadow] duration-300"
+                    className="chart-bar relative w-full overflow-hidden rounded-t-[1px] transition-[filter,opacity] duration-300"
                     style={{
                       height: `${h}%`,
-                      animationDelay: `${Math.min(i * 26, 420)}ms`,
-                      filter: isHover || isPeak ? 'brightness(1.22)' : hover !== null ? 'brightness(0.72)' : undefined,
-                      boxShadow: isPeak || isHover ? '0 0 22px -4px rgba(111,212,255,0.65)' : undefined,
+                      animationDelay: `${Math.min(i * 28, 420)}ms`,
+                      paddingLeft: '10%',
+                      paddingRight: '10%',
+                      filter: isHover || isPeak ? 'brightness(1.24)' : hover !== null ? 'brightness(0.62) saturate(0.8)' : undefined,
                     }}
                   >
-                    {d.parts && d.parts.length > 0 ? (
-                      <div className="flex h-full w-full flex-col-reverse overflow-hidden">
-                        {d.parts.map((p, j) => (
-                          <div key={j} className={p.className} style={{ height: `${d.value > 0 ? (Math.max(0, p.value) / d.value) * 100 : 0}%` }} />
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="relative h-full w-full bg-gradient-to-t from-azure-700/55 via-azure-400/80 to-cyan-200">
-                        <span className="absolute inset-0 bg-gradient-to-b from-white/35 to-transparent opacity-50" />
-                        <span className="absolute inset-x-0 top-0 h-px bg-white/80" />
-                      </div>
-                    )}
+                    <div
+                      className="relative h-full w-full overflow-hidden"
+                      style={isPeak || isHover ? { boxShadow: '0 0 22px -4px rgba(111,212,255,0.55)' } : undefined}
+                    >
+                      {d.parts && d.parts.length > 0 ? (
+                        <div className="flex h-full w-full flex-col-reverse">
+                          {d.parts.map((p, j) => (
+                            <div key={j} className={p.className} style={{ height: `${d.value > 0 ? (Math.max(0, p.value) / d.value) * 100 : 0}%` }} />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="relative h-full w-full bg-gradient-to-t from-azure-700/45 via-azure-400/75 to-cyan-200/95">
+                          <span className="absolute inset-0 bg-gradient-to-r from-white/[0.06] via-transparent to-black/[0.16]" />
+                          <span className="absolute inset-x-0 top-0 h-px bg-white/85" />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-                {/* hover marker */}
-                <span
-                  aria-hidden
-                  className={clsx('pointer-events-none absolute inset-x-0 bottom-0 top-0 rounded-md transition-opacity', isHover ? 'opacity-100' : 'opacity-0')}
-                  style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.12)', background: 'linear-gradient(180deg, rgba(255,255,255,0.05), transparent)' }}
-                />
               </div>
             </div>
           );
         })}
       </div>
-      <div className="mt-2 flex gap-[3px]">
+      <div className="mt-2 flex gap-[2px] border-t border-white/[0.045] pt-1.5">
         {data.map((d, i) => (
-          <div key={i} className={clsx('min-w-0 flex-1 truncate text-center font-mono text-[9px] tabular-nums transition-colors', hover === i ? 'text-mist-100' : 'text-mist-500')}>
+          <div
+            key={i}
+            className={clsx(
+              'min-w-0 flex-1 truncate text-center font-mono text-[9px] tabular-nums transition-colors',
+              hover === i ? 'text-mist-100' : 'text-mist-500'
+            )}
+          >
             {i % step === 0 || i === data.length - 1 ? d.label : ''}
           </div>
         ))}
+      </div>
       </div>
     </div>
   );
@@ -235,6 +273,7 @@ function smoothPath(points: [number, number][]): string {
   return d;
 }
 
+/** Scientific line chart: hairline grid, gradient strokes, gradient area fill, exact crosshair and edge value tag. */
 export function LineChart({
   series,
   labels,
@@ -253,12 +292,15 @@ export function LineChart({
   const [hover, setHover] = useState<number | null>(null);
   const W = 640;
   const H = height;
-  const padL = 54;
-  const padR = 16;
-  const padT = 16;
-  const padB = 26;
+  const padL = 50;
+  const padT = 18;
+  const padB = 28;
   const all = series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
   const fmt = formatY ?? niceNumber;
+  const singleLastValue = series.length === 1 && series[0].values.length > 0 ? series[0].values[series[0].values.length - 1] : null;
+  const singleTagText = singleLastValue != null ? fmt(singleLastValue) : '';
+  const singleTagWidth = singleTagText.length * 5.8 + 14;
+  const padR = singleLastValue != null ? Math.min(160, Math.max(56, singleTagWidth + 18)) : 20;
 
   if (all.length === 0 || labels.length === 0) return <p className="py-6 text-center text-[12.5px] text-mist-500">{emptyLabel}</p>;
 
@@ -296,22 +338,25 @@ export function LineChart({
   }
 
   const activeIndex = hover !== null ? clamp(hover, 0, labels.length - 1) : null;
+  const single = paths.length === 1 ? paths[0] : null;
+  const singleLast = single && single.values.length > 0 ? single.values.length - 1 : -1;
 
   return (
     <div>
-      <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-white/[0.045] pb-2">
         {series.map((s) => (
-          <span key={s.name} className="inline-flex items-center gap-1.5 text-[11.5px] text-mist-300">
-            <span className="h-[3px] w-4 rounded-full" style={{ background: s.color, boxShadow: `0 0 8px ${s.color}88` }} />
+          <span key={s.name} className="inline-flex items-center gap-1.5 text-[11px] text-mist-300">
+            <span className="h-[2px] w-5" style={{ background: s.color, boxShadow: `0 0 8px ${s.color}77` }} />
             {s.name}
           </span>
         ))}
         {activeIndex !== null ? (
-          <span className="ml-auto rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10.5px] tabular-nums text-mist-200">
+          <span className="ml-auto font-mono text-[10px] uppercase tracking-[0.16em] tabular-nums text-mist-100">
+            <span className="text-mist-500">T </span>
             {labels[activeIndex]}
           </span>
         ) : (
-          <span className="ml-auto font-mono text-[9.5px] uppercase tracking-[0.16em] text-mist-500">Hover to inspect</span>
+          <span className="ml-auto font-mono text-[9px] uppercase tracking-[0.18em] text-mist-500">Hover to inspect</span>
         )}
       </div>
       <div className="relative">
@@ -320,20 +365,42 @@ export function LineChart({
           viewBox={`0 0 ${W} ${H}`}
           className="h-auto w-full touch-pan-y select-none overflow-visible"
           role="img"
-          aria-label={`Line chart: ${series.map((s) => s.name).join(', ')}`}
+          tabIndex={0}
+          aria-label={
+            activeIndex !== null
+              ? `Line chart at ${labels[activeIndex]}: ${series.map((s) => `${s.name} ${fmt(s.values[activeIndex] ?? 0)}`).join(', ')}`
+              : `Line chart: ${series.map((s) => s.name).join(', ')}. Use the left and right arrow keys to inspect values.`
+          }
           onPointerMove={onPointerMove}
           onPointerLeave={() => setHover(null)}
+          onFocus={() => setHover((h) => h ?? labels.length - 1)}
+          onBlur={() => setHover(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              setHover((h) => clamp((h ?? labels.length - 1) + (e.key === 'ArrowRight' ? 1 : -1), 0, labels.length - 1));
+            } else if (e.key === 'Escape') {
+              setHover(null);
+            }
+          }}
         >
           <defs>
             {paths.map((p, idx) => (
-              <linearGradient key={idx} id={`area-${uid}-${idx}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={p.color} stopOpacity="0.28" />
-                <stop offset="55%" stopColor={p.color} stopOpacity="0.08" />
+              <linearGradient key={`area-${idx}`} id={`area-${uid}-${idx}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={p.color} stopOpacity="0.26" />
+                <stop offset="48%" stopColor={p.color} stopOpacity="0.07" />
                 <stop offset="100%" stopColor={p.color} stopOpacity="0" />
               </linearGradient>
             ))}
-            <filter id={`glow-${uid}`} x="-20%" y="-30%" width="140%" height="160%">
-              <feGaussianBlur stdDeviation="3.2" result="blur" />
+            {paths.map((p, idx) => (
+              <linearGradient key={`stroke-${idx}`} id={`stroke-${uid}-${idx}`} x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor={p.color} stopOpacity="0.55" />
+                <stop offset="30%" stopColor={p.color} stopOpacity="1" />
+                <stop offset="100%" stopColor={p.color} stopOpacity="0.9" />
+              </linearGradient>
+            ))}
+            <filter id={`glow-${uid}`} x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.6" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -341,20 +408,47 @@ export function LineChart({
             </filter>
           </defs>
 
+          {/* plot frame corners */}
+          <g aria-hidden stroke="rgba(255,255,255,0.22)" strokeWidth="1" fill="none">
+            <path d={`M ${padL} ${padT + 7} V ${padT} H ${padL + 7}`} />
+            <path d={`M ${W - padR - 7} ${H - padB} H ${W - padR} V ${H - padB - 7}`} />
+            <path d={`M ${padL} ${H - padB - 7} V ${H - padB} H ${padL + 6}`} />
+          </g>
+
           {gridVals.map((gv, i) => (
             <g key={i}>
-              <line x1={padL} x2={W - padR} y1={y(gv)} y2={y(gv)} stroke="rgba(255,255,255,0.055)" strokeWidth="1" strokeDasharray={i === 0 ? undefined : '2 5'} />
-              <text x={padL - 9} y={y(gv) + 3.5} textAnchor="end" fontSize="9.5" fill="rgba(163,179,204,0.62)" className="font-mono tabular-nums">
+              <line
+                x1={padL}
+                x2={W - padR}
+                y1={y(gv)}
+                y2={y(gv)}
+                stroke={i === 0 ? 'rgba(255,255,255,0.11)' : 'rgba(255,255,255,0.052)'}
+                strokeWidth="1"
+                strokeDasharray={i === 0 ? undefined : '1 5'}
+              />
+              <line x1={padL - 3} x2={padL} y1={y(gv)} y2={y(gv)} stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
+              <text x={padL - 9} y={y(gv) + 3.2} textAnchor="end" fontSize="9" fill="rgba(160,177,202,0.66)" className="font-mono tabular-nums">
                 {fmt(gv)}
               </text>
             </g>
           ))}
-          {min < 0 && max > 0 ? <line x1={padL} x2={W - padR} y1={y(0)} y2={y(0)} stroke="rgba(255,255,255,0.22)" strokeWidth="1" strokeDasharray="3 3" /> : null}
+          {min < 0 && max > 0 ? <line x1={padL} x2={W - padR} y1={y(0)} y2={y(0)} stroke="rgba(255,255,255,0.24)" strokeWidth="1" strokeDasharray="3 3" /> : null}
+
           {labels.map((lb, i) =>
             i % xStep === 0 || i === labels.length - 1 ? (
-              <text key={i} x={x(i)} y={H - 7} textAnchor={i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'} fontSize="9.5" fill="rgba(163,179,204,0.58)" className="font-mono">
-                {lb}
-              </text>
+              <g key={i}>
+                <line x1={x(i)} x2={x(i)} y1={H - padB} y2={H - padB + 3} stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                <text
+                  x={x(i)}
+                  y={H - 8}
+                  textAnchor={i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'}
+                  fontSize="9"
+                  fill="rgba(160,177,202,0.6)"
+                  className="font-mono"
+                >
+                  {lb}
+                </text>
+              </g>
             ) : null
           )}
 
@@ -363,7 +457,10 @@ export function LineChart({
           )}
 
           {activeIndex !== null ? (
-            <line x1={x(activeIndex)} x2={x(activeIndex)} y1={padT} y2={H - padB} stroke="rgba(255,255,255,0.22)" strokeWidth="1" strokeDasharray="3 3" className="pointer-events-none" />
+            <g className="pointer-events-none">
+              <rect x={x(activeIndex) - 1.5} y={padT} width="3" height={H - padT - padB} fill="rgba(255,255,255,0.025)" />
+              <line x1={x(activeIndex)} x2={x(activeIndex)} y1={padT} y2={H - padB} stroke="rgba(255,255,255,0.24)" strokeWidth="1" strokeDasharray="2 3" />
+            </g>
           ) : null}
 
           {paths.map((p, idx) => {
@@ -374,41 +471,79 @@ export function LineChart({
                 <path
                   d={p.line}
                   fill="none"
-                  stroke={p.color}
-                  strokeWidth="2"
+                  stroke={`url(#stroke-${uid}-${idx})`}
+                  strokeWidth="1.7"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   pathLength={1}
                   className="chart-line pointer-events-none"
-                  style={{ animationDelay: `${idx * 140}ms`, filter: `drop-shadow(0 0 7px ${p.color}88)` }}
+                  style={{ animationDelay: `${idx * 140}ms`, filter: `drop-shadow(0 0 6px ${p.color}66)` }}
                 />
                 {last >= 0 ? (
                   <g className="pointer-events-none">
-                    <circle cx={x(last)} cy={y(p.values[last])} r="4.5" fill={p.color} opacity="0.25" />
-                    <circle cx={x(last)} cy={y(p.values[last])} r="2.6" fill="#fff" stroke={p.color} strokeWidth="1.5" />
+                    <circle cx={x(last)} cy={y(p.values[last])} r="6.5" fill={p.color} opacity="0.16" />
+                    <rect x={x(last) - 2.5} y={y(p.values[last]) - 2.5} width="5" height="5" fill="#06101c" stroke={p.color} strokeWidth="1.5" />
                   </g>
                 ) : null}
                 {activeIndex !== null && hoverY != null ? (
                   <g className="pointer-events-none" filter={`url(#glow-${uid})`}>
-                    <circle cx={x(activeIndex)} cy={y(hoverY)} r="7" fill={p.color} opacity="0.22" />
-                    <circle cx={x(activeIndex)} cy={y(hoverY)} r="3.4" fill="#06101c" stroke={p.color} strokeWidth="2" />
+                    <circle cx={x(activeIndex)} cy={y(hoverY)} r="8" fill={p.color} opacity="0.18" />
+                    <circle cx={x(activeIndex)} cy={y(hoverY)} r="3.4" fill="#06101c" stroke={p.color} strokeWidth="1.8" />
                   </g>
                 ) : null}
               </g>
             );
           })}
+
+          {/* single-series edge value tag */}
+          {single && singleLast >= 0 && activeIndex === null ? (
+            <g className="pointer-events-none">
+              <line
+                x1={x(singleLast) + 6}
+                x2={x(singleLast) + 12}
+                y1={y(single.values[singleLast])}
+                y2={y(single.values[singleLast])}
+                stroke={single.color}
+                strokeOpacity="0.45"
+                strokeWidth="1"
+              />
+              <rect
+                x={x(singleLast) + 12}
+                y={y(single.values[singleLast]) - 9}
+                width={singleTagWidth}
+                height="18"
+                rx="2"
+                fill="#07111d"
+                stroke={single.color}
+                strokeOpacity="0.38"
+                strokeWidth="1"
+              />
+              <text
+                x={x(singleLast) + 18}
+                y={y(single.values[singleLast]) + 3.2}
+                fontSize="9"
+                fill={single.color}
+                className="font-mono tabular-nums"
+              >
+                {fmt(single.values[singleLast])}
+              </text>
+            </g>
+          ) : null}
         </svg>
 
         {activeIndex !== null ? (
           <div
-            className="pointer-events-none absolute top-1 z-10 w-max max-w-[230px] rounded-xl border border-white/10 bg-[#060c16]/95 px-3 py-2 text-[11px] shadow-[0_18px_40px_-12px_rgba(0,0,0,0.95)] backdrop-blur-xl"
-            style={{ left: `${clamp((x(activeIndex) / W) * 100, 13, 84)}%`, transform: 'translateX(-50%)' }}
+            className="pointer-events-none absolute top-2 z-10 w-max max-w-[240px] rounded-[3px] border border-white/[0.12] bg-[#050b14]/96 px-3 py-2 text-[11px] shadow-[0_20px_46px_-14px_rgba(0,0,0,0.95)] backdrop-blur-xl"
+            style={{ left: `${clamp((x(activeIndex) / W) * 100, 15, 80)}%`, transform: 'translateX(-50%)' }}
+            aria-live="polite"
           >
-            <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-mist-500">{labels[activeIndex]}</p>
+            <span aria-hidden className="pointer-events-none absolute left-0 top-0 h-2 w-2 border-l border-t border-azure-200/70" />
+            <span aria-hidden className="pointer-events-none absolute bottom-0 right-0 h-2 w-2 border-b border-r border-azure-200/45" />
+            <p className="border-b border-white/[0.07] pb-1 font-mono text-[9px] uppercase tracking-[0.16em] text-mist-500">{labels[activeIndex]}</p>
             {series.map((s) => (
-              <p key={s.name} className="mt-1 flex items-center justify-between gap-4 whitespace-nowrap">
+              <p key={s.name} className="mt-1.5 flex items-center justify-between gap-5 whitespace-nowrap">
                 <span className="inline-flex items-center gap-1.5 text-mist-300">
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} />
+                  <span className="h-1.5 w-1.5" style={{ background: s.color, boxShadow: `0 0 6px ${s.color}aa` }} />
                   {s.name}
                 </span>
                 <span className="font-mono font-medium tabular-nums text-mist-50">{fmt(s.values[activeIndex] ?? 0)}</span>

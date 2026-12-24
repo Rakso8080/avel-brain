@@ -4,7 +4,19 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import { HoloBloom, HoloParticles, HoloPlatform, HoloStudio } from '@/components/three/Holo';
+import {
+  HoloBloom,
+  HoloDais,
+  HoloFloor,
+  HoloLightShaft,
+  HoloParallax,
+  HoloParticles,
+  HoloPointerLight,
+  HoloStudio,
+  sceneProfile,
+} from '@/components/three/Holo';
+import { AvelCore } from '@/components/three/AvelCore';
+import { CORE_MODES, type CoreMode } from '@/components/three/coreState';
 
 export type AgentEffectiveStatus = 'running' | 'waiting_approval' | 'error' | 'idle' | 'disabled';
 
@@ -27,6 +39,7 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   halted: boolean;
+  mode?: CoreMode;
 }
 
 const STATUS_COLOR: Record<AgentEffectiveStatus, string> = {
@@ -36,101 +49,6 @@ const STATUS_COLOR: Record<AgentEffectiveStatus, string> = {
   idle: '#5f7896',
   disabled: '#38475c',
 };
-
-function mulberry32(seed: number) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Central command core: polished obsidian-metal brain with gyroscopic rings and inner light. */
-function CommandCore({ halted, activeCount, waitingCount }: { halted: boolean; activeCount: number; waitingCount: number }) {
-  const group = useRef<THREE.Group>(null);
-  const gem = useRef<THREE.Mesh>(null);
-  const ringA = useRef<THREE.Mesh>(null);
-  const ringB = useRef<THREE.Mesh>(null);
-  const ringC = useRef<THREE.Mesh>(null);
-  const halo = useRef<THREE.Mesh>(null);
-  const coreColor = halted ? '#ff6274' : '#65b8ff';
-
-  useFrame((state, dt) => {
-    const t = state.clock.elapsedTime;
-    const energy = halted ? 0.1 : 0.4 + activeCount * 0.22 + waitingCount * 0.08;
-    if (group.current) {
-      group.current.rotation.y += dt * (0.1 + activeCount * 0.045) * (halted ? 0.2 : 1);
-      const target = halted ? 0.94 : 1 + Math.sin(t * 1.4) * 0.018 + activeCount * 0.008;
-      group.current.scale.setScalar(THREE.MathUtils.lerp(group.current.scale.x, target, Math.min(1, dt * 3)));
-    }
-    if (gem.current) {
-      gem.current.rotation.y -= dt * 0.24;
-      gem.current.rotation.x = Math.sin(t * 0.22) * 0.2;
-    }
-    if (ringA.current) ringA.current.rotation.z += dt * energy * 0.8;
-    if (ringB.current) {
-      ringB.current.rotation.y += dt * energy * 0.55;
-      ringB.current.rotation.x = 1.15 + Math.sin(t * 0.2) * 0.08;
-    }
-    if (ringC.current) {
-      ringC.current.rotation.z -= dt * energy * 0.35;
-      ringC.current.rotation.x = 0.35;
-    }
-    if (halo.current) {
-      const mat = halo.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = (halted ? 0.08 : 0.11 + activeCount * 0.022) + Math.sin(t * 2) * 0.018;
-      halo.current.scale.setScalar(1 + Math.sin(t * 1.2) * 0.04);
-    }
-  });
-
-  return (
-    <group ref={group} position={[0, 0.08, 0]}>
-      {/* faceted obsidian core */}
-      <mesh>
-        <icosahedronGeometry args={[0.46, 2]} />
-        <meshPhysicalMaterial
-          color="#0b1a2c"
-          roughness={0.07}
-          metalness={0.78}
-          clearcoat={1}
-          clearcoatRoughness={0.05}
-          iridescence={0.85}
-          envMapIntensity={1.8}
-        />
-      </mesh>
-      {/* inner luminous crystal */}
-      <mesh ref={gem} scale={0.24}>
-        <octahedronGeometry args={[1, 1]} />
-        <meshPhysicalMaterial color={coreColor} emissive={coreColor} emissiveIntensity={halted ? 2.4 : 2.2 + activeCount * 0.25} roughness={0.15} metalness={0.2} toneMapped={false} />
-      </mesh>
-      <mesh scale={0.72}>
-        <icosahedronGeometry args={[1, 1]} />
-        <meshBasicMaterial color={coreColor} wireframe transparent opacity={halted ? 0.22 : 0.3} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      <mesh ref={halo} scale={1.05}>
-        <sphereGeometry args={[0.56, 24, 24]} />
-        <meshBasicMaterial color={coreColor} transparent opacity={0.12} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      {/* gyroscopic rings */}
-      <mesh ref={ringA} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.72, 0.012, 10, 96]} />
-        <meshPhysicalMaterial color="#b7c9e4" metalness={0.95} roughness={0.16} envMapIntensity={1.6} />
-      </mesh>
-      <mesh ref={ringB} rotation={[1.15, 0, 0.3]}>
-        <torusGeometry args={[0.88, 0.007, 8, 110]} />
-        <meshBasicMaterial color={halted ? '#ff6274' : '#6cc6ff'} transparent opacity={0.62} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      <mesh ref={ringC} rotation={[0.35, 0, 0.5]}>
-        <torusGeometry args={[1.02, 0.005, 8, 120]} />
-        <meshBasicMaterial color="#b49aff" transparent opacity={0.44} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      <pointLight color={coreColor} intensity={halted ? 2 : 5 + activeCount} distance={6} decay={2} />
-    </group>
-  );
-}
 
 function AgentNode({
   agent,
@@ -277,13 +195,13 @@ function AgentNode({
 
 /** Curved real connections from core to each agent + flowing work particles for running agents. */
 function ConnectionArcs({
-  agents,
   positions,
   halted,
+  flowKey,
 }: {
-  agents: SpaceAgent[];
   positions: [number, number, number][];
   halted: boolean;
+  flowKey: string;
 }) {
   const curves = useMemo(
     () =>
@@ -318,7 +236,8 @@ function ConnectionArcs({
 
   const perAgent = 6;
   const flowGeo = useMemo(() => {
-    const n = Math.max(1, agents.length) * perAgent;
+    const entries = flowKey ? flowKey.split('|') : [];
+    const n = Math.max(1, entries.length) * perAgent;
     const starts = new Float32Array(n * 3);
     const ctrls = new Float32Array(n * 3);
     const ends = new Float32Array(n * 3);
@@ -326,9 +245,10 @@ function ConnectionArcs({
     const active = new Float32Array(n);
     const color = new Float32Array(n * 3);
     const tmp = new THREE.Color();
-    for (let i = 0; i < agents.length; i++) {
+    for (let i = 0; i < entries.length; i++) {
       const cv = curves[i];
-      const st = halted ? 'idle' : agents[i].effective_status;
+      if (!cv) continue;
+      const st = halted ? 'idle' : entries[i].slice(entries[i].indexOf(':') + 1);
       tmp.set(st === 'running' ? '#7fd0ff' : st === 'waiting_approval' ? '#ffc266' : st === 'error' ? '#ff6274' : '#576c88');
       for (let k = 0; k < perAgent; k++) {
         const idx = i * perAgent + k;
@@ -348,7 +268,7 @@ function ConnectionArcs({
     g.setAttribute('aActive', new THREE.BufferAttribute(active, 1));
     g.setAttribute('aColor', new THREE.BufferAttribute(color, 3));
     return g;
-  }, [agents, curves, halted]);
+  }, [flowKey, curves, halted]);
   useEffect(() => () => flowGeo.dispose(), [flowGeo]);
 
   const flowMat = useRef<THREE.ShaderMaterial>(null);
@@ -392,7 +312,7 @@ function ConnectionArcs({
               vLife = sin(t * 3.14159);
               vColor = aColor;
               vActive = aActive;
-              gl_PointSize = (aActive > 0.5 ? 15.0 : 7.0) * uPixelRatio * (0.6 + vLife) / max(0.5, -mv.z) * 1.5;
+              gl_PointSize = (aActive > 0.2 ? 14.0 : 6.0) * uPixelRatio * (0.6 + vLife) / max(0.5, -mv.z) * 1.5;
             }
           `}
           fragmentShader={/* glsl */ `
@@ -402,9 +322,9 @@ function ConnectionArcs({
             void main() {
               float d = length(gl_PointCoord - 0.5);
               if (d > 0.5) discard;
-              float core = smoothstep(0.5, 0.0, d);
+              float core = 1.0 - smoothstep(0.0, 0.5, d);
               vec3 col = mix(vColor, vec3(1.0), core * 0.55);
-              gl_FragColor = vec4(col * 1.25, core * vLife * (0.25 + vActive * 0.85));
+              gl_FragColor = vec4(col * 1.25, core * vLife * vActive * 1.1);
             }
           `}
         />
@@ -413,23 +333,73 @@ function ConnectionArcs({
   );
 }
 
-function SceneContent({ agents, selectedId, onSelect, halted }: Props) {
-  const n = Math.max(1, agents.length);
-  const positions = useMemo<[number, number, number][]>(
-    () =>
-      agents.map((_, i) => {
-        const angle = -Math.PI / 2 + (i / n) * Math.PI * 2;
-        const radius = 1.95;
-        return [Math.cos(angle) * radius, i % 2 === 0 ? 0.2 : -0.1, Math.sin(angle) * radius];
-      }),
-    [agents, n]
+/** Vertical uplinks ground each pod on the deck; active pods carry a visible light column. */
+function UplinkBeams({ agents, positions, halted }: { agents: SpaceAgent[]; positions: [number, number, number][]; halted: boolean }) {
+  const floorY = -1.24;
+  return (
+    <group>
+      {agents.map((a, i) => {
+        const p = positions[i];
+        if (!p) return null;
+        const color = halted ? '#ff6274' : STATUS_COLOR[a.effective_status] ?? '#5f708a';
+        const active = !halted && a.effective_status === 'running';
+        const waiting = !halted && a.effective_status === 'waiting_approval';
+        const h = Math.max(0.25, p[1] - 0.44 - floorY);
+        return (
+          <group key={a.id} position={[p[0], floorY, p[2]]}>
+            <mesh position={[0, h / 2, 0]}>
+              <cylinderGeometry args={[0.022, 0.115, h, 10, 1, true]} />
+              <meshBasicMaterial
+                color={color}
+                transparent
+                opacity={halted ? 0.035 : active ? 0.14 : waiting ? 0.1 : 0.04}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+                toneMapped={false}
+              />
+            </mesh>
+            <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.015, 0]}>
+              <torusGeometry args={[0.15, 0.005, 6, 28]} />
+              <meshBasicMaterial
+                color={color}
+                transparent
+                opacity={halted ? 0.1 : active ? 0.7 : waiting ? 0.5 : 0.16}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                toneMapped={false}
+              />
+            </mesh>
+          </group>
+        );
+      })}
+    </group>
   );
-  const activeCount = agents.filter((a) => !halted && a.effective_status === 'running').length;
-  const waitingCount = agents.filter((a) => !halted && a.effective_status === 'waiting_approval').length;
+}
+
+function SceneContent({ agents, selectedId, onSelect, halted, mode = 'idle' }: Props) {
+  // Poll refreshes create new objects; key geometry on stable ids/statuses so buffers are not rebuilt every poll.
+  const idKey = agents.map((a) => a.id).join('|');
+  const flowKey = agents.map((a) => `${a.id}:${a.effective_status}`).join('|');
+  const positions = useMemo<[number, number, number][]>(() => {
+    const ids = idKey ? idKey.split('|') : [];
+    const count = Math.max(1, ids.length);
+    return ids.map((_, i) => {
+      const angle = -Math.PI / 2 + (i / count) * Math.PI * 2;
+      const radius = 1.9 + (i % 2) * 0.46;
+      return [Math.cos(angle) * radius, i % 2 === 0 ? 0.28 : -0.06, Math.sin(angle) * radius];
+    });
+  }, [idKey]);
+  const profile = useMemo(() => sceneProfile(), []);
+  const meta = CORE_MODES[mode];
 
   return (
     <>
+      <fogExp2 attach="fog" args={['#03070c', 0.03]} />
       <HoloStudio primary="#57a8ff" secondary="#9b82ff" warm="#ffbf82" />
+      <HoloPointerLight color="#c2e4ff" accent="#ffb884" intensity={10} />
+      <HoloLightShaft position={[0.2, 2.3, -1.9]} color={meta.color} opacity={0.028} height={6.8} bottomRadius={3.1} />
+      <HoloLightShaft position={[-1.8, 1.8, -2.2]} rotation={[0.16, 0.3, 0.16]} color={meta.accent} opacity={0.016} height={6} bottomRadius={1.9} />
       <OrbitControls
         enablePan={false}
         enableDamping
@@ -443,24 +413,29 @@ function SceneContent({ agents, selectedId, onSelect, halted }: Props) {
         autoRotateSpeed={0.25}
         rotateSpeed={0.62}
       />
-      <CommandCore halted={halted} activeCount={activeCount} waitingCount={waitingCount} />
-      <ConnectionArcs agents={agents} positions={positions} halted={halted} />
-      {agents.map((a, i) => (
-        <AgentNode key={a.id} agent={a} position={positions[i]} selected={selectedId === a.id} halted={halted} onSelect={onSelect} index={i} />
-      ))}
-      <HoloPlatform y={-1.02} radius={3.1} color="#4a9cff" opacity={0.26} />
-      <HoloParticles count={260} radius={4.4} height={3.2} size={0.026} colorA="#7ec9ff" colorB="#b59bff" speed={0.18} seed={301} opacity={0.55} />
-      <HoloBloom intensity={0.64} />
+      <HoloParallax strength={0.038} disabled={profile.low || !!selectedId}>
+        <AvelCore mode={mode} low={profile.low} position={[0, 0.1, 0]} />
+        <UplinkBeams agents={agents} positions={positions} halted={halted} />
+        <ConnectionArcs positions={positions} halted={halted} flowKey={flowKey} />
+        {agents.map((a, i) => (
+          <AgentNode key={a.id} agent={a} position={positions[i]} selected={selectedId === a.id} halted={halted} onSelect={onSelect} index={i} />
+        ))}
+      </HoloParallax>
+      <HoloFloor y={-1.3} size={50} glow={meta.color} />
+      <HoloDais y={-1.24} radius={3.4} color={meta.color} ticks={84} />
+      <HoloParticles count={profile.low ? 150 : 240} radius={4.6} height={3.2} size={0.026} colorA={meta.color} colorB={meta.accent} speed={0.18} seed={301} opacity={0.5} />
+      {profile.low ? null : <HoloBloom intensity={0.56} />}
     </>
   );
 }
 
 /** AI Activity Space — the real agent ecosystem around the central Business Brain. */
 export default function AgentSpaceScene(props: Props) {
+  const profile = useMemo(() => sceneProfile(), []);
   return (
     <Canvas
-      dpr={[1, 1.7]}
-      camera={{ position: [0, 1.85, 5.9], fov: 38, near: 0.1, far: 60 }}
+      dpr={profile.dpr}
+      camera={{ position: [0, 1.95, 6.15], fov: 38, near: 0.1, far: 60 }}
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
       style={{ touchAction: 'none' }}
       onPointerMissed={() => props.onSelect(null)}

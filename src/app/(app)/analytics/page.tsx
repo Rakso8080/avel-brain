@@ -153,23 +153,34 @@ export default function AnalyticsPage() {
         </div>
       ) : null}
 
-      {/* KPIs */}
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {kpis.map((k) => (
-          <div key={k.label} className="glass rounded-2xl px-4 py-3.5">
-            <div className="flex items-center justify-between">
-              <p className="text-[10.5px] font-medium uppercase tracking-[0.12em] text-mist-500">{k.label}</p>
-              <k.icon size={14} className={k.tone} />
+      {/* Terminal tape — real snapshot header over one continuous instrument strip */}
+      <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
+        <p className="hud-label flex items-center gap-2">
+          <span className="h-1 w-1 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.9)]" />
+          Workspace tape · live snapshot
+        </p>
+        <p className="hud-label">{me.workspace.currency} · {me.workspace.timezone}</p>
+      </div>
+      <div className="instrument-panel mb-5 grid grid-cols-2 lg:grid-cols-4">
+        {kpis.map((k, i) => (
+          <div key={k.label} className="instrument-cell relative px-4 py-3.5">
+            <span aria-hidden className="absolute left-0 top-0 h-px w-10 bg-gradient-to-r from-[rgba(var(--env-a),0.85)] to-transparent" style={{ opacity: i < 4 ? 1 : 0.35 }} />
+            <div className="flex items-center justify-between gap-2">
+              <p className="hud-label truncate">
+                <span className="mr-1.5 text-mist-600">0{i + 1}</span>
+                {k.label}
+              </p>
+              <k.icon size={13} className={k.tone} />
             </div>
-            <p className="mt-1.5 font-display text-[22px] font-semibold tracking-tight tabular-nums text-mist-50">{k.value}</p>
-            <p className="mt-0.5 truncate text-[11px] text-mist-500">{k.sub}</p>
+            <p className="mt-1.5 font-display text-[21px] font-semibold leading-none tracking-tight tabular-nums text-mist-50">{k.value}</p>
+            <p className="mt-1.5 truncate text-[10.5px] text-mist-500">{k.sub}</p>
           </div>
         ))}
       </div>
 
       <div className="space-y-5">
-        {/* Ideas */}
-        <div className="grid gap-5 lg:grid-cols-2">
+        {/* Ideas — asymmetric terminal split: status rail beside category depth */}
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
           <Card className="rounded-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">

@@ -191,7 +191,7 @@ export function Card({
       ref={ref}
       onMouseMove={sheen || hover ? onMove : undefined}
       onClick={onClick}
-      className={clsx('glass rounded-2xl', padded && 'p-5', (hover || onClick) && 'glass-hover', (sheen || hover) && 'sheen', onClick && 'cursor-pointer', className)}
+      className={clsx('glass rounded-2xl', padded && 'p-4', (hover || onClick) && 'glass-hover', (sheen || hover) && 'sheen', onClick && 'cursor-pointer', className)}
     >
       {children}
     </div>
@@ -369,7 +369,7 @@ export function Tabs({
   size?: 'sm' | 'md';
 }) {
   return (
-    <div className={clsx('flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.025] p-1', className)}>
+    <div className={clsx('flex flex-wrap items-center gap-0.5 rounded-md border border-white/[0.06] bg-black/20 p-0.5', className)}>
       {tabs.map((t) => {
         const isActive = t.key === active;
         const Icon = t.icon;
@@ -380,14 +380,14 @@ export function Tabs({
             onClick={() => onChange(t.key)}
             className={clsx(
               'relative inline-flex items-center gap-1.5 rounded-lg font-medium transition-colors',
-              size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2 text-[13px]',
+              size === 'sm' ? 'px-2 py-1 text-[11px]' : 'px-3 py-1.5 text-[12.5px]',
               isActive ? 'text-mist-50' : 'text-mist-400 hover:text-mist-200'
             )}
           >
             {isActive ? (
               <motion.span
                 layoutId={`tabbg-${tabs.map((x) => x.key).join('')}`}
-                className="absolute inset-0 rounded-lg border border-white/10 bg-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]"
+                className="absolute inset-0 rounded-[4px] border border-white/10 bg-white/[0.075] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)]"
                 transition={{ type: 'spring', stiffness: 480, damping: 38 }}
               />
             ) : null}
@@ -459,26 +459,26 @@ export function Modal({
             exit={{ opacity: 0, y: 18, scale: 0.98 }}
             transition={{ type: 'spring', stiffness: 380, damping: 32 }}
             className={clsx(
-              'glass-strong relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl',
+              'glass-strong relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-[10px] sm:rounded-[10px]',
               widths[size]
             )}
           >
             {title ? (
-              <div className="flex items-start gap-3 border-b border-white/[0.06] px-6 py-4">
+              <div className="flex items-start gap-3 border-b border-white/[0.06] px-5 py-3.5">
                 {Icon ? (
-                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-azure-400/25 bg-azure-500/10 text-azure-300">
-                    <Icon size={17} />
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-azure-400/25 bg-azure-500/10 text-azure-300">
+                    <Icon size={15} />
                   </span>
                 ) : null}
                 <div className="min-w-0 flex-1">
-                  <h2 className="font-display text-[17px] font-semibold tracking-tight text-mist-50">{title}</h2>
-                  {description ? <p className="mt-0.5 text-[13px] leading-relaxed text-mist-300">{description}</p> : null}
+                  <h2 className="font-display text-[16px] font-semibold tracking-tight text-mist-50">{title}</h2>
+                  {description ? <p className="mt-0.5 text-[12.5px] leading-relaxed text-mist-300">{description}</p> : null}
                 </div>
                 <IconButton label="Close" icon={X} onClick={onClose} />
               </div>
             ) : null}
-            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
-            {footer ? <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] bg-black/20 px-6 py-4">{footer}</div> : null}
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+            {footer ? <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] bg-black/20 px-5 py-3">{footer}</div> : null}
           </motion.div>
         </div>
       ) : null}
@@ -529,10 +529,10 @@ export function EmptyState({
 }) {
   return (
     <div className={clsx('flex flex-col items-center justify-center text-center', compact ? 'px-4 py-8' : 'px-6 py-14', className)}>
-      <div className="relative mb-4">
-        <div className="absolute inset-0 rounded-2xl bg-azure-500/25 blur-xl" />
-        <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.05] text-azure-300">
-          <Icon size={22} />
+      <div className="relative mb-3.5">
+        <div className="absolute inset-0 rounded-full bg-azure-500/20 blur-xl" />
+        <div className="relative flex h-10 w-10 items-center justify-center rounded-[8px] border border-white/10 bg-white/[0.045] text-azure-300">
+          <Icon size={19} />
         </div>
       </div>
       <h3 className="font-display text-[15px] font-semibold tracking-tight text-mist-50">{title}</h3>
@@ -575,11 +575,11 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <header className="page-head flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+    <header className="page-head flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0 max-w-4xl">
         {eyebrow ? <div className="page-eyebrow">{eyebrow}</div> : null}
         <h1 className="page-title">{title}</h1>
-        {description ? <p className="mt-3 max-w-2xl text-[13.5px] leading-relaxed text-mist-300 sm:text-sm">{description}</p> : null}
+        {description ? <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-mist-300">{description}</p> : null}
         {children}
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2 pb-0.5">{actions}</div> : null}
@@ -617,19 +617,28 @@ export function StatCard({
     amber: 'via-amber-300',
   };
   return (
-    <Card hover={!!onClick} sheen onClick={onClick} className="scroll-reveal group relative overflow-hidden rounded-2xl">
-      <span className={clsx('pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent to-transparent opacity-70', line[accent])} />
-      <div className="relative flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-mist-400">{label}</p>
-          <p className="mt-3 font-display text-[34px] font-semibold leading-none tracking-[-0.04em] text-mist-50 tabular-nums">{value}</p>
-          {sub ? <div className="mt-2.5 text-[11.5px] leading-relaxed text-mist-400">{sub}</div> : null}
+    <Card hover={!!onClick} sheen onClick={onClick} padded={false} className="scroll-reveal group relative overflow-hidden rounded-2xl">
+      <span className={clsx('pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent to-transparent opacity-70', line[accent])} />
+      <div className="relative p-4 pb-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-mono text-[9px] font-medium uppercase tracking-[0.2em] text-mist-400">{label}</p>
+            <p className="mt-2.5 font-display text-[29px] font-semibold leading-none tracking-[-0.04em] text-mist-50 tabular-nums">{value}</p>
+          </div>
+          {Icon ? (
+            <span className={clsx('flex h-8 w-8 shrink-0 items-center justify-center rounded-[5px] border', accents[accent])}>
+              <Icon size={15} />
+            </span>
+          ) : null}
         </div>
-        {Icon ? (
-          <span className={clsx('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border', accents[accent])}>
-            <Icon size={17} />
-          </span>
-        ) : null}
+      </div>
+      <div className="flex items-center justify-between gap-2 border-t border-white/[0.055] px-4 py-2">
+        {sub ? <div className="min-w-0 text-[11px] leading-relaxed text-mist-400">{sub}</div> : <span />}
+        <span aria-hidden className="flex shrink-0 items-end gap-[2px] opacity-45">
+          {[3, 5, 4, 6, 4].map((h, i) => (
+            <span key={i} className="w-[2px] bg-mist-300" style={{ height: h }} />
+          ))}
+        </span>
       </div>
     </Card>
   );
@@ -691,7 +700,7 @@ export function InfoNote({ children, icon: Icon = Info, tone = 'blue' }: { child
   };
   const icons = { blue: 'text-azure-300', amber: 'text-amber-300', green: 'text-emerald-300', red: 'text-rose-300' };
   return (
-    <div className={clsx('flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-relaxed', tones[tone])}>
+    <div className={clsx('flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs leading-relaxed', tones[tone])}>
       <Icon size={15} className={clsx('mt-0.5 shrink-0', icons[tone])} />
       <div className="min-w-0 flex-1 [&_a]:underline [&_a]:underline-offset-2">{children}</div>
     </div>

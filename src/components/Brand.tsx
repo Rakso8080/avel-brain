@@ -4,12 +4,13 @@ import clsx from 'clsx';
 export function AvelMark({ size = 32, className }: { size?: number; className?: string }) {
   return (
     <span
-      className={clsx('relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[0.7rem] border border-white/15', className)}
+      className={clsx('relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[22%] border border-white/20', className)}
       style={{ width: size, height: size }}
       aria-hidden
     >
-      <span className="absolute inset-0 bg-gradient-to-br from-[#12203a] via-[#0a1120] to-[#05070b]" />
-      <span className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(127,227,255,0.4),transparent_60%)]" />
+      <span className="absolute inset-0 bg-[linear-gradient(150deg,#1a2c47_0%,#0a1220_48%,#04060a_100%)]" />
+      <span className="absolute inset-0 bg-[radial-gradient(circle_at_30%_18%,rgba(140,232,255,0.42),transparent_56%),linear-gradient(180deg,rgba(255,255,255,0.16),transparent_38%)]" />
+      <span className="absolute inset-[1px] rounded-[20%] border border-white/[0.07]" />
       <svg viewBox="0 0 32 32" width={size * 0.72} height={size * 0.72} className="relative">
         <defs>
           <linearGradient id="avel-grad" x1="0" y1="0" x2="1" y2="1">

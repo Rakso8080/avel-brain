@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -27,8 +27,9 @@ import { api, errorMessage, formatDate, formatNumber, relativeTime, useApi } fro
 import { IDEA_STATUS_LABELS, type IdeaStatus } from '@/lib/types';
 import { AvelMark } from '@/components/Brand';
 import { useAuth } from '@/components/AuthProvider';
-import { Badge, Button, Card, EmptyState, ErrorState, InfoNote, Markdown, PageHeader, Progress, Skeleton, StatCard, useToast } from '@/components/ui';
+import { Badge, Button, Card, EmptyState, ErrorState, InfoNote, Markdown, PageHeader, Progress, Skeleton, useToast } from '@/components/ui';
 import { CommandDeck } from '@/components/command/CommandDeck';
+import { coreSignalsFromAgentState, deriveCoreMode } from '@/components/three/coreState';
 
 const QUICK_PROMPTS = [
   'What should I work on today?',
@@ -59,6 +60,21 @@ export default function CommandCenterPage() {
   const [prompt, setPrompt] = useState('');
   const [briefingBusy, setBriefingBusy] = useState(false);
 
+  // Keep the core state fresh while the page stays open; refresh on focus and tab return.
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') overview.refresh();
+    };
+    const id = window.setInterval(refreshIfVisible, 15_000);
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
+  }, [overview.refresh]);
+
   const o = overview.data;
   const counts = o?.counts;
   const tz = me.workspace.timezone;
@@ -70,6 +86,14 @@ export default function CommandCenterPage() {
     agents: Number(counts?.agents ?? 0),
     running: Number(counts?.active_runs ?? 0),
   };
+  const coreMode = deriveCoreMode(
+    coreSignalsFromAgentState({
+      halted: !!o?.halted,
+      runs: ((o?.agents ?? []) as any[]).map((a) => a.last_run).filter(Boolean),
+      pendingApprovals: Number(counts?.pending_approvals ?? 0),
+      activeRuns: Number(counts?.active_runs ?? 0),
+    })
+  );
 
   const activeProjects = useMemo(
     () => (projects.data?.projects ?? []).filter((p) => p.status === 'active' && !p.archived_at).slice(0, 5),
@@ -135,20 +159,32 @@ export default function CommandCenterPage() {
       />
 
       {/* Command stage: live workspace core + grounded conversational entry */}
-      <section className="command-stage mb-6">
-        <div className="relative z-10 grid items-center gap-2 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
-          <div className="relative p-5 pt-6 sm:p-7 lg:p-8">
-            <div className="flex items-center gap-3">
-              <AvelMark size={34} />
+      <section
+        className="command-stage mb-5"
+        onPointerMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          e.currentTarget.style.setProperty('--stage-x', `${e.clientX - rect.left}px`);
+          e.currentTarget.style.setProperty('--stage-y', `${e.clientY - rect.top}px`);
+        }}
+      >
+        <span aria-hidden className="cmd-stage-glint" />
+        <span aria-hidden className="pointer-events-none absolute left-3 top-3 z-20 h-4 w-4 border-l border-t border-white/25" />
+        <span aria-hidden className="pointer-events-none absolute right-3 top-3 z-20 h-4 w-4 border-r border-t border-white/25" />
+        <span aria-hidden className="pointer-events-none absolute bottom-3 left-3 z-20 hidden h-4 w-4 border-b border-l border-white/15 sm:block" />
+        <span aria-hidden className="pointer-events-none absolute bottom-3 right-3 z-20 hidden h-4 w-4 border-b border-r border-white/15 sm:block" />
+        <div className="relative z-10 grid items-center gap-0 lg:grid-cols-[minmax(0,0.93fr)_minmax(420px,1.07fr)]">
+          <div className="relative p-5 pt-6 sm:p-6 lg:border-r lg:border-white/[0.055] lg:p-7 lg:pr-6">
+            <div className="flex items-center gap-2.5">
+              <AvelMark size={32} />
               <div>
-                <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.24em] text-[rgba(var(--env-a),0.85)]">Business Brain · live workspace</p>
-                <p className="mt-1 text-[12px] text-mist-400">Grounded in ideas, projects, documents and decisions.</p>
+                <p className="font-mono text-[9px] font-semibold uppercase tracking-[0.26em] text-[rgba(var(--env-a),0.88)]">Business Brain · live workspace</p>
+                <p className="mt-1 text-[11.5px] text-mist-400">Grounded in ideas, projects, documents and decisions.</p>
               </div>
             </div>
-            <h2 className="mt-5 max-w-lg font-display text-[27px] font-semibold leading-[1.04] tracking-[-0.035em] text-mist-50 sm:text-[34px]">
+            <h2 className="mt-5 max-w-lg font-display text-[26px] font-semibold leading-[1.04] tracking-[-0.038em] text-mist-50 sm:text-[32px]">
               What should we move <span className="text-spectral">forward</span> today?
             </h2>
-            <div className="prompt-shell mt-5 flex items-center gap-2 p-1.5 pl-4">
+            <div className="prompt-shell mt-4 flex items-center gap-2 p-1 pl-3.5">
               <input
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -164,12 +200,12 @@ export default function CommandCenterPage() {
                 Ask
               </Button>
             </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               {QUICK_PROMPTS.map((p) => (
                 <button
                   key={p}
                   onClick={() => ask(p)}
-                  className="rounded-full border border-white/[0.075] bg-white/[0.03] px-2.5 py-1 text-[11px] text-mist-300 transition hover:border-[rgba(var(--env-a),0.4)] hover:bg-[rgba(var(--env-a),0.1)] hover:text-mist-50"
+                  className="rounded-[4px] border border-white/[0.07] bg-white/[0.025] px-2 py-1 text-[10.5px] text-mist-400 transition hover:border-[rgba(var(--env-a),0.36)] hover:bg-[rgba(var(--env-a),0.08)] hover:text-mist-100"
                 >
                   {p}
                 </button>
@@ -186,99 +222,102 @@ export default function CommandCenterPage() {
                 </InfoNote>
               </div>
             ) : null}
-          </div>
-          <div className="relative min-w-0 px-3 pb-3 pt-1 lg:px-4 lg:pb-2">
             {o ? (
-              <CommandDeck counts={orbitCounts} halted={!!o.halted} />
+              <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/[0.055] pt-3 font-mono text-[8px] uppercase tracking-[0.17em] text-mist-500">
+                <span>{counts?.memories ?? 0} memories</span>
+                <span>{counts?.documents ?? 0} documents</span>
+                <span>{counts?.tasks_open ?? 0} open tasks</span>
+                <span>{counts?.agents ?? 0} agents</span>
+                <span className="ml-auto inline-flex items-center gap-1.5 text-mist-400">
+                  <span className={`h-1 w-1 rounded-full ${o.halted ? 'bg-rose-400' : 'bg-emerald-300'}`} />
+                  {o.halted ? 'System halted' : 'Local runtime secure'}
+                </span>
+              </div>
+            ) : null}
+          </div>
+          <div className="relative min-w-0">
+            {o ? (
+              <CommandDeck counts={orbitCounts} halted={!!o.halted} mode={coreMode} />
             ) : (
-              <div className="flex h-[330px] items-center justify-center sm:h-[380px] lg:h-[430px]">
+              <div className="flex h-[350px] items-center justify-center sm:h-[410px] lg:h-[478px]">
                 <Skeleton className="h-64 w-64 rounded-full" />
               </div>
             )}
-            <p className="pointer-events-none absolute right-4 top-3 z-10 hidden font-mono text-[9px] uppercase tracking-[0.2em] text-mist-500 lg:block">
-              {o?.halted ? 'Agent system halted' : counts?.active_runs > 0 ? `${counts.active_runs} active run${counts.active_runs === 1 ? '' : 's'}` : 'Core idle · real data'}
-            </p>
           </div>
         </div>
       </section>
 
-      {/* Stats */}
+      {/* Workspace signal strip — one instrument surface, four live totals */}
       {!o ? (
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-28 rounded-2xl" />
-          ))}
-        </div>
+        <Skeleton className="mb-5 h-[96px] rounded-[5px]" />
       ) : (
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Link href="/ideas" className="block">
-            <StatCard
-              label="Ideas"
-              value={counts.ideas}
-              icon={Lightbulb}
-              accent="violet"
-              sub={
-                <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                  <span>{counts.ideas_validated} validated</span>
-                  <span>·</span>
-                  <span>{counts.ideas_building} building</span>
-                  <span>·</span>
-                  <span>{counts.ideas_exploring} exploring</span>
-                </span>
-              }
-            />
-          </Link>
-          <Link href="/projects" className="block">
-            <StatCard
-              label="Active projects"
-              value={counts.projects_active}
-              icon={FolderKanban}
-              accent="blue"
-              sub={
-                <span>
-                  {counts.tasks_open} open task{counts.tasks_open === 1 ? '' : 's'}
-                  {counts.tasks_overdue > 0 ? <span className="text-amber-300"> · {counts.tasks_overdue} overdue</span> : null}
-                </span>
-              }
-            />
-          </Link>
-          <Link href="/knowledge" className="block">
-            <StatCard
-              label="Knowledge"
-              value={formatNumber(counts.memories + counts.documents)}
-              icon={BrainCircuit}
-              accent="cyan"
-              sub={
-                <span>
-                  {counts.memories} memories · {counts.documents} document{counts.documents === 1 ? '' : 's'}
-                </span>
-              }
-            />
-          </Link>
-          <Link href="/agents" className="block">
-            <StatCard
-              label="AI system"
-              value={o.halted ? 'Halted' : counts.active_runs > 0 ? `${counts.active_runs} running` : `${counts.agents} agents`}
-              icon={Bot}
-              accent={o.halted ? 'amber' : 'green'}
-              sub={
-                <span>
-                  {counts.pending_approvals > 0 ? <span className="text-amber-300">{counts.pending_approvals} awaiting approval</span> : 'Approvals clear'}
-                  {' · '}
-                  {counts.opportunities} opportunities
-                </span>
-              }
-            />
-          </Link>
+        <div className="instrument-panel mb-5 grid grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              href: '/ideas',
+              label: 'Ideas',
+              value: formatNumber(counts.ideas),
+              sub: `${counts.ideas_validated} validated · ${counts.ideas_building} building · ${counts.ideas_exploring} exploring`,
+              icon: Lightbulb,
+              tone: 'text-violet-300',
+              warn: false,
+            },
+            {
+              href: '/projects',
+              label: 'Active projects',
+              value: formatNumber(counts.projects_active),
+              sub: `${counts.tasks_open} open task${counts.tasks_open === 1 ? '' : 's'}${counts.tasks_overdue > 0 ? ` · ${counts.tasks_overdue} overdue` : ''}`,
+              icon: FolderKanban,
+              tone: 'text-azure-300',
+              warn: counts.tasks_overdue > 0,
+            },
+            {
+              href: '/knowledge',
+              label: 'Knowledge',
+              value: formatNumber(counts.memories + counts.documents),
+              sub: `${counts.memories} memories · ${counts.documents} document${counts.documents === 1 ? '' : 's'}`,
+              icon: BrainCircuit,
+              tone: 'text-emerald-300',
+              warn: false,
+            },
+            {
+              href: '/agents',
+              label: 'AI system',
+              value: o.halted ? 'Halted' : counts.active_runs > 0 ? `${counts.active_runs} running` : `${counts.agents} agents`,
+              sub:
+                counts.pending_approvals > 0
+                  ? `${counts.pending_approvals} awaiting approval · ${counts.opportunities} opportunities`
+                  : `Approvals clear · ${counts.opportunities} opportunities`,
+              icon: Bot,
+              tone: o.halted ? 'text-rose-300' : counts.pending_approvals > 0 ? 'text-amber-300' : 'text-emerald-300',
+              warn: counts.pending_approvals > 0,
+            },
+          ].map((k, i) => (
+            <Link key={k.label} href={k.href} className="instrument-cell group relative block px-4 py-3.5">
+              <span aria-hidden className="absolute left-0 top-0 h-px w-10 bg-gradient-to-r from-[rgba(var(--env-a),0.85)] to-transparent" />
+              <div className="flex items-center justify-between gap-2">
+                <p className="hud-label truncate">
+                  <span className="mr-1.5 text-mist-600">0{i + 1}</span>
+                  {k.label}
+                </p>
+                <k.icon size={13} className={k.tone} />
+              </div>
+              <div className="mt-1.5 flex items-end justify-between gap-2">
+                <p className="font-display text-[22px] font-semibold leading-none tracking-tight tabular-nums text-mist-50">{k.value}</p>
+                <ArrowUpRight size={13} className="mb-0.5 text-mist-600 transition group-hover:text-[rgba(var(--env-a),0.95)]" />
+              </div>
+              <p className={clsx('mt-1.5 truncate text-[10.5px]', k.warn ? 'text-amber-300/90' : 'text-mist-500')}>{k.sub}</p>
+            </Link>
+          ))}
         </div>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         {/* Left column */}
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Daily briefing */}
-          <Card className="rounded-3xl" padded={false}>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-5 py-3.5">
+          <Card className="ops-panel" padded={false}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-azure-400/25 bg-azure-500/10 text-azure-200">
                   <Sparkles size={15} />
@@ -321,10 +360,10 @@ export default function CommandCenterPage() {
           </Card>
 
           {/* Active projects */}
-          <Card className="rounded-3xl" padded={false}>
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-              <h2 className="flex items-center gap-2 font-display text-[14.5px] font-semibold tracking-tight text-mist-50">
-                <FolderKanban size={15} className="text-azure-300" /> Active projects
+          <Card className="ops-panel" padded={false}>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+                <FolderKanban size={14} className="text-azure-300" /> Active projects
               </h2>
               <Link href="/projects" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
                 All projects <ArrowRight size={12} />
@@ -385,10 +424,10 @@ export default function CommandCenterPage() {
           </Card>
 
           {/* Ideas */}
-          <Card className="rounded-3xl" padded={false}>
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-              <h2 className="flex items-center gap-2 font-display text-[14.5px] font-semibold tracking-tight text-mist-50">
-                <Lightbulb size={15} className="text-violet-300" /> Idea pipeline
+          <Card className="ops-panel" padded={false}>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+                <Lightbulb size={14} className="text-violet-300" /> Idea pipeline
               </h2>
               <Link href="/ideas" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
                 All ideas <ArrowRight size={12} />
@@ -439,12 +478,12 @@ export default function CommandCenterPage() {
         </div>
 
         {/* Right column */}
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Recommended next steps */}
-          <Card className="rounded-3xl" padded={false}>
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-              <h2 className="flex items-center gap-2 font-display text-[14.5px] font-semibold tracking-tight text-mist-50">
-                <Zap size={15} className="text-amber-300" /> Recommended next steps
+          <Card className="ops-panel" padded={false}>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+                <Zap size={14} className="text-amber-300" /> Recommended next steps
               </h2>
             </div>
             <div className="space-y-2 p-3">
@@ -482,10 +521,10 @@ export default function CommandCenterPage() {
           </Card>
 
           {/* Pending approvals */}
-          <Card className="rounded-3xl" padded={false}>
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-              <h2 className="flex items-center gap-2 font-display text-[14.5px] font-semibold tracking-tight text-mist-50">
-                <ShieldCheck size={15} className="text-amber-300" /> Pending approvals
+          <Card className="ops-panel" padded={false}>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+                <ShieldCheck size={14} className="text-amber-300" /> Pending approvals
                 {counts?.pending_approvals ? <Badge tone="amber">{counts.pending_approvals}</Badge> : null}
               </h2>
               <Link href="/approvals" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
@@ -515,10 +554,10 @@ export default function CommandCenterPage() {
           </Card>
 
           {/* Agent status */}
-          <Card className="rounded-3xl" padded={false}>
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-              <h2 className="flex items-center gap-2 font-display text-[14.5px] font-semibold tracking-tight text-mist-50">
-                <Bot size={15} className="text-azure-300" /> Agent team
+          <Card className="ops-panel" padded={false}>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+                <Bot size={14} className="text-azure-300" /> Agent team
               </h2>
               <Link href="/agents" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
                 Open space <ArrowRight size={12} />
@@ -549,10 +588,10 @@ export default function CommandCenterPage() {
           </Card>
 
           {/* Recent activity */}
-          <Card className="rounded-3xl" padded={false}>
-            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-              <h2 className="flex items-center gap-2 font-display text-[14.5px] font-semibold tracking-tight text-mist-50">
-                <Activity size={15} className="text-mist-300" /> Recent activity
+          <Card className="ops-panel" padded={false}>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+                <Activity size={14} className="text-mist-300" /> Recent activity
               </h2>
               <Link href="/activity" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
                 All <ArrowRight size={12} />
