@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUp,
@@ -162,6 +163,11 @@ export function ChatPanel({
   const [fatal, setFatal] = useState<ApiClientError | null>(null);
   const [historyOpen, setHistoryOpen] = useState(!compact);
   const abortRef = useRef<AbortController | null>(null);
+
+  // On phones the history is a slide-over sheet, so keep it closed at first.
+  useEffect(() => {
+    if (window.innerWidth < 1024) setHistoryOpen(false);
+  }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const loadedInitial = useRef(false);
@@ -201,7 +207,7 @@ export function ChatPanel({
             feedback_note: m.feedback_note || undefined,
           }))
       );
-      if (compact) setHistoryOpen(false);
+      if (compact || window.innerWidth < 1024) setHistoryOpen(false);
     } catch (err) {
       setFatal(err instanceof ApiClientError ? err : new ApiClientError(0, errorMessage(err)));
     } finally {
@@ -229,7 +235,7 @@ export function ChatPanel({
     setMeta(null);
     setFatal(null);
     setStatus(null);
-    if (compact) setHistoryOpen(false);
+    if (compact || window.innerWidth < 1024) setHistoryOpen(false);
     window.setTimeout(() => textareaRef.current?.focus(), 30);
   }, [busy, compact]);
 
@@ -415,16 +421,18 @@ export function ChatPanel({
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
   const retrievalNote = meta?.retrieval_mode === 'keyword' || (meta && meta.semantic === false);
 
-  return (
-    <div className={clsx('flex min-h-0 flex-1 overflow-hidden', className)}>
-      {/* Conversation history */}
-      {historyOpen ? (
-        <aside className="hidden w-[240px] shrink-0 flex-col border-r border-white/[0.06] bg-black/20 lg:flex">
+  const historyList = (
+    <>
           <div className="flex items-center justify-between px-3 py-3">
             <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-mist-400">Conversations</span>
-            <button onClick={newChat} className="rounded-lg p-1.5 text-mist-300 transition hover:bg-white/8 hover:text-mist-50" aria-label="New conversation" title="New conversation">
-              <Plus size={15} />
-            </button>
+            <div className="flex items-center gap-1">
+              <button onClick={newChat} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-mist-300 transition hover:bg-white/8 hover:text-mist-50 lg:h-8 lg:w-8" aria-label="New conversation" title="New conversation">
+                <Plus size={16} />
+              </button>
+              <button onClick={() => setHistoryOpen(false)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-mist-300 transition hover:bg-white/8 hover:text-mist-50 lg:hidden" aria-label="Close conversations">
+                <X size={17} />
+              </button>
+            </div>
           </div>
           <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
             {conversations.length === 0 ? (
@@ -438,7 +446,7 @@ export function ChatPanel({
                   c.id === conversationId ? 'bg-azure-500/12 text-mist-50' : 'text-mist-300 hover:bg-white/[0.05] hover:text-mist-100'
                 )}
               >
-                <button onClick={() => loadConversation(c.id)} className="min-w-0 flex-1 text-left">
+                <button onClick={() => loadConversation(c.id)} className="min-h-[44px] min-w-0 flex-1 py-1 text-left lg:min-h-0 lg:py-0">
                   <span className="block truncate text-[13px] font-medium">{c.title}</span>
                   <span className="mt-0.5 block text-[11px] text-mist-500">
                     {relativeTime(c.updated_at)} · {c.message_count} message{c.message_count === 1 ? '' : 's'}
@@ -449,7 +457,7 @@ export function ChatPanel({
                     e.stopPropagation();
                     void deleteConversation(c.id);
                   }}
-                  className="rounded-md p-1 text-mist-500 opacity-0 transition hover:bg-white/10 hover:text-rose-300 group-hover:opacity-100"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-md text-mist-500 transition hover:bg-white/10 hover:text-rose-300 lg:h-auto lg:w-auto lg:p-1 lg:opacity-0 lg:group-hover:opacity-100"
                   aria-label="Delete conversation"
                   title="Delete conversation"
                 >
@@ -458,8 +466,31 @@ export function ChatPanel({
               </div>
             ))}
           </div>
+    </>
+  );
+
+  return (
+    <div className={clsx('flex min-h-0 flex-1 overflow-hidden', className)}>
+      {/* Conversation history: a side panel on desktop, a slide-over sheet on phones */}
+      {historyOpen ? (
+        <aside className="hidden w-[240px] shrink-0 flex-col border-r border-white/[0.06] bg-black/20 lg:flex">
+          {historyList}
         </aside>
       ) : null}
+      {historyOpen && typeof document !== 'undefined'
+        ? createPortal(
+            <div className="fixed inset-0 z-[170] lg:hidden" role="dialog" aria-modal="true" aria-label="Conversations">
+              <div className="absolute inset-0 bg-black/65 backdrop-blur-sm" onClick={() => setHistoryOpen(false)} aria-hidden />
+              <aside
+                className="absolute inset-y-0 left-0 flex w-[280px] max-w-[84vw] flex-col border-r border-white/[0.06] bg-[#070c15] shadow-[20px_0_60px_-20px_rgba(0,0,0,0.9)]"
+                style={{ paddingTop: 'env(safe-area-inset-top)' }}
+              >
+                {historyList}
+              </aside>
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* Chat column */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -467,12 +498,13 @@ export function ChatPanel({
           <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
+                type="button"
                 onClick={() => setHistoryOpen((v) => !v)}
-                className="hidden rounded-lg p-1.5 text-mist-400 transition hover:bg-white/8 hover:text-mist-100 lg:inline-flex"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-mist-400 transition hover:bg-white/8 hover:text-mist-100 lg:h-8 lg:w-8"
                 aria-label={historyOpen ? 'Hide conversations' : 'Show conversations'}
                 title={historyOpen ? 'Hide conversations' : 'Show conversations'}
               >
-                <MessageSquare size={16} />
+                <MessageSquare size={17} />
               </button>
               <AvelMark size={26} />
               <div className="min-w-0">
@@ -668,8 +700,8 @@ export function ChatPanel({
           )}
         </div>
 
-        {/* Composer */}
-        <div className="border-t border-white/[0.06] bg-black/20 px-4 py-3 sm:px-6">
+        {/* Composer: stays above the phone keyboard and the home bar */}
+        <div className="safe-bottom border-t border-white/[0.06] bg-black/20 px-4 pt-3 sm:px-6">
           <div className="mx-auto max-w-3xl">
             {fatal ? (
               <div className="mb-3">

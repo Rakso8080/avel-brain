@@ -35,6 +35,8 @@ export function NeuralBrainPanel({
   const [tabVisible, setTabVisible] = useState(true);
   const [inspectOpen, setInspectOpen] = useState(false);
   const [selected, setSelected] = useState<RegionKey | null>(null);
+  const [phone, setPhone] = useState(false);
+  const [want3d, setWant3d] = useState(false);
   const handleReady = useCallback(() => setReady(true), []);
 
   useEffect(() => {
@@ -43,6 +45,7 @@ export function NeuralBrainPanel({
     const low = (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4 || window.innerWidth < 900;
     setQuality(low ? 'low' : 'high');
     setCan3d(hasWebGL() && !reduced);
+    setPhone(window.innerWidth < 768);
     setTabVisible(!document.hidden);
     const onVis = () => setTabVisible(!document.hidden);
     document.addEventListener('visibilitychange', onVis);
@@ -58,7 +61,9 @@ export function NeuralBrainPanel({
   }, []);
 
   const meta = PHASE_META[feed.phase];
-  const show3d = can3d && !sceneFailed;
+  // Phones start on the light list view. The 3D brain loads only after a tap.
+  const show3d = can3d && !sceneFailed && (!phone || want3d);
+  const canShow3d = can3d && (!phone || want3d);
   const paused = !inView || !tabVisible || inspectOpen;
   const current = feed.ops[0] ?? null;
   const latest = feed.recent[0] ?? null;
@@ -86,7 +91,7 @@ export function NeuralBrainPanel({
       ref={rootRef}
       className={clsx(
         'scene-frame relative w-full select-none overflow-hidden rounded-[6px] border border-white/[0.07] bg-[#03070c]',
-        deck ? 'h-[380px] sm:h-[430px] lg:h-[478px]' : 'h-[500px] sm:h-[600px]',
+        deck ? 'h-[340px] sm:h-[430px] lg:h-[478px]' : 'h-[420px] sm:h-[600px]',
         className
       )}
     >
@@ -160,10 +165,19 @@ export function NeuralBrainPanel({
                 <span className={clsx('h-1 w-1 rounded-full', feed.connected ? 'bg-emerald-300' : 'bg-amber-300')} />
                 {feed.connected ? 'Live' : feed.loading ? 'Connecting' : 'Reconnecting'}
               </span>
+              {phone && can3d && !want3d ? (
+                <button
+                  type="button"
+                  onClick={() => setWant3d(true)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] border border-[rgba(var(--env-a),0.4)] bg-[#040910]/80 px-2.5 py-1.5 text-[11px] font-medium text-azure-100 backdrop-blur transition hover:border-[rgba(var(--env-a),0.7)]"
+                >
+                  Show 3D
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => openInspect(null)}
-                className="inline-flex items-center gap-1.5 rounded-[4px] border border-white/[0.09] bg-[#040910]/75 px-2 py-1 text-[10.5px] font-medium text-mist-200 backdrop-blur transition hover:border-white/25 hover:text-white"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[4px] border border-white/[0.09] bg-[#040910]/75 px-2.5 py-1.5 text-[11px] font-medium text-mist-200 backdrop-blur transition hover:border-white/25 hover:text-white"
                 title="Open full-screen brain inspection"
               >
                 <Maximize2 size={11} /> Inspect
@@ -185,7 +199,11 @@ export function NeuralBrainPanel({
 
           {!show3d ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-2 z-10 text-center font-mono text-[8px] uppercase tracking-[0.18em] text-mist-500">
-              {sceneFailed ? 'Live region state · 3D view could not load, showing live data' : 'Live region state · 3D is off on this device or with reduced motion'}
+              {sceneFailed
+                ? 'Live region state · 3D view could not load, showing live data'
+                : phone && can3d && !want3d
+                  ? 'Live region state · tap Show 3D to load the brain'
+                  : 'Live region state · 3D is off on this device or with reduced motion'}
             </div>
           ) : null}
         </div>
@@ -199,7 +217,7 @@ export function NeuralBrainPanel({
       {inspectOpen ? (
         <NeuralInspection
           feed={feed}
-          can3d={can3d && !sceneFailed}
+          can3d={canShow3d && !sceneFailed}
           quality={quality}
           selected={selected}
           onSelect={setSelected}

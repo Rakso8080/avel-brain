@@ -12,6 +12,11 @@ const PUBLIC_PATHS = new Set([
   '/robots.txt',
   '/local/icon.svg',
   '/local/manifest.webmanifest',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
 ]);
 
 /**

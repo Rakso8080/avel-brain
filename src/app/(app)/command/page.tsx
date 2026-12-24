@@ -154,6 +154,72 @@ export default function CommandCenterPage() {
         }
       />
 
+      {/* Phone-first: next actions come before the stage and the 3D brain */}
+      <div className="mb-4 space-y-3 xl:hidden">
+        <Card className="ops-panel" padded={false}>
+          <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+            <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
+              <Zap size={14} className="text-amber-300" /> Recommended next steps
+            </h2>
+          </div>
+          <div className="space-y-2 p-3">
+            {!o ? (
+              <Skeleton className="h-20 w-full" />
+            ) : o.suggestions.length === 0 ? (
+              <div className="flex items-start gap-2.5 rounded-[4px] bg-emerald-400/[0.05] px-3.5 py-3 text-[12.5px] text-emerald-100">
+                <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-300" />
+                You are on top of everything. Ask the Brain for the next move.
+              </div>
+            ) : (
+              o.suggestions.slice(0, 3).map((s: any) => (
+                <Link
+                  key={s.title}
+                  href={s.href}
+                  className={clsx(
+                    'group flex min-h-[48px] items-start gap-3 rounded-[4px] border px-3.5 py-3 transition',
+                    s.tone === 'warn'
+                      ? 'border-amber-400/20 bg-amber-400/[0.05]'
+                      : s.tone === 'good'
+                        ? 'border-emerald-400/20 bg-emerald-400/[0.05]'
+                        : 'border-white/[0.06] bg-white/[0.025]'
+                  )}
+                >
+                  <span className={clsx('mt-1.5 h-2 w-2 shrink-0 rounded-full', s.tone === 'warn' ? 'bg-amber-400' : s.tone === 'good' ? 'bg-emerald-400' : 'bg-azure-400')} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium leading-snug text-mist-50">{s.title}</span>
+                    <span className="mt-0.5 block text-[11.5px] leading-relaxed text-mist-400">{s.detail}</span>
+                  </span>
+                  <ArrowUpRight size={14} className="mt-0.5 shrink-0 text-mist-500" />
+                </Link>
+              ))
+            )}
+          </div>
+        </Card>
+        {o?.pending_approvals?.length ? (
+          <Card className="ops-panel" padded={false}>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
+                <ShieldCheck size={14} className="text-amber-300" /> Pending approvals <Badge tone="amber">{o.pending_approvals.length}</Badge>
+              </h2>
+              <Link href="/approvals" className="inline-flex min-h-[36px] items-center gap-1 text-[12px] font-medium text-azure-300">
+                Review <ArrowRight size={12} />
+              </Link>
+            </div>
+            <div className="space-y-2 p-3">
+              {o.pending_approvals.slice(0, 3).map((a: any) => (
+                <Link key={a.id} href="/approvals" className="flex min-h-[48px] items-start gap-2.5 rounded-[4px] border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2.5">
+                  <Clock size={14} className="mt-0.5 shrink-0 text-amber-300" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] font-medium text-mist-50">{a.agent_name || 'Agent'} · {a.action.replace(/_/g, ' ')}</span>
+                    <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-relaxed text-mist-300">{a.summary}</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </Card>
+        ) : null}
+      </div>
+
       {/* Command stage: live workspace core + grounded conversational entry */}
       <section
         className="command-stage mb-5"
@@ -498,8 +564,8 @@ export default function CommandCenterPage() {
 
         {/* Right column */}
         <div className="min-w-0 space-y-4">
-          {/* Recommended next steps */}
-          <Card className="ops-panel" padded={false}>
+          {/* Recommended next steps (also shown above the stage on phones) */}
+          <Card className="ops-panel hidden xl:block" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
               <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <Zap size={14} className="text-amber-300" /> Recommended next steps
@@ -539,8 +605,8 @@ export default function CommandCenterPage() {
             </div>
           </Card>
 
-          {/* Pending approvals */}
-          <Card className="ops-panel" padded={false}>
+          {/* Pending approvals (also shown above the stage on phones) */}
+          <Card className="ops-panel hidden xl:block" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
               <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <ShieldCheck size={14} className="text-amber-300" /> Pending approvals

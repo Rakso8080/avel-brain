@@ -7,7 +7,11 @@ root="${1:-.}"
 missing=0
 
 for asset in \
-  public/neural/brain.bin
+  public/neural/brain.bin \
+  public/manifest.webmanifest \
+  public/icon-192.png \
+  public/icon-512.png \
+  public/apple-touch-icon.png
 do
   path="$root/$asset"
   if [ ! -s "$path" ]; then

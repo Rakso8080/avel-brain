@@ -69,7 +69,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-[200] flex flex-col items-center gap-2 px-4 sm:bottom-auto sm:right-5 sm:top-5 sm:items-end sm:px-0">
+      <div aria-live="polite" className="toast-wrap pointer-events-none fixed inset-x-0 z-[200] flex flex-col items-center gap-2 px-4 sm:bottom-auto sm:right-5 sm:top-5 sm:items-end sm:px-0">
         <AnimatePresence initial={false}>
           {items.map((t) => (
             <motion.div
@@ -152,7 +152,7 @@ export function IconButton({
       aria-label={label}
       title={label}
       className={clsx(
-        'inline-flex h-8 w-8 items-center justify-center rounded-lg text-mist-300 transition hover:bg-white/8 hover:text-mist-50 disabled:opacity-40',
+        'inline-flex h-11 w-11 items-center justify-center rounded-lg text-mist-300 transition hover:bg-white/8 hover:text-mist-50 disabled:opacity-40 sm:h-8 sm:w-8',
         className
       )}
       {...rest}
@@ -380,7 +380,7 @@ export function Tabs({
             onClick={() => onChange(t.key)}
             className={clsx(
               'relative inline-flex items-center gap-1.5 rounded-lg font-medium transition-colors',
-              size === 'sm' ? 'px-2 py-1 text-[11px]' : 'px-3 py-1.5 text-[12.5px]',
+              size === 'sm' ? 'px-2.5 py-2 text-[11px] sm:py-1' : 'px-3 py-2.5 text-[12.5px] sm:py-1.5',
               isActive ? 'text-mist-50' : 'text-mist-400 hover:text-mist-200'
             )}
           >
@@ -459,7 +459,7 @@ export function Modal({
             exit={{ opacity: 0, y: 18, scale: 0.98 }}
             transition={{ type: 'spring', stiffness: 380, damping: 32 }}
             className={clsx(
-              'glass-strong relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-[10px] sm:rounded-[10px]',
+              'glass-strong relative z-10 flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[10px] sm:rounded-[10px]',
               widths[size]
             )}
           >
@@ -478,7 +478,7 @@ export function Modal({
               </div>
             ) : null}
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-            {footer ? <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] bg-black/20 px-5 py-3">{footer}</div> : null}
+            {footer ? <div className="safe-bottom flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] bg-black/20 px-5 pt-3">{footer}</div> : null}
           </motion.div>
         </div>
       ) : null}

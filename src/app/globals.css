@@ -48,6 +48,36 @@ body {
   overflow-x: hidden;
 }
 
+/* Phone ergonomics: 16px fields stop iOS Safari from zooming on focus, and
+   buttons get a 44px touch target. */
+@media (max-width: 639px) {
+  .input-base,
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  .btn {
+    min-height: 44px;
+  }
+  .btn-sm {
+    min-height: 40px;
+  }
+}
+
+/* Safe areas for phones with a notch, home bar or installed app mode. */
+.safe-bottom {
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+}
+.toast-wrap {
+  bottom: calc(4.9rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 640px) {
+  .toast-wrap {
+    bottom: auto;
+  }
+}
+
 ::selection {
   background: rgba(var(--env-a), 0.3);
   color: #fff;

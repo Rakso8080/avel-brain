@@ -54,6 +54,7 @@ import { VoiceControl } from '@/components/VoiceControl';
 import { CosmosBackdrop, CosmosRouteFlight } from '@/components/cosmos/CosmosBackdrop';
 import { setMotionReduced, useMotionReduced } from '@/components/cosmos/motionPref';
 import { CosmosLiveFeed, CosmosTour } from '@/components/cosmos/CosmosLive';
+import { QuickCapture } from '@/components/QuickCapture';
 
 interface NavItem {
   href: string;
@@ -351,6 +352,7 @@ function Shell({ children }: { children: ReactNode }) {
           'side-console fixed bottom-0 left-0 top-0 z-[100] flex w-[248px] flex-col overflow-hidden transition-transform duration-300 lg:bottom-2 lg:left-2 lg:top-2 lg:w-[222px] lg:translate-x-0 lg:rounded-[10px]',
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         )}
+        style={{ paddingTop: 'env(safe-area-inset-top)' }}
       >
         <span aria-hidden className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent" />
         <span aria-hidden className="pointer-events-none absolute bottom-28 right-0 top-28 hidden w-px bg-gradient-to-b from-transparent via-[rgba(var(--env-a),0.42)] to-transparent lg:block" />
@@ -358,8 +360,8 @@ function Shell({ children }: { children: ReactNode }) {
           <Link href="/command" className="rounded-md outline-none" aria-label="AVEL BRAIN — Command Center">
             <Brand size={28} />
           </Link>
-          <button onClick={() => setMobileOpen(false)} className="rounded-lg p-1.5 text-mist-400 hover:bg-white/8 hover:text-mist-100 lg:hidden" aria-label="Close navigation">
-            <X size={16} />
+          <button onClick={() => setMobileOpen(false)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-mist-400 hover:bg-white/8 hover:text-mist-100 lg:hidden" aria-label="Close navigation">
+            <X size={18} />
           </button>
         </div>
 
@@ -384,7 +386,7 @@ function Shell({ children }: { children: ReactNode }) {
                       key={item.href}
                       href={item.href}
                       className={clsx(
-                        'group relative flex items-center gap-2.5 rounded-[6px] px-2 py-[6px] text-[12px] font-medium tracking-[-0.005em] transition-all duration-200',
+                        'group relative flex min-h-[44px] items-center gap-2.5 rounded-[6px] px-2.5 py-2.5 text-[13px] font-medium tracking-[-0.005em] transition-all duration-200 lg:min-h-0 lg:px-2 lg:py-[6px] lg:text-[12px]',
                         active ? 'text-mist-50' : 'text-mist-400 hover:bg-white/[0.035] hover:text-mist-100'
                       )}
                     >
@@ -417,6 +419,19 @@ function Shell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="space-y-2 border-t border-white/[0.055] p-2.5">
+          {/* Motion setting for phones (the header toggle is desktop-only) */}
+          <button
+            type="button"
+            onClick={() => setMotionReduced(!motionReduced)}
+            aria-pressed={motionReduced}
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] border border-white/[0.07] bg-white/[0.025] px-2.5 py-2 text-left text-[12.5px] text-mist-200 transition hover:bg-white/[0.05] lg:hidden"
+          >
+            <span className="inline-flex items-center gap-2">
+              <span className={clsx('h-1.5 w-1.5 rounded-full', motionReduced ? 'bg-amber-300' : 'bg-cyan-300')} />
+              {motionReduced ? '3D motion is off' : '3D motion is on'}
+            </span>
+            <span className="text-[11px] text-mist-500">{motionReduced ? 'Turn on' : 'Turn off'}</span>
+          </button>
           {/* AI status */}
           <div className="glass-subtle relative flex items-center gap-2.5 overflow-hidden rounded-[6px] px-2.5 py-2">
             <span aria-hidden className="absolute inset-y-0 left-0 w-px bg-[rgba(var(--env-a),0.65)]" />
@@ -442,9 +457,12 @@ function Shell({ children }: { children: ReactNode }) {
 
       {/* Main column */}
       <div className="relative z-10 flex min-h-screen flex-col lg:pl-[234px]">
-        <header className="app-header sticky top-0 z-[60] flex h-[54px] items-center gap-3 px-3 sm:px-5 lg:px-7">
-          <button onClick={() => setMobileOpen(true)} className="rounded-md p-2 text-mist-300 transition hover:bg-white/8 hover:text-mist-50 lg:hidden" aria-label="Open navigation">
-            <Menu size={18} />
+        <header
+          className="app-header sticky top-0 z-[60] flex items-center gap-2 px-2.5 sm:gap-3 sm:px-5 lg:px-7"
+          style={{ paddingTop: 'env(safe-area-inset-top)', height: 'calc(54px + env(safe-area-inset-top))' }}
+        >
+          <button onClick={() => setMobileOpen(true)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-mist-300 transition hover:bg-white/8 hover:text-mist-50 lg:hidden" aria-label="Open navigation">
+            <Menu size={20} />
           </button>
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="hidden items-center gap-2 sm:inline-flex">
@@ -454,7 +472,7 @@ function Shell({ children }: { children: ReactNode }) {
             {current ? <ChevronRight size={12} className="hidden text-mist-600 sm:block" /> : null}
             <span className="hidden truncate text-[13px] font-medium text-mist-100 sm:inline">{current?.item.label ?? 'AVEL BRAIN'}</span>
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
             <div className="mr-1 hidden items-center gap-2.5 border-r border-white/[0.07] pr-3.5 2xl:flex">
               <span className="inline-flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.16em] text-mist-500">
                 <span className={clsx('h-1.5 w-1.5 rounded-full', aiConfigured === false ? 'bg-amber-400' : 'bg-emerald-400')} />
@@ -470,8 +488,8 @@ function Shell({ children }: { children: ReactNode }) {
               <span className="pr-8">Search workspace…</span>
               <span className="kbd">⌘K</span>
             </button>
-            <button onClick={() => setPaletteOpen(true)} className="rounded-lg p-2 text-mist-300 transition hover:bg-white/8 md:hidden" aria-label="Search">
-              <Search size={17} />
+            <button onClick={() => setPaletteOpen(true)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-mist-300 transition hover:bg-white/8 md:hidden" aria-label="Search">
+              <Search size={19} />
             </button>
             <div className="hidden items-center gap-2 sm:flex">
               <CosmosTour />
@@ -483,7 +501,7 @@ function Shell({ children }: { children: ReactNode }) {
               aria-pressed={motionReduced}
               title={motionReduced ? 'Turn 3D motion back on' : 'Reduce motion: switch 3D scenes to their list views'}
               className={clsx(
-                'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition',
+                'hidden h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition sm:inline-flex',
                 motionReduced
                   ? 'border-amber-300/30 bg-amber-400/10 text-amber-200'
                   : 'border-white/[0.075] bg-white/[0.03] text-mist-400 hover:border-[rgba(var(--env-a),0.32)] hover:bg-white/[0.055] hover:text-mist-100'
@@ -492,8 +510,10 @@ function Shell({ children }: { children: ReactNode }) {
               <span className="h-1.5 w-1.5 rounded-full" style={{ background: motionReduced ? '#fbbf24' : '#67e8f9' }} />
               <span className="hidden xl:inline">{motionReduced ? 'Motion off' : 'Motion on'}</span>
             </button>
-            <VoiceControl />
-            <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-8 shadow-[0_0_24px_-10px_rgba(var(--env-a),0.7)]">
+            <div className="hidden sm:block">
+              <VoiceControl />
+            </div>
+            <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-10 px-3 shadow-[0_0_24px_-10px_rgba(var(--env-a),0.7)] sm:h-8 sm:px-2.5">
               Ask Brain
             </Button>
           </div>
@@ -516,7 +536,7 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         ) : null}
 
-        <main className="relative mx-auto w-full max-w-[1560px] flex-1 px-3.5 py-5 sm:px-5 lg:px-7 lg:py-6">
+        <main className="relative mx-auto w-full max-w-[1560px] flex-1 px-3.5 pb-28 pt-5 sm:px-5 lg:px-7 lg:py-6">
           {/* Environment arrival wash — one fast light pass per module change */}
           <motion.div
             key={`env-${pathname}`}
@@ -555,7 +575,7 @@ function Shell({ children }: { children: ReactNode }) {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 360, damping: 36 }}
-              className="glass-strong absolute inset-y-0 right-0 flex w-full flex-col border-l border-white/10 sm:w-[490px] sm:rounded-l-[10px]"
+              className="glass-strong absolute inset-y-0 right-0 flex h-[100dvh] w-full flex-col border-l border-white/10 sm:w-[490px] sm:rounded-l-[10px]"
               role="complementary"
               aria-label="Business Brain assistant"
             >
@@ -585,6 +605,8 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         ) : null}
       </AnimatePresence>
+
+      <QuickCapture />
 
       <CommandPalette
         open={paletteOpen}
