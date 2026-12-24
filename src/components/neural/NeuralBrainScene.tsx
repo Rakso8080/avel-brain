@@ -792,13 +792,11 @@ function SignalTrails({ fx, pending, flow }: { fx: FxRef; pending: React.Mutable
 }
 
 // ---------------------------------------------------------------------------
-// Touch ripples: tap or drag sends a ring of light across the brain
+// Touch ripples: tap or drag sends a wave of light across the brain surface
 // ---------------------------------------------------------------------------
 
 function BrainRipples({ ripples }: { ripples: React.MutableRefObject<BrainRipple[]> }) {
   const { camera, gl } = useThree();
-  const ringRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const matRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
 
   useEffect(() => {
     const dom = gl.domElement;
@@ -850,60 +848,8 @@ function BrainRipples({ ripples }: { ripples: React.MutableRefObject<BrainRipple
     };
   }, [camera, gl, ripples]);
 
-  useFrame(({ camera: cam }) => {
-    const now = performance.now() / 1000;
-    const list = ripples.current;
-    for (let i = 0; i < MAX_RIPPLES; i++) {
-      const mesh = ringRefs.current[i];
-      const mat = matRefs.current[i];
-      if (!mesh || !mat) continue;
-      const r = list[i];
-      if (!r) {
-        mesh.visible = false;
-        continue;
-      }
-      const age = now - r.born;
-      if (age > RIPPLE_LIFE) {
-        mesh.visible = false;
-        continue;
-      }
-      mesh.visible = true;
-      mesh.position.set(r.pos[0], r.pos[1], r.pos[2]);
-      const k = age / RIPPLE_LIFE;
-      mesh.scale.setScalar(0.16 + k * 0.95);
-      mesh.quaternion.copy(cam.quaternion);
-      mat.opacity = (1 - k) * (1 - k) * 0.6;
-    }
-  });
-
-  return (
-    <group>
-      {Array.from({ length: MAX_RIPPLES }).map((_, i) => (
-        <mesh
-          key={i}
-          ref={(el) => {
-            ringRefs.current[i] = el;
-          }}
-          visible={false}
-        >
-          <ringGeometry args={[0.86, 1, 56]} />
-          <meshBasicMaterial
-            ref={(m) => {
-              matRefs.current[i] = m;
-            }}
-            color="#9fd8ff"
-            transparent
-            opacity={0}
-            depthWrite={false}
-            depthTest={false}
-            blending={THREE.AdditiveBlending}
-            side={THREE.DoubleSide}
-            toneMapped={false}
-          />
-        </mesh>
-      ))}
-    </group>
-  );
+  // The wave itself is drawn in the brain shader (uRipples); no ring meshes are shown.
+  return null;
 }
 
 // ---------------------------------------------------------------------------
