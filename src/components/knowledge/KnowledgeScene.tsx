@@ -1,22 +1,34 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { useEffect, useMemo, useRef } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
-  HoloBloom,
-  HoloDais,
-  HoloFloor,
-  HoloFresnelShell,
-  HoloLightShaft,
-  HoloParallax,
-  HoloParticles,
-  HoloPointerLight,
-  HoloSpectralShell,
-  HoloStudio,
-  sceneProfile,
-} from '@/components/three/Holo';
+  buildCosmosPoints,
+  CosmosAtmosphere,
+  CosmosBloom,
+  CosmosDust,
+  CosmosLabels,
+  CosmosOrbit,
+  CosmosPoints,
+  CosmosRim,
+  CosmosStars,
+  CosmosStreams,
+  fbm3,
+  hashString,
+  LabelProjector,
+  mulberry32,
+  projectLabelPoint,
+  useCosmosProfile,
+  useTrailQueue,
+  type CosmosLabelItem,
+  type CosmosPointsData,
+  type CosmosStar,
+  type LabelBridge,
+  type LabelPoint,
+  type TrailSpec,
+  type V3,
+} from '@/components/cosmos/cosmosKit';
 
 export interface KnowledgeSceneDoc {
   id: string;
@@ -40,8 +52,6 @@ const STATUS_COLOR: Record<string, string> = {
   failed: '#ff6f80',
 };
 
-const CORE_COLOR = '#69d8ff';
-
 function hash(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
@@ -51,19 +61,83 @@ function hash(s: string): number {
   return h >>> 0;
 }
 
-interface DocNode {
-  doc: KnowledgeSceneDoc;
-  pos: THREE.Vector3;
-  color: string;
-  angle: number;
-  folderIdx: number;
-  delay: number;
+function clamp01(v: number) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function buildNodes(docs: KnowledgeSceneDoc[]): { nodes: DocNode[]; folders: string[] } {
+// ---------------------------------------------------------------------------
+// Ringed archive planet: banded gas-giant particle body + dust ring
+// ---------------------------------------------------------------------------
+
+const TILT_X = 0.12;
+const TILT_Z = 0.22;
+const CX = Math.cos(TILT_X);
+const SX = Math.sin(TILT_X);
+const CZ = Math.cos(TILT_Z);
+const SZ = Math.sin(TILT_Z);
+
+function tilt(x: number, y: number, z: number): V3 {
+  const y1 = y * CX - z * SX;
+  const z1 = y * SX + z * CX;
+  const x2 = x * CZ - y1 * SZ;
+  const y2 = x * SZ + y1 * CZ;
+  return [x2, y2, z1];
+}
+
+function buildPlanet(count: number, radius: number, seed: number): CosmosPointsData {
+  const rand = mulberry32(seed);
+  const pts: Parameters<typeof buildCosmosPoints>[0] = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const y = 1 - ((i + 0.5) / count) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = golden * i;
+    const x = Math.cos(theta) * rad;
+    const z = Math.sin(theta) * rad;
+    const lat = Math.asin(Math.max(-1, Math.min(1, y)));
+    const warp = fbm3(x * 1.35 + 2.2, y * 1.35, z * 1.35, 3);
+    const bands = 0.5 + 0.5 * Math.sin(lat * 10.5 + warp * 4.4 + Math.sin(theta * 2.0) * 0.35);
+    const storm = fbm3(x * 3.0 + warp * 1.4 + 1.3, y * 6.0, z * 3.0 + warp * 1.4, 4);
+    const shade = clamp01(0.06 + Math.pow(bands, 1.35) * 0.58 + (storm - 0.5) * 0.5);
+    const rr = radius * (1 + (shade - 0.5) * 0.035);
+    pts.push({ p: [x * rr, y * rr, z * rr], n: [x, y, z], shade, seed: rand() });
+  }
+  return buildCosmosPoints(pts);
+}
+
+function buildRing(count: number, rMin: number, rMax: number, seed: number): CosmosPointsData {
+  const rand = mulberry32(seed);
+  const pts: Parameters<typeof buildCosmosPoints>[0] = [];
+  for (let i = 0; i < count; i++) {
+    const u = Math.sqrt(rand());
+    const r = rMin + u * (rMax - rMin);
+    const a = rand() * Math.PI * 2;
+    const band = fbm3(u * 13 + 3.1, 0.3, 0.5, 2);
+    const gap = fbm3(u * 27 + 6.7, 0.8, 0.4, 2);
+    const shade = Math.max(0.03, Math.min(0.92, (band - 0.3) * 1.65 + (gap - 0.5) * 0.55 + 0.34));
+    const thick = (rand() - 0.5) * (0.012 + 0.02 * (1 - u));
+    const [tx, ty, tz] = tilt(Math.cos(a) * r, thick, Math.sin(a) * r);
+    pts.push({ p: [tx, ty, tz], n: [0, 1, 0], shade, seed: rand(), size: 0.92 });
+  }
+  return buildCosmosPoints(pts);
+}
+
+// ---------------------------------------------------------------------------
+// Real documents as star beacons on the archive orbits
+// ---------------------------------------------------------------------------
+
+interface DocNode {
+  doc: KnowledgeSceneDoc;
+  pos: V3;
+  color: string;
+  status: string;
+  folder: string;
+}
+
+function buildDocNodes(docs: KnowledgeSceneDoc[]): { nodes: DocNode[]; folders: string[] } {
   const shown = docs.slice(0, 48);
   const folders = Array.from(new Set(shown.map((d) => d.folder || 'General'))).sort();
-  const nodes = shown.map((doc, i) => {
+  const nodes: DocNode[] = shown.map((doc) => {
     const folder = doc.folder || 'General';
     const fIdx = folders.indexOf(folder);
     const inFolder = shown.filter((d) => (d.folder || 'General') === folder);
@@ -72,107 +146,23 @@ function buildNodes(docs: KnowledgeSceneDoc[]): { nodes: DocNode[]; folders: str
     const spread = inFolder.length > 1 ? 0.52 : 0;
     const offset = inFolder.length > 1 ? (localIdx / (inFolder.length - 1) - 0.5) * spread : 0;
     const angle = base + offset + ((hash(doc.id) % 100) / 100 - 0.5) * 0.07;
-    const layer = fIdx % 2 === 0 ? 0 : 0.62;
+    const layer = fIdx % 2 === 0 ? 0 : 0.58;
     const jitter = ((hash(doc.name + doc.id) >>> 4) % 100) / 100;
-    const radius = 2.05 + layer + jitter * 0.36 + (inFolder.length > 10 ? 0.16 : 0);
-    const y = 0.1 + Math.sin(angle * 1.5 + fIdx * 0.9) * 0.34 + (jitter - 0.5) * 0.28;
+    const radius = 2.1 + layer + jitter * 0.34 + (inFolder.length > 10 ? 0.16 : 0);
+    const y = 0.08 + Math.sin(angle * 1.5 + fIdx * 0.9) * 0.34 + (jitter - 0.5) * 0.26;
+    const status = doc.status || 'ready';
     return {
       doc,
-      pos: new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius),
-      color: STATUS_COLOR[doc.status || 'ready'] ?? '#9fb1c7',
-      angle,
-      folderIdx: fIdx,
-      delay: i * 0.07,
+      pos: [Math.cos(angle) * radius, y, Math.sin(angle) * radius],
+      color: STATUS_COLOR[status] ?? '#9fb1c7',
+      status,
+      folder,
     };
   });
   return { nodes, folders };
 }
 
-function ArchiveCore() {
-  const root = useRef<THREE.Group>(null);
-  const gem = useRef<THREE.Mesh>(null);
-  const ringA = useRef<THREE.Mesh>(null);
-  const ringB = useRef<THREE.Mesh>(null);
-  const arcRef = useRef<THREE.Group>(null);
-
-  useFrame((state, dt) => {
-    const t = state.clock.elapsedTime;
-    if (root.current) {
-      root.current.position.y = 0.16 + Math.sin(t * 0.55) * 0.03;
-      root.current.rotation.y += dt * 0.08;
-    }
-    if (gem.current) {
-      gem.current.rotation.y += dt * 0.3;
-      gem.current.rotation.x = Math.sin(t * 0.2) * 0.2;
-    }
-    if (ringA.current) ringA.current.rotation.z += dt * 0.07;
-    if (ringB.current) {
-      ringB.current.rotation.y += dt * 0.05;
-      ringB.current.rotation.x = 1.05 + Math.sin(t * 0.16) * 0.06;
-    }
-    if (arcRef.current) arcRef.current.rotation.y -= dt * 0.09;
-  });
-
-  return (
-    <group ref={root} position={[0, 0.16, 0]}>
-      <HoloFresnelShell colorA="#5fe6d6" colorB="#7ea6ff" opacity={0.42} scale={[1.18, 1.18, 1.18]} speed={0.18} />
-      <HoloSpectralShell colorA="#6ff2dd" colorB="#8f9cff" colorC="#d9c8ff" opacity={0.38} scale={[1.08, 1.08, 1.08]} />
-      <HoloFresnelShell colorA="#b5a0ff" colorB="#69e8d2" opacity={0.07} scale={[1.55, 1.55, 1.55]} speed={-0.09} segments={40} />
-      {/* segmented optical reading arcs */}
-      <group ref={arcRef}>
-        <mesh rotation={[Math.PI / 2 + 0.34, 0.2, 0]}>
-          <torusGeometry args={[1.3, 0.005, 6, 72, Math.PI * 0.52]} />
-          <meshBasicMaterial color="#8ff6e4" transparent opacity={0.52} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-        </mesh>
-        <mesh rotation={[Math.PI / 2 - 0.42, 0.9, 0.3]}>
-          <torusGeometry args={[1.44, 0.004, 6, 64, Math.PI * 0.3]} />
-          <meshBasicMaterial color="#b3a4ff" transparent opacity={0.36} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-        </mesh>
-      </group>
-      {/* smoked optical archive sphere */}
-      <mesh>
-        <icosahedronGeometry args={[0.62, 4]} />
-        <meshPhysicalMaterial
-          color="#071e2b"
-          roughness={0.05}
-          metalness={0.1}
-          clearcoat={1}
-          clearcoatRoughness={0.03}
-          transmission={0.68}
-          thickness={1.5}
-          ior={1.45}
-          iridescence={1}
-          iridescenceIOR={1.75}
-          iridescenceThicknessRange={[110, 480]}
-          envMapIntensity={2}
-          attenuationColor="#0e6470"
-          attenuationDistance={2.4}
-          transparent
-          opacity={0.9}
-        />
-      </mesh>
-      <mesh scale={1.2} rotation={[0.2, 0.4, 0]}>
-        <icosahedronGeometry args={[0.62, 1]} />
-        <meshStandardMaterial color="#b4d7e8" wireframe transparent opacity={0.16} metalness={1} roughness={0.2} envMapIntensity={1.9} />
-      </mesh>
-      <mesh ref={gem} scale={0.29}>
-        <octahedronGeometry args={[1, 1]} />
-        <meshPhysicalMaterial color="#d6fff8" emissive={CORE_COLOR} emissiveIntensity={2.4} roughness={0.08} metalness={0.3} clearcoat={1} flatShading toneMapped={false} />
-      </mesh>
-      <pointLight color="#62e5d4" intensity={5} distance={6} decay={2} />
-      <mesh ref={ringA} rotation={[1.25, 0.2, 0.4]}>
-        <torusGeometry args={[0.93, 0.011, 10, 160]} />
-        <meshPhysicalMaterial color="#d2e2f1" metalness={1} roughness={0.13} envMapIntensity={2.2} />
-      </mesh>
-      <mesh ref={ringB} rotation={[1.05, 0, 0.3]}>
-        <torusGeometry args={[1.06, 0.005, 8, 170]} />
-        <meshPhysicalMaterial color="#8faac8" metalness={1} roughness={0.2} envMapIntensity={2} />
-      </mesh>
-    </group>
-  );
-}
-
-function DocTablet({
+function DocBeacon({
   node,
   hovered,
   onHover,
@@ -183,98 +173,55 @@ function DocTablet({
   onHover: (doc: KnowledgeSceneDoc | null) => void;
   onOpen: (id: string) => void;
 }) {
-  const group = useRef<THREE.Group>(null);
-  const mesh = useRef<THREE.Mesh>(null);
-  const ring = useRef<THREE.Mesh>(null);
-  const band = useRef<THREE.Mesh>(null);
-  const base = 0.19 + (hash(node.doc.id) % 3) * 0.025;
-  const delay = (hash(node.doc.id) % 100) / 100;
+  const [x, y, z] = node.pos;
+  const arc = useMemo(() => {
+    const a = new THREE.Vector3(0, 0.05, 0);
+    const b = new THREE.Vector3(x, y, z);
+    const c = a.clone().lerp(b, 0.5);
+    c.y += 0.26 + a.distanceTo(b) * 0.04;
+    // Slight outward bend so the route bows around the planet's limb.
+    c.x *= 1.18;
+    c.z *= 1.18;
+    const pts = new THREE.BufferGeometry();
+    const segs = 20;
+    const arr = new Float32Array((segs + 1) * 3);
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const u = 1 - t;
+      arr[i * 3] = u * u * a.x + 2 * u * t * c.x + t * t * b.x;
+      arr[i * 3 + 1] = u * u * a.y + 2 * u * t * c.y + t * t * b.y;
+      arr[i * 3 + 2] = u * u * a.z + 2 * u * t * c.z + t * t * b.z;
+    }
+    pts.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    return pts;
+  }, [x, y, z]);
+  useEffect(() => () => arc.dispose(), [arc]);
 
-  useEffect(() => {
-    return () => {
+  useEffect(
+    () => () => {
       if (typeof document !== 'undefined') document.body.style.cursor = '';
-    };
-  }, []);
+    },
+    []
+  );
 
-  useFrame((state, dt) => {
-    const g = group.current;
-    const t = state.clock.elapsedTime;
-    if (g) {
-      const target = hovered ? 1.38 : 1;
-      const s = THREE.MathUtils.lerp(g.scale.x, target, Math.min(1, dt * 7));
-      g.scale.setScalar(s);
-      g.position.y = node.pos.y + Math.sin(t * 0.7 + delay * 6.28) * 0.035;
-    }
-    if (mesh.current) {
-      mesh.current.rotation.y = -node.angle + Math.PI / 2 + Math.sin(t * 0.35 + delay * 5) * 0.22;
-      mesh.current.rotation.z = Math.sin(t * 0.42 + delay * 4) * 0.06;
-    }
-    if (ring.current) {
-      ring.current.rotation.z = t * 0.5;
-      const mat = ring.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = hovered ? 0.74 : 0;
-    }
-    if (band.current) {
-      band.current.rotation.z = -t * 0.16 + delay * 4;
-    }
-  });
-
-  const face = -node.angle + Math.PI / 2;
+  const color = useMemo(() => new THREE.Color(node.color).lerp(new THREE.Color('#bfe6ff'), 0.55), [node.color]);
 
   return (
-    <group ref={group} position={[node.pos.x, node.pos.y, node.pos.z]}>
-      <mesh
-        ref={mesh}
-        rotation={[0, face, 0]}
-        scale={[base * 0.94, base * 1.32, base * 0.94]}
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpen(node.doc.id);
-        }}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          onHover(node.doc);
-          document.body.style.cursor = 'pointer';
-        }}
-        onPointerOut={() => {
-          onHover(null);
-          document.body.style.cursor = '';
-        }}
-      >
-        <octahedronGeometry args={[1, 0]} />
-        <meshPhysicalMaterial
-          color={node.color}
-          emissive={node.color}
-          emissiveIntensity={hovered ? 1.1 : 0.32}
-          roughness={0.05}
-          metalness={0.2}
-          clearcoat={1}
-          clearcoatRoughness={0.03}
-          iridescence={0.95}
-          iridescenceIOR={1.72}
-          transmission={0.46}
-          thickness={0.6}
-          ior={1.5}
-          envMapIntensity={2.1}
+    <group>
+      <line>
+        <primitive object={arc} attach="geometry" />
+        <lineBasicMaterial
+          color={color}
           transparent
-          opacity={0.9}
+          opacity={hovered ? 0.5 : node.status === 'processing' ? 0.3 : 0.14}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
         />
-        <mesh scale={0.36}>
-          <octahedronGeometry args={[1, 0]} />
-          <meshBasicMaterial color="#eafffb" toneMapped={false} />
-        </mesh>
-      </mesh>
-      {/* machined gyroscope collar around the floating crystal */}
-      <mesh ref={band} rotation={[Math.PI / 2 + 0.16, 0.12, 0]}>
-        <torusGeometry args={[base * 1.08, 0.006, 6, 44]} />
-        <meshPhysicalMaterial color="#d6e7f2" metalness={1} roughness={0.16} envMapIntensity={2.3} transparent opacity={0.9} />
-      </mesh>
-      <mesh ref={ring} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[base * 1.45, 0.007, 6, 48]} />
-        <meshBasicMaterial color="#d9fff8" transparent opacity={0} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      {/* generous invisible hit volume */}
+      </line>
+      {/* invisible picking volume */}
       <mesh
+        position={node.pos}
         onClick={(e) => {
           e.stopPropagation();
           onOpen(node.doc.id);
@@ -289,221 +236,244 @@ function DocTablet({
           document.body.style.cursor = '';
         }}
       >
-        <sphereGeometry args={[base * 1.6, 10, 10]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        <sphereGeometry args={[0.34, 12, 10]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
       </mesh>
     </group>
   );
 }
 
-function SceneContent({ docs, hoveredId, onHover, onOpen, reducedMotion }: Props) {
-  const { nodes, folders } = useMemo(() => buildNodes(docs), [docs]);
-  const profile = useMemo(() => sceneProfile(), []);
-  const hovered = hoveredId ?? null;
-
-  // Each folder owns a sector arc inside the document ring, so nodes map back to real folders.
-  const folderArcs = useMemo(() => {
-    const count = Math.max(1, folders.length);
-    const sector = (Math.PI * 2) / count;
-    const palette = ['#5fe6d6', '#7ea6ff', '#c7a4ff', '#ffc78f', '#8fe6ff', '#a5f2b8'];
-    return folders.map((folder, i) => {
-      const base = (i / count) * Math.PI * 2 - Math.PI / 2;
-      const span = Math.min(sector * 0.68, 0.94);
-      return { folder, start: base - span / 2, span, color: palette[i % palette.length] };
-    });
-  }, [folders]);
-
-  const beamData = useMemo(() => {
-    const segs = 14;
-    const positions: number[] = [];
-    const colors: number[] = [];
-    const flowStarts: number[] = [];
-    const flowCtrls: number[] = [];
-    const flowEnds: number[] = [];
-    const flowPhases: number[] = [];
-    const flowColors: number[] = [];
-    const core = new THREE.Color(CORE_COLOR);
-    const col = new THREE.Color();
-    nodes.forEach((node, i) => {
-      const a = new THREE.Vector3(0, 0.16, 0);
-      const b = node.pos;
-      const c = a.clone().lerp(b, 0.5);
-      c.y += 0.28 + a.distanceTo(b) * 0.035;
-      col.set(node.color);
-      let prev: THREE.Vector3 | null = null;
-      for (let s = 0; s <= segs; s++) {
-        const t = s / segs;
-        const u = 1 - t;
-        const p = new THREE.Vector3().addScaledVector(a, u * u).addScaledVector(c, 2 * u * t).addScaledVector(b, t * t);
-        if (prev) {
-          positions.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
-          const c0 = new THREE.Color().copy(core).lerp(col, Math.max(0, t - 1 / segs));
-          const c1 = new THREE.Color().copy(core).lerp(col, t);
-          colors.push(c0.r * 0.7, c0.g * 0.7, c0.b * 0.7, c1.r * 0.7, c1.g * 0.7, c1.b * 0.7);
+function DocLabelProjection({
+  bridge,
+  nodes,
+  hoveredId,
+}: {
+  bridge: React.MutableRefObject<LabelBridge>;
+  nodes: DocNode[];
+  hoveredId: string | null;
+}) {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const tmp = useMemo(() => new THREE.Vector3(), []);
+  return (
+    <LabelProjector
+      bridge={bridge}
+      getPoints={() => {
+        const out: LabelPoint[] = [];
+        for (const n of nodes) {
+          if (n.doc.id !== hoveredId) continue;
+          const [x, y, z] = n.pos;
+          out.push(projectLabelPoint(camera, size, tmp, n.doc.id, n.pos, [x * 1.2, y + 0.26, z * 1.2]));
         }
-        prev = p;
-      }
-      for (let j = 0; j < 2; j++) {
-        flowStarts.push(a.x, a.y, a.z);
-        flowCtrls.push(c.x, c.y, c.z);
-        flowEnds.push(b.x, b.y, b.z);
-        flowPhases.push((i * 0.173 + j * 0.5) % 1);
-        flowColors.push(col.r, col.g, col.b);
-      }
-    });
-    const lineGeo = new THREE.BufferGeometry();
-    lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    lineGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    const flowGeo = new THREE.BufferGeometry();
-    flowGeo.setAttribute('position', new THREE.Float32BufferAttribute(flowStarts, 3));
-    flowGeo.setAttribute('aCtrl', new THREE.Float32BufferAttribute(flowCtrls, 3));
-    flowGeo.setAttribute('aEnd', new THREE.Float32BufferAttribute(flowEnds, 3));
-    flowGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(flowPhases, 1));
-    flowGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(flowColors, 3));
-    return { lineGeo, flowGeo, count: nodes.length * 2 };
-  }, [nodes]);
-
-  useEffect(
-    () => () => {
-      beamData.lineGeo.dispose();
-      beamData.flowGeo.dispose();
-    },
-    [beamData]
+        return out;
+      }}
+    />
   );
+}
 
-  const flowMat = useRef<THREE.ShaderMaterial>(null);
-  const flowUniforms = useMemo(() => ({ uTime: { value: 0 }, uPixelRatio: { value: 1 } }), []);
-  useFrame((state, dt) => {
-    if (flowMat.current) {
-      flowMat.current.uniforms.uTime.value += dt;
-      flowMat.current.uniforms.uPixelRatio.value = Math.min(state.gl.getPixelRatio(), 2);
+/** Drives planet glow from real document state, and streams for docs being indexed. */
+function ArchiveDriver({
+  nodes,
+  hoveredId,
+  energyRef,
+  pending,
+}: {
+  nodes: DocNode[];
+  hoveredId: string | null;
+  energyRef: React.MutableRefObject<number>;
+  pending: React.MutableRefObject<TrailSpec[]>;
+}) {
+  const acc = useRef(0.4);
+  const cursor = useRef(0);
+  const hoverRef = useRef<string | null>(hoveredId);
+  const lastHover = useRef<string | null>(hoveredId);
+  hoverRef.current = hoveredId;
+
+  useFrame((_, dt) => {
+    const dtc = Math.min(0.05, Math.max(0.001, dt));
+    let processing = 0;
+    for (const n of nodes) if (n.status === 'processing') processing++;
+    const hovered = nodes.find((n) => n.doc.id === hoverRef.current) ?? null;
+    const goal = hovered ? 0.85 : processing > 0 ? 0.5 : 0.12;
+    energyRef.current = THREE.MathUtils.lerp(energyRef.current, goal, Math.min(1, dtc * 3));
+
+    const spawn = (n: DocNode, color: string, speed: number) => {
+      if (pending.current.length > 14) return;
+      const [x, y, z] = n.pos;
+      const l = Math.hypot(x, z) || 1;
+      const a: V3 = [(x / l) * 0.62, 0.12, (z / l) * 0.62];
+      const c: V3 = [(x / l) * (l * 0.62 + 0.55), y + 0.46, (z / l) * (l * 0.62 + 0.55)];
+      pending.current.push({ a, c, b: [x, y, z], color, speed, size: 1.05 });
+    };
+
+    // A real hovered document gets one arrival stream.
+    if (hoverRef.current && hoverRef.current !== lastHover.current) {
+      lastHover.current = hoverRef.current;
+      if (hovered) spawn(hovered, hovered.color, 0.72);
+    } else if (!hoverRef.current) {
+      lastHover.current = null;
+    }
+
+    // Documents being indexed stream real processing pulses from the archive.
+    if (processing > 0) {
+      acc.current += dtc;
+      if (acc.current >= 0.32) {
+        acc.current = 0;
+        for (let k = 0; k < nodes.length; k++) {
+          const idx = (cursor.current + k) % nodes.length;
+          if (nodes[idx].status === 'processing') {
+            cursor.current = (idx + 1) % nodes.length;
+            spawn(nodes[idx], nodes[idx].color, 0.62);
+            break;
+          }
+        }
+      }
     }
   });
 
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Scene
+// ---------------------------------------------------------------------------
+
+function compactName(name: string) {
+  const clean = name.trim();
+  return clean.length > 20 ? `${clean.slice(0, 19)}…` : clean;
+}
+
+function SceneContent({ docs, hoveredId, onHover, onOpen, reducedMotion, bridge }: Props & { bridge: React.MutableRefObject<LabelBridge> }) {
+  const profile = useCosmosProfile();
+  const high = profile.high;
+  const { nodes } = useMemo(() => buildDocNodes(docs), [docs]);
+  const hovered = hoveredId ?? null;
+
+  const planet = useMemo(() => buildPlanet(high ? 46000 : 16000, 0.92, 557), [high]);
+  const ring = useMemo(() => buildRing(high ? 13000 : 5000, 1.38, 2.26, 883), [high]);
+  const energyRef = useRef(0.12);
+  const spinRef = useRef(0.032);
+  const ringRef = useRef<THREE.Group>(null);
+  const pending = useTrailQueue();
+  const glowRef = useRef<Record<string, number> | null>({});
+
+  const stars: CosmosStar[] = useMemo(
+    () =>
+      nodes.map((n) => ({
+        key: n.doc.id,
+        pos: n.pos,
+        color: n.color,
+        glow: n.status === 'processing' ? 0.72 : n.status === 'failed' ? 0.6 : 0.36,
+        size: 1,
+      })),
+    [nodes]
+  );
+
+  // Extra brightness on the hovered star (all other real status glow comes from data).
+  glowRef.current = {};
+  for (const n of nodes) {
+    if (n.doc.id === hovered) glowRef.current[n.doc.id] = 1.5;
+    else if (n.status === 'processing') glowRef.current[n.doc.id] = 0.3;
+    else if (n.status === 'failed') glowRef.current[n.doc.id] = 0.2;
+  }
+
+  useFrame((_, dt) => {
+    if (ringRef.current) ringRef.current.rotation.y += Math.min(0.05, dt) * 0.024;
+  });
+
+  const hoveredNode = nodes.find((n) => n.doc.id === hovered) ?? null;
+  const items: CosmosLabelItem[] = hoveredNode
+    ? [
+        {
+          key: hoveredNode.doc.id,
+          accent: hoveredNode.color,
+          title: compactName(hoveredNode.doc.name),
+          sub: `${hoveredNode.folder} · ${hoveredNode.status}`.slice(0, 28),
+          selected: true,
+          onSelect: () => onOpen(hoveredNode.doc.id),
+        },
+      ]
+    : [];
+
   return (
     <>
-      <fogExp2 attach="fog" args={['#03070c', 0.022]} />
-      <HoloStudio primary="#4fdcc8" secondary="#7f9dff" warm="#ffc78f" />
-      <HoloPointerLight color="#c4fff6" accent="#93a4ff" intensity={11} />
-      <HoloLightShaft position={[0.2, 2.2, -1.8]} color="#4ddcc8" opacity={0.028} height={6.6} bottomRadius={2.9} />
-      <HoloLightShaft position={[-1.8, 1.7, -2.1]} rotation={[0.16, 0.3, 0.16]} color="#7f9dff" opacity={0.017} height={6} bottomRadius={1.8} />
-      <HoloParallax strength={0.04} disabled={reducedMotion}>
-      <ArchiveCore />
-
-      {/* orbital guides for the archive layers */}
-      <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
-        <torusGeometry args={[2.2, 0.004, 6, 200]} />
-        <meshBasicMaterial color="#64e0cf" transparent opacity={0.3} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      <mesh rotation={[Math.PI / 2 + 0.06, 0, 0.3]} position={[0, 0.08, 0]}>
-        <torusGeometry args={[2.85, 0.003, 6, 200]} />
-        <meshBasicMaterial color="#7f9dff" transparent opacity={0.2} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-
-      {/* folder sector arcs around the archive core — one per real folder */}
-      {folderArcs.length > 0 ? (
-        <group position={[0, -0.74, 0]}>
-          {folderArcs.map((a) => (
-            <group key={a.folder} rotation={[0, -a.start, 0]}>
-              <mesh rotation={[Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[1.72, 0.008, 6, 40, a.span]} />
-                <meshBasicMaterial color={a.color} transparent opacity={0.62} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-              </mesh>
-              <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
-                <torusGeometry args={[1.8, 0.003, 5, 28, a.span * 0.56]} />
-                <meshBasicMaterial color={a.color} transparent opacity={0.28} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      ) : null}
-
-      {nodes.length > 0 ? (
-        <>
-          <lineSegments geometry={beamData.lineGeo} frustumCulled={false}>
-            <lineBasicMaterial vertexColors transparent opacity={0.2} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
-          </lineSegments>
-          <points geometry={beamData.flowGeo} frustumCulled={false}>
-            <shaderMaterial
-              ref={flowMat}
-              uniforms={flowUniforms}
-              transparent
-              depthWrite={false}
-              blending={THREE.AdditiveBlending}
-              vertexShader={/* glsl */ `
-                uniform float uTime;
-                uniform float uPixelRatio;
-                attribute vec3 aCtrl;
-                attribute vec3 aEnd;
-                attribute float aPhase;
-                attribute vec3 aColor;
-                varying vec3 vColor;
-                varying float vLife;
-                void main() {
-                  float t = fract(uTime * 0.16 + aPhase);
-                  float u = 1.0 - t;
-                  vec3 p = u * u * position + 2.0 * u * t * aCtrl + t * t * aEnd;
-                  vec4 mv = modelViewMatrix * vec4(p, 1.0);
-                  gl_Position = projectionMatrix * mv;
-                  vLife = sin(t * 3.14159);
-                  vColor = aColor;
-                  gl_PointSize = (8.0 + vLife * 6.0) * uPixelRatio / max(0.6, -mv.z) * 1.6;
-                }
-              `}
-              fragmentShader={/* glsl */ `
-                varying vec3 vColor;
-                varying float vLife;
-                void main() {
-                  float d = length(gl_PointCoord - 0.5);
-                  if (d > 0.5) discard;
-                  float core = 1.0 - smoothstep(0.0, 0.5, d);
-                  gl_FragColor = vec4(mix(vColor, vec3(1.0), core * 0.65) * 1.1, core * vLife);
-                }
-              `}
-            />
-          </points>
-        </>
-      ) : null}
-
-      {nodes.map((node) => (
-        <DocTablet key={node.doc.id} node={node} hovered={hovered === node.doc.id} onHover={onHover} onOpen={onOpen} />
-      ))}
-      </HoloParallax>
-
-      <HoloFloor y={-1.18} size={44} glow="#3fd6c2" />
-      <HoloDais y={-1.12} radius={3.5} color="#58dccb" ticks={84} />
-      <HoloParticles count={profile.low ? 150 : 240} radius={4.1} height={3.1} size={0.028} colorA="#8ff2e0" colorB="#a8a4ff" speed={0.16} seed={911} opacity={0.52} />
-      <OrbitControls
-        enablePan={false}
-        enableDamping
-        dampingFactor={0.065}
-        rotateSpeed={0.52}
-        zoomSpeed={0.5}
-        minDistance={4.3}
-        maxDistance={7.8}
-        minPolarAngle={Math.PI * 0.24}
-        maxPolarAngle={Math.PI * 0.62}
-        target={[0, 0.04, 0]}
+      <color attach="background" args={['#01030a']} />
+      <CosmosAtmosphere tint={[0.008, 0.04, 0.12]} />
+      <CosmosOrbit
+        minDistance={3.0}
+        maxDistance={9.5}
+        minPolarAngle={Math.PI * 0.16}
+        maxPolarAngle={Math.PI * 0.8}
         autoRotate={!reducedMotion && !hovered}
-        autoRotateSpeed={0.24}
+        autoRotateSpeed={0.2}
+        rotateSpeed={0.45}
+        target={[0, 0.02, 0]}
       />
-      {profile.low ? null : <HoloBloom intensity={0.56} />}
+      <ArchiveDriver nodes={nodes} hoveredId={hovered} energyRef={energyRef} pending={pending} />
+      <DocLabelProjection bridge={bridge} nodes={nodes} hoveredId={hovered} />
+
+      {/* The archive planet: banded gas giant of stardust */}
+      <group rotation={[TILT_X, 0, TILT_Z]}>
+        <CosmosPoints data={planet} sizeK={2.05} breath={0.003} near={5.6} far={10.4} energyRef={energyRef} spinRef={spinRef} />
+      </group>
+      <CosmosRim radius={0.92} scale={1.14} color="#5ea9ff" power={3.4} intensity={0.6} energyRef={energyRef} />
+
+      {/* Dust ring of indexed material */}
+      <group ref={ringRef}>
+        <CosmosPoints data={ring} sizeK={1.7} breath={0.002} near={6.0} far={11} energyRef={energyRef} />
+      </group>
+
+      {/* Real documents as star beacons with routes from the archive */}
+      <CosmosStars stars={stars} glowRef={glowRef} size={1.25} />
+      {nodes.map((n) => (
+        <DocBeacon key={n.doc.id} node={n} hovered={hovered === n.doc.id} onHover={onHover} onOpen={onOpen} />
+      ))}
+
+      <CosmosStreams pending={pending} maxStreams={20} trailParticles={14} depthTest={false} />
+      <CosmosDust count={high ? 180 : 75} radius={5.0} height={3.4} y={0} colorA="#1f5ae0" colorB="#a8dcff" size={1} seed={911} opacity={0.6} near={5.6} far={10.4} />
+      <CosmosBloom high={high} />
     </>
   );
 }
 
 export default function KnowledgeScene(props: Props) {
-  const profile = useMemo(() => sceneProfile(), []);
+  const profile = useCosmosProfile();
+  const bridge = useRef<LabelBridge>({ onFrame: null });
+  const { docs, hoveredId } = props;
+  const hoveredNode = useMemo(() => {
+    if (!hoveredId) return null;
+    const doc = docs.find((d) => d.id === hoveredId);
+    if (!doc) return null;
+    return doc;
+  }, [docs, hoveredId]);
+  const items: CosmosLabelItem[] = useMemo(() => {
+    if (!hoveredNode) return [];
+    const status = hoveredNode.status || 'ready';
+    const clean = hoveredNode.name.trim();
+    return [
+      {
+        key: hoveredNode.id,
+        accent: STATUS_COLOR[status] ?? '#9fb1c7',
+        title: clean.length > 20 ? `${clean.slice(0, 19)}…` : clean,
+        sub: `${hoveredNode.folder || 'General'} · ${status}`.slice(0, 28),
+        selected: true,
+        onSelect: () => props.onOpen(hoveredNode.id),
+      },
+    ];
+  }, [hoveredNode, props]);
   return (
-    <Canvas
-      dpr={profile.dpr}
-      camera={{ position: [0, 1.25, 5.9], fov: 38, near: 0.1, far: 60 }}
-      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}
-      style={{ touchAction: 'pan-y' }}
-      aria-label="Interactive 3D knowledge universe; drag to orbit and click a document to open it"
-      onPointerMissed={() => props.onHover(null)}
-    >
-      <SceneContent {...props} />
-    </Canvas>
+    <div className="relative h-full w-full bg-[#01030a]">
+      <Canvas
+        camera={{ position: [1.8, 1.85, 6.0], fov: 32, near: 0.05, far: 80 }}
+        dpr={profile.dpr}
+        gl={{ antialias: false, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
+        style={{ touchAction: 'pan-y' }}
+        aria-label="Interactive 3D archive planet: a ringed particle world where each real document is a star. Drag to orbit, scroll to zoom, click a star to open the document."
+        onPointerMissed={() => props.onHover(null)}
+      >
+        <SceneContent {...props} bridge={bridge} />
+      </Canvas>
+      <CosmosLabels bridge={bridge} items={items} compact={false} top={26} bottom={34} side={96} />
+    </div>
   );
 }

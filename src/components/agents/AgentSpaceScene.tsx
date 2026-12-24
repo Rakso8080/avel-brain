@@ -1,22 +1,33 @@
 'use client';
 
 import { useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import {
-  HoloBloom,
-  HoloDais,
-  HoloFloor,
-  HoloLightShaft,
-  HoloParallax,
-  HoloParticles,
-  HoloPointerLight,
-  HoloStudio,
-  sceneProfile,
-} from '@/components/three/Holo';
-import { AvelCore } from '@/components/three/AvelCore';
 import { CORE_MODES, type CoreMode } from '@/components/three/coreState';
+import {
+  buildCosmosPoints,
+  CosmosAtmosphere,
+  CosmosBloom,
+  CosmosDust,
+  CosmosLabels,
+  CosmosOrbit,
+  CosmosPoints,
+  CosmosRim,
+  CosmosStreams,
+  fbm3,
+  hashString,
+  LabelProjector,
+  mulberry32,
+  projectLabelPoint,
+  useCosmosProfile,
+  useTrailQueue,
+  type CosmosLabelItem,
+  type CosmosPointsData,
+  type LabelBridge,
+  type LabelPoint,
+  type TrailSpec,
+  type V3,
+} from '@/components/cosmos/cosmosKit';
 
 export type AgentEffectiveStatus = 'running' | 'waiting_approval' | 'error' | 'idle' | 'disabled';
 
@@ -50,398 +61,438 @@ const STATUS_COLOR: Record<AgentEffectiveStatus, string> = {
   disabled: '#38475c',
 };
 
-function AgentNode({
+const STATUS_LABEL: Record<AgentEffectiveStatus, string> = {
+  running: 'Working',
+  waiting_approval: 'Awaiting approval',
+  error: 'Error',
+  idle: 'Idle',
+  disabled: 'Disabled',
+};
+
+const PLANET_RADIUS = 1.0;
+const ORBIT_TILT_X = 0.1;
+const ORBIT_TILT_Z = 0.26;
+const CX = Math.cos(ORBIT_TILT_X);
+const SX = Math.sin(ORBIT_TILT_X);
+const CZ = Math.cos(ORBIT_TILT_Z);
+const SZ = Math.sin(ORBIT_TILT_Z);
+
+/** Applies the shared planetary tilt so rings, orbits and streams share one plane. */
+function tilt(x: number, y: number, z: number): V3 {
+  const y1 = y * CX - z * SX;
+  const z1 = y * SX + z * CX;
+  const x2 = x * CZ - y1 * SZ;
+  const y2 = x * SZ + y1 * CZ;
+  return [x2, y2, z1];
+}
+
+function orbitRadius(index: number) {
+  return 1.95 + (index % 2) * 0.44;
+}
+
+function orbitInclination(index: number) {
+  return ((index % 3) - 1) * 0.24;
+}
+
+function orbitPoint(theta: number, r: number, inc: number): V3 {
+  const x = Math.cos(theta) * r;
+  const y = Math.sin(theta) * r * Math.sin(inc);
+  const z = Math.sin(theta) * r * Math.cos(inc);
+  return tilt(x, y, z);
+}
+
+// ---------------------------------------------------------------------------
+// Procedural particle bodies
+// ---------------------------------------------------------------------------
+
+/** A planet of stardust: ridged fbm terrain, icy crests, cobalt seas. */
+function buildPlanet(count: number, radius: number, seed: number): CosmosPointsData {
+  const rand = mulberry32(seed);
+  const pts: Parameters<typeof buildCosmosPoints>[0] = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const y = 1 - ((i + 0.5) / count) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = golden * i;
+    const x = Math.cos(theta) * rad;
+    const z = Math.sin(theta) * rad;
+    const warp = fbm3(x * 1.4 + seed, y * 1.4, z * 1.4, 3);
+    const cont = fbm3(x * 2.4 + warp * 1.6 + 3.1, y * 2.4, z * 2.4 + warp * 1.6, 4);
+    const ridge = 1 - Math.abs(cont * 2 - 1);
+    const h = Math.max(0, Math.min(1, cont * 0.55 + ridge * 0.45));
+    const crest = Math.pow(h, 1.45);
+    const rr = radius * (1 + (h - 0.5) * 0.055);
+    pts.push({
+      p: [x * rr, y * rr, z * rr],
+      n: [x, y, z],
+      shade: Math.min(1, 0.05 + crest * 0.98),
+      seed: rand(),
+    });
+  }
+  return buildCosmosPoints(pts);
+}
+
+/** Equatorial dust ring with gaps and banding. */
+function buildRing(count: number, rMin: number, rMax: number, seed: number): CosmosPointsData {
+  const rand = mulberry32(seed);
+  const pts: Parameters<typeof buildCosmosPoints>[0] = [];
+  for (let i = 0; i < count; i++) {
+    const u = Math.sqrt(rand());
+    const r = rMin + u * (rMax - rMin);
+    const a = rand() * Math.PI * 2;
+    const band = fbm3(u * 13 + 1.7, 0.4, 0.2, 2);
+    const gap = fbm3(u * 26 + 5.1, 0.7, 0.9, 2);
+    const shade = Math.max(0.03, Math.min(0.92, (band - 0.3) * 1.7 + (gap - 0.5) * 0.5 + 0.32));
+    const thick = (rand() - 0.5) * (0.012 + 0.022 * (1 - u));
+    const [tx, ty, tz] = tilt(Math.cos(a) * r, thick, Math.sin(a) * r);
+    pts.push({ p: [tx, ty, tz], n: [0, 1, 0], shade, seed: rand(), size: 0.92 });
+  }
+  return buildCosmosPoints(pts);
+}
+
+/** Small moon of stardust tinted with the agent's avatar colour. */
+function buildMoon(count: number, radius: number, seed: number, tint: THREE.Color): CosmosPointsData {
+  const rand = mulberry32(seed);
+  const pts: Parameters<typeof buildCosmosPoints>[0] = [];
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const y = 1 - ((i + 0.5) / count) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = golden * i + seed * 0.001;
+    const x = Math.cos(theta) * rad;
+    const z = Math.sin(theta) * rad;
+    const n = fbm3(x * 1.8 + seed, y * 1.8, z * 1.8, 3);
+    const ridge = 1 - Math.abs(n * 2 - 1);
+    const h = Math.max(0, Math.min(1, n * 0.55 + ridge * 0.45));
+    const rr = radius * (1 + (h - 0.5) * 0.12);
+    pts.push({
+      p: [x * rr, y * rr, z * rr],
+      n: [x, y, z],
+      shade: Math.min(1, 0.12 + Math.pow(h, 1.4) * 0.9),
+      seed: rand(),
+      tint: [tint.r, tint.g, tint.b],
+      tintAmt: 0.5,
+    });
+  }
+  return buildCosmosPoints(pts);
+}
+
+// ---------------------------------------------------------------------------
+// One orbiting agent moon + its orbit line
+// ---------------------------------------------------------------------------
+
+function OrbitLine({ radius, inc, opacity }: { radius: number; inc: number; opacity: number }) {
+  const geometry = useMemo(() => {
+    const segs = 128;
+    const arr = new Float32Array((segs + 1) * 3);
+    for (let i = 0; i <= segs; i++) {
+      const p = orbitPoint((i / segs) * Math.PI * 2, radius, inc);
+      arr[i * 3] = p[0];
+      arr[i * 3 + 1] = p[1];
+      arr[i * 3 + 2] = p[2];
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    return g;
+  }, [radius, inc]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <line>
+      <primitive object={geometry} attach="geometry" />
+      <lineBasicMaterial color="#7fb8ff" transparent opacity={opacity} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+    </line>
+  );
+}
+
+function AgentMoon({
   agent,
-  position,
+  index,
   selected,
   halted,
+  pending,
+  moonPositions,
   onSelect,
-  index,
+  high,
 }: {
   agent: SpaceAgent;
-  position: [number, number, number];
+  index: number;
   selected: boolean;
   halted: boolean;
+  pending: React.MutableRefObject<TrailSpec[]>;
+  moonPositions: React.MutableRefObject<THREE.Vector3[]>;
   onSelect: (id: string | null) => void;
-  index: number;
+  high: boolean;
 }) {
   const group = useRef<THREE.Group>(null);
-  const bodyRef = useRef<THREE.Group>(null);
-  const ring = useRef<THREE.Mesh>(null);
-  const ringOuter = useRef<THREE.Mesh>(null);
-  const orbitRef = useRef<THREE.InstancedMesh>(null);
-  const color = useMemo(() => new THREE.Color(agent.avatar || '#63a6ff'), [agent.avatar]);
-  const statusColor = STATUS_COLOR[agent.effective_status];
-  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const energyRef = useRef(0);
   const status = halted ? 'idle' : agent.effective_status;
-  const shards = useMemo(
-    () => Array.from({ length: 4 }, (_, i) => ({ a: (i / 4) * Math.PI * 2, r: 0.31 + (i % 2) * 0.06, y: (i - 1.5) * 0.07, s: 0.024 + (i % 2) * 0.012 })),
-    []
-  );
+  const statusColor = STATUS_COLOR[status];
+  const radius = 0.19 + (index % 3) * 0.018;
+  const orbitR = orbitRadius(index);
+  const inc = orbitInclination(index);
+  const omegaBase = 0.055;
+  const theta = useRef(index * 2.399963 + 0.6);
+  const acc = useRef(0.35 + (index % 5) * 0.17);
 
-  useFrame((state, dt) => {
-    const t = state.clock.elapsedTime;
-    const g = group.current;
-    if (g) g.position.y = position[1] + Math.sin(t * 0.85 + index * 1.6) * 0.045;
-    if (bodyRef.current) {
-      const targetScale = selected ? 1.28 : status === 'disabled' ? 0.82 : 1;
-      const s = THREE.MathUtils.lerp(bodyRef.current.scale.x, targetScale, Math.min(1, dt * 7));
-      bodyRef.current.scale.setScalar(s);
-      bodyRef.current.rotation.y += dt * (status === 'running' ? 0.55 : 0.14);
+  const data = useMemo(() => {
+    const tint = new THREE.Color(agent.avatar || '#63a6ff');
+    return buildMoon(high ? 420 : 150, radius, 101 + (hashString(agent.id) % 997), tint);
+  }, [agent.id, agent.avatar, high, radius]);
+
+  useFrame((_, dt) => {
+    const dtc = Math.min(0.05, Math.max(0.001, dt));
+    const omega = status === 'running' ? 0.19 : status === 'waiting_approval' ? 0.05 : status === 'error' ? 0.03 : omegaBase;
+    theta.current += dtc * omega;
+    const p = orbitPoint(theta.current, orbitR, inc);
+    if (group.current) {
+      group.current.position.set(p[0], p[1], p[2]);
+      const targetScale = selected ? 1.22 : status === 'disabled' ? 0.72 : 1;
+      const s = THREE.MathUtils.lerp(group.current.scale.x, targetScale, Math.min(1, dtc * 7));
+      group.current.scale.setScalar(s);
     }
-    if (ring.current) {
-      ring.current.rotation.z += dt * (status === 'running' ? 1.5 : status === 'waiting_approval' ? 0.85 : 0.12);
-      const mat = ring.current.material as THREE.MeshBasicMaterial;
-      if (status === 'waiting_approval') mat.opacity = 0.42 + 0.44 * Math.abs(Math.sin(t * 2.8 + index));
-      else if (status === 'error') mat.opacity = 0.5 + 0.35 * Math.abs(Math.sin(t * 5.5 + index));
-      else mat.opacity = halted ? 0.3 : status === 'running' ? 0.95 : 0.38;
-    }
-    if (ringOuter.current) ringOuter.current.rotation.z -= dt * (status === 'running' ? 0.6 : 0.08);
-    const orbitMesh = orbitRef.current;
-    if (orbitMesh) {
-      for (let k = 0; k < shards.length; k++) {
-        const sh = shards[k];
-        const a = sh.a + t * (status === 'running' ? 0.9 : 0.18) + index;
-        dummy.position.set(Math.cos(a) * sh.r, sh.y + Math.sin(t * 1.2 + k) * 0.03, Math.sin(a) * sh.r);
-        dummy.rotation.set(t * 0.6, a, 0);
-        dummy.scale.setScalar(status === 'disabled' ? 0 : sh.s);
-        dummy.updateMatrix();
-        orbitMesh.setMatrixAt(k, dummy.matrix);
+    const pos = moonPositions.current[index];
+    if (pos) pos.set(p[0], p[1], p[2]);
+    else moonPositions.current[index] = new THREE.Vector3(p[0], p[1], p[2]);
+
+    const energyGoal =
+      status === 'running' ? 1.05 : status === 'waiting_approval' ? 0.62 : status === 'error' ? 0.9 : status === 'disabled' ? 0.02 : 0.12;
+    const goal = energyGoal + (selected ? 0.55 : 0);
+    energyRef.current = THREE.MathUtils.lerp(energyRef.current, goal, Math.min(1, dtc * 4));
+
+    // Real work sends particle streams from the planet to the working moon.
+    if (status === 'running' || status === 'waiting_approval' || status === 'error') {
+      acc.current += dtc;
+      const period = status === 'running' ? 0.5 : status === 'waiting_approval' ? 1.05 : 1.35;
+      if (acc.current >= period && pending.current.length < 16) {
+        acc.current = 0;
+        const dir = normalize(p);
+        const a: V3 = [dir[0] * PLANET_RADIUS * 1.03, dir[1] * PLANET_RADIUS * 1.03, dir[2] * PLANET_RADIUS * 1.03];
+        const side = normalize([-dir[2], 0.9, dir[0]]);
+        const c: V3 = [dir[0] * orbitR * 0.55 + side[0] * 0.42, dir[1] * orbitR * 0.55 + side[1] * 0.42, dir[2] * orbitR * 0.55 + side[2] * 0.42];
+        pending.current.push({
+          a,
+          c,
+          b: [p[0], p[1], p[2]],
+          color: status === 'running' ? '#7fd0ff' : status === 'waiting_approval' ? '#ffc266' : '#ff6b7a',
+          speed: status === 'running' ? 0.8 : 0.52,
+          size: 1.05,
+        });
       }
-      orbitMesh.instanceMatrix.needsUpdate = true;
     }
   });
 
-  return (
-    <group ref={group} position={position}>
-      {/* generous invisible hit volume */}
-      <mesh
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelect(selected ? null : agent.id);
-        }}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          document.body.style.cursor = 'pointer';
-        }}
-        onPointerOut={() => {
-          document.body.style.cursor = 'auto';
-        }}
-      >
-        <sphereGeometry args={[0.48, 14, 14]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
+  const orbitOpacity = halted ? 0.06 : selected ? 0.5 : status === 'running' ? 0.3 : status === 'waiting_approval' ? 0.22 : 0.13;
 
-      <group ref={bodyRef}>
-        {/* glass crystal body */}
-        <mesh>
-          <icosahedronGeometry args={[0.2, 1]} />
-          <meshPhysicalMaterial
-            color={color}
-            emissive={color}
-            emissiveIntensity={status === 'disabled' ? 0.25 : status === 'running' ? 2.0 : status === 'error' ? 1.7 : 0.85}
-            roughness={0.12}
-            metalness={0.32}
-            clearcoat={1}
-            clearcoatRoughness={0.06}
-            iridescence={0.75}
-            envMapIntensity={1.6}
-            transparent
-            opacity={status === 'disabled' ? 0.55 : 0.96}
-          />
-        </mesh>
-        {/* polished metal cage */}
-        <mesh scale={1.38}>
-          <icosahedronGeometry args={[0.2, 1]} />
-          <meshStandardMaterial color="#b7c8df" wireframe transparent opacity={status === 'disabled' ? 0.1 : 0.32} metalness={0.9} roughness={0.2} />
-        </mesh>
+  return (
+    <>
+      <OrbitLine radius={orbitR} inc={inc} opacity={orbitOpacity} />
+      <group ref={group}>
+        <CosmosPoints data={data} sizeK={2.35} breath={0.006} near={5.6} far={10.5} energyRef={energyRef} />
         {/* status beacon */}
-        <mesh position={[0, 0.14, 0.14]}>
-          <sphereGeometry args={[0.036, 12, 12]} />
+        <mesh>
+          <sphereGeometry args={[0.034, 12, 12]} />
           <meshBasicMaterial color={statusColor} toneMapped={false} />
         </mesh>
-        <pointLight color={statusColor} intensity={status === 'running' ? 1.6 : 0.2} distance={1.3} decay={2} />
+        {/* invisible picking volume */}
+        <mesh
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(selected ? null : agent.id);
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <sphereGeometry args={[0.34, 12, 10]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+        </mesh>
       </group>
-
-      <instancedMesh ref={orbitRef} args={[undefined, undefined, shards.length]} frustumCulled={false}>
-        <octahedronGeometry args={[1, 0]} />
-        <meshPhysicalMaterial color={color} emissive={color} emissiveIntensity={1.1} roughness={0.2} metalness={0.4} />
-      </instancedMesh>
-
-      {/* status dais rings */}
-      <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.5, 0]}>
-        <torusGeometry args={[0.4, 0.011, 8, 72, Math.PI * 1.45]} />
-        <meshBasicMaterial color={statusColor} transparent opacity={0.55} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </mesh>
-      <mesh ref={ringOuter} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.5, 0]}>
-        <torusGeometry args={[0.48, 0.004, 6, 72]} />
-        <meshBasicMaterial color={statusColor} transparent opacity={status === 'disabled' ? 0.1 : 0.25} toneMapped={false} />
-      </mesh>
-      {selected ? (
-        <>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.5, 0]}>
-            <torusGeometry args={[0.57, 0.007, 8, 72]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.55} toneMapped={false} />
-          </mesh>
-          <mesh position={[0, 0.48, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.12, 0.004, 6, 36]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.7} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-          </mesh>
-        </>
-      ) : null}
-    </group>
+    </>
   );
 }
 
-/** Curved real connections from core to each agent + flowing work particles for running agents. */
-function ConnectionArcs({
-  positions,
+function normalize(v: V3): V3 {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+
+/**
+ * Keeps the planet glow in step with the real agent state (running, waiting,
+ * error, halt) so the scene only energises for real work.
+ */
+function ActivityDriver({
+  agents,
   halted,
-  flowKey,
+  energyRef,
+  errorRef,
 }: {
-  positions: [number, number, number][];
+  agents: SpaceAgent[];
   halted: boolean;
-  flowKey: string;
+  energyRef: React.MutableRefObject<number>;
+  errorRef: React.MutableRefObject<number>;
 }) {
-  const curves = useMemo(
-    () =>
-      positions.map((p, i) => {
-        const a = new THREE.Vector3(0, 0.22, 0);
-        const b = new THREE.Vector3(...p);
-        const c = a.clone().lerp(b, 0.48);
-        c.y += 0.28 + (i % 2) * 0.12;
-        return { a, c, b };
-      }),
-    [positions]
+  const counts = useRef({ running: 0, waiting: 0, error: 0 });
+  counts.current = {
+    running: agents.filter((a) => a.effective_status === 'running').length,
+    waiting: agents.filter((a) => a.effective_status === 'waiting_approval').length,
+    error: agents.filter((a) => a.effective_status === 'error').length,
+  };
+  useFrame((_, dt) => {
+    const dtc = Math.min(0.05, Math.max(0.001, dt));
+    const c = counts.current;
+    const goal = halted ? 0 : Math.min(1.35, 0.12 + c.running * 0.34 + c.waiting * 0.2 + c.error * 0.12);
+    energyRef.current = THREE.MathUtils.lerp(energyRef.current, goal, Math.min(1, dtc * 2.4));
+    const errGoal = halted ? 0.7 : c.error > 0 ? 0.55 : 0;
+    errorRef.current = THREE.MathUtils.lerp(errorRef.current, errGoal, Math.min(1, dtc * 3));
+  });
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Scene
+// ---------------------------------------------------------------------------
+
+function shortName(name: string) {
+  const clean = name.trim();
+  return clean.length > 17 ? `${clean.slice(0, 16)}…` : clean;
+}
+
+function MoonLabelProjection({
+  bridge,
+  agents,
+  moonPositions,
+}: {
+  bridge: React.MutableRefObject<LabelBridge>;
+  agents: SpaceAgent[];
+  moonPositions: React.MutableRefObject<THREE.Vector3[]>;
+}) {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const tmp = useMemo(() => new THREE.Vector3(), []);
+  return (
+    <LabelProjector
+      bridge={bridge}
+      getPoints={() => {
+        const out: LabelPoint[] = [];
+        for (let i = 0; i < agents.length; i++) {
+          const pos = moonPositions.current[i];
+          if (!pos) continue;
+          const l = Math.hypot(pos.x, pos.y, pos.z) || 1;
+          const dx = pos.x / l;
+          const dy = pos.y / l;
+          const dz = pos.z / l;
+          out.push(
+            projectLabelPoint(camera, size, tmp, agents[i].id, [pos.x, pos.y, pos.z], [pos.x + dx * 0.42, pos.y + dy * 0.42, pos.z + dz * 0.42])
+          );
+        }
+        return out;
+      }}
+    />
   );
+}
 
-  const beamGeo = useMemo(() => {
-    const segs = 22;
-    const pts: number[] = [];
-    for (const cv of curves) {
-      let prev: THREE.Vector3 | null = null;
-      for (let i = 0; i <= segs; i++) {
-        const t = i / segs;
-        const u = 1 - t;
-        const p = new THREE.Vector3().addScaledVector(cv.a, u * u).addScaledVector(cv.c, 2 * u * t).addScaledVector(cv.b, t * t);
-        if (prev) pts.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
-        prev = p;
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    return g;
-  }, [curves]);
-  useEffect(() => () => beamGeo.dispose(), [beamGeo]);
+function SceneContent({ agents, selectedId, onSelect, halted, mode, bridge }: Props & { bridge: React.MutableRefObject<LabelBridge> }) {
+  const profile = useCosmosProfile();
+  const high = profile.high;
+  const energyRef = useRef(0.15);
+  const errorRef = useRef(0);
+  const pending = useTrailQueue();
+  const moonPositions = useRef<THREE.Vector3[]>([]);
+  const spinRef = useRef(0.045);
+  const ringRef = useRef<THREE.Group>(null);
 
-  const perAgent = 6;
-  const flowGeo = useMemo(() => {
-    const entries = flowKey ? flowKey.split('|') : [];
-    const n = Math.max(1, entries.length) * perAgent;
-    const starts = new Float32Array(n * 3);
-    const ctrls = new Float32Array(n * 3);
-    const ends = new Float32Array(n * 3);
-    const phase = new Float32Array(n);
-    const active = new Float32Array(n);
-    const color = new Float32Array(n * 3);
-    const tmp = new THREE.Color();
-    for (let i = 0; i < entries.length; i++) {
-      const cv = curves[i];
-      if (!cv) continue;
-      const st = halted ? 'idle' : entries[i].slice(entries[i].indexOf(':') + 1);
-      tmp.set(st === 'running' ? '#7fd0ff' : st === 'waiting_approval' ? '#ffc266' : st === 'error' ? '#ff6274' : '#576c88');
-      for (let k = 0; k < perAgent; k++) {
-        const idx = i * perAgent + k;
-        starts.set([cv.a.x, cv.a.y, cv.a.z], idx * 3);
-        ctrls.set([cv.c.x, cv.c.y, cv.c.z], idx * 3);
-        ends.set([cv.b.x, cv.b.y, cv.b.z], idx * 3);
-        phase[idx] = k / perAgent + i * 0.17;
-        active[idx] = st === 'running' ? 1 : st === 'waiting_approval' ? 0.45 : 0;
-        color.set([tmp.r, tmp.g, tmp.b], idx * 3);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(starts, 3));
-    g.setAttribute('aCtrl', new THREE.BufferAttribute(ctrls, 3));
-    g.setAttribute('aEnd', new THREE.BufferAttribute(ends, 3));
-    g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
-    g.setAttribute('aActive', new THREE.BufferAttribute(active, 1));
-    g.setAttribute('aColor', new THREE.BufferAttribute(color, 3));
-    return g;
-  }, [flowKey, curves, halted]);
-  useEffect(() => () => flowGeo.dispose(), [flowGeo]);
+  const planet = useMemo(() => buildPlanet(high ? 52000 : 18000, PLANET_RADIUS, 771), [high]);
+  const ring = useMemo(() => buildRing(high ? 9500 : 3600, 1.42, 2.32, 419), [high]);
+  const meta = CORE_MODES[mode];
 
-  const flowMat = useRef<THREE.ShaderMaterial>(null);
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uPixelRatio: { value: 1 } }), []);
-  useFrame((state, dt) => {
-    if (flowMat.current) {
-      flowMat.current.uniforms.uTime.value += dt;
-      flowMat.current.uniforms.uPixelRatio.value = Math.min(state.gl.getPixelRatio(), 2);
-    }
+  useFrame((_, dt) => {
+    if (ringRef.current) ringRef.current.rotation.y += Math.min(0.05, dt) * 0.03;
   });
 
   return (
     <>
-      <lineSegments geometry={beamGeo} frustumCulled={false}>
-        <lineBasicMaterial color="#7db8ff" transparent opacity={0.16} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-      </lineSegments>
-      <points geometry={flowGeo} frustumCulled={false}>
-        <shaderMaterial
-          ref={flowMat}
-          uniforms={uniforms}
-          transparent
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-          vertexShader={/* glsl */ `
-            uniform float uTime;
-            uniform float uPixelRatio;
-            attribute vec3 aCtrl;
-            attribute vec3 aEnd;
-            attribute float aPhase;
-            attribute float aActive;
-            attribute vec3 aColor;
-            varying vec3 vColor;
-            varying float vLife;
-            varying float vActive;
-            void main() {
-              float t = fract(uTime * 0.42 + aPhase);
-              float u = 1.0 - t;
-              vec3 p = u * u * position + 2.0 * u * t * aCtrl + t * t * aEnd;
-              vec4 mv = modelViewMatrix * vec4(p, 1.0);
-              gl_Position = projectionMatrix * mv;
-              vLife = sin(t * 3.14159);
-              vColor = aColor;
-              vActive = aActive;
-              gl_PointSize = (aActive > 0.2 ? 14.0 : 6.0) * uPixelRatio * (0.6 + vLife) / max(0.5, -mv.z) * 1.5;
-            }
-          `}
-          fragmentShader={/* glsl */ `
-            varying vec3 vColor;
-            varying float vLife;
-            varying float vActive;
-            void main() {
-              float d = length(gl_PointCoord - 0.5);
-              if (d > 0.5) discard;
-              float core = 1.0 - smoothstep(0.0, 0.5, d);
-              vec3 col = mix(vColor, vec3(1.0), core * 0.55);
-              gl_FragColor = vec4(col * 1.25, core * vLife * vActive * 1.1);
-            }
-          `}
-        />
-      </points>
-    </>
-  );
-}
-
-/** Vertical uplinks ground each pod on the deck; active pods carry a visible light column. */
-function UplinkBeams({ agents, positions, halted }: { agents: SpaceAgent[]; positions: [number, number, number][]; halted: boolean }) {
-  const floorY = -1.24;
-  return (
-    <group>
-      {agents.map((a, i) => {
-        const p = positions[i];
-        if (!p) return null;
-        const color = halted ? '#ff6274' : STATUS_COLOR[a.effective_status];
-        const active = !halted && a.effective_status === 'running';
-        const waiting = !halted && a.effective_status === 'waiting_approval';
-        const h = Math.max(0.25, p[1] - 0.44 - floorY);
-        return (
-          <group key={a.id} position={[p[0], floorY, p[2]]}>
-            <mesh position={[0, h / 2, 0]}>
-              <cylinderGeometry args={[0.022, 0.115, h, 10, 1, true]} />
-              <meshBasicMaterial
-                color={color}
-                transparent
-                opacity={halted ? 0.035 : active ? 0.14 : waiting ? 0.1 : 0.04}
-                blending={THREE.AdditiveBlending}
-                depthWrite={false}
-                side={THREE.DoubleSide}
-                toneMapped={false}
-              />
-            </mesh>
-            <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0.015, 0]}>
-              <torusGeometry args={[0.15, 0.005, 6, 28]} />
-              <meshBasicMaterial
-                color={color}
-                transparent
-                opacity={halted ? 0.1 : active ? 0.7 : waiting ? 0.5 : 0.16}
-                blending={THREE.AdditiveBlending}
-                depthWrite={false}
-                toneMapped={false}
-              />
-            </mesh>
-          </group>
-        );
-      })}
-    </group>
-  );
-}
-
-function SceneContent({ agents, selectedId, onSelect, halted, mode }: Props) {
-  // Poll refreshes create new objects; key geometry on stable ids/statuses so buffers are not rebuilt every poll.
-  const idKey = agents.map((a) => a.id).join('|');
-  const flowKey = agents.map((a) => `${a.id}:${a.effective_status}`).join('|');
-  const positions = useMemo<[number, number, number][]>(() => {
-    const ids = idKey ? idKey.split('|') : [];
-    const count = Math.max(1, ids.length);
-    return ids.map((_, i) => {
-      const angle = -Math.PI / 2 + (i / count) * Math.PI * 2;
-      const radius = 1.9 + (i % 2) * 0.46;
-      return [Math.cos(angle) * radius, i % 2 === 0 ? 0.28 : -0.06, Math.sin(angle) * radius];
-    });
-  }, [idKey]);
-  const profile = useMemo(() => sceneProfile(), []);
-  const meta = CORE_MODES[mode];
-
-  return (
-    <>
-      <fogExp2 attach="fog" args={['#03070c', 0.03]} />
-      <HoloStudio primary="#57a8ff" secondary="#9b82ff" warm="#ffbf82" />
-      <HoloPointerLight color="#c2e4ff" accent="#ffb884" intensity={10} />
-      <HoloLightShaft position={[0.2, 2.3, -1.9]} color={meta.color} opacity={0.028} height={6.8} bottomRadius={3.1} />
-      <HoloLightShaft position={[-1.8, 1.8, -2.2]} rotation={[0.16, 0.3, 0.16]} color={meta.accent} opacity={0.016} height={6} bottomRadius={1.9} />
-      <OrbitControls
-        enablePan={false}
-        enableDamping
-        dampingFactor={0.075}
-        target={[0, 0.02, 0]}
-        minDistance={3.8}
-        maxDistance={9.8}
-        minPolarAngle={Math.PI * 0.22}
-        maxPolarAngle={Math.PI * 0.6}
+      <color attach="background" args={['#01030a']} />
+      <CosmosAtmosphere />
+      <CosmosOrbit
+        minDistance={3.6}
+        maxDistance={10}
+        minPolarAngle={Math.PI * 0.16}
+        maxPolarAngle={Math.PI * 0.8}
         autoRotate={!selectedId}
-        autoRotateSpeed={0.25}
-        rotateSpeed={0.62}
+        autoRotateSpeed={0.2}
+        rotateSpeed={0.45}
+        target={[0, 0, 0]}
       />
-      <HoloParallax strength={0.038} disabled={profile.low || !!selectedId}>
-        <AvelCore mode={mode} low={profile.low} position={[0, 0.1, 0]} />
-        <UplinkBeams agents={agents} positions={positions} halted={halted} />
-        <ConnectionArcs positions={positions} halted={halted} flowKey={flowKey} />
-        {agents.map((a, i) => (
-          <AgentNode key={a.id} agent={a} position={positions[i]} selected={selectedId === a.id} halted={halted} onSelect={onSelect} index={i} />
-        ))}
-      </HoloParallax>
-      <HoloFloor y={-1.3} size={50} glow={meta.color} />
-      <HoloDais y={-1.24} radius={3.4} color={meta.color} ticks={84} />
-      <HoloParticles count={profile.low ? 150 : 240} radius={4.6} height={3.2} size={0.026} colorA={meta.color} colorB={meta.accent} speed={0.18} seed={301} opacity={0.5} />
-      {profile.low ? null : <HoloBloom intensity={0.56} />}
+      <ActivityDriver agents={agents} halted={halted} energyRef={energyRef} errorRef={errorRef} />
+      <MoonLabelProjection bridge={bridge} agents={agents} moonPositions={moonPositions} />
+
+      {/* The luminous planet: the business at the centre of the agent system */}
+      <group rotation={[ORBIT_TILT_X, 0, ORBIT_TILT_Z]}>
+        <CosmosPoints data={planet} sizeK={2.15} breath={0.0035} near={5.8} far={10.5} energyRef={energyRef} errorRef={errorRef} spinRef={spinRef} />
+      </group>
+      <CosmosRim radius={PLANET_RADIUS} scale={1.13} color={meta.color === '#ff6274' ? '#7fa8ff' : '#5fa8ff'} power={3.4} intensity={0.62} energyRef={energyRef} />
+
+      {/* Equatorial dust ring */}
+      <group ref={ringRef}>
+        <CosmosPoints data={ring} sizeK={1.7} breath={0.002} near={6.0} far={11} energyRef={energyRef} errorRef={errorRef} />
+      </group>
+
+      {/* One orbiting particle moon per real agent */}
+      {agents.map((a, i) => (
+        <AgentMoon
+          key={a.id}
+          agent={a}
+          index={i}
+          selected={selectedId === a.id}
+          halted={halted}
+          pending={pending}
+          moonPositions={moonPositions}
+          onSelect={onSelect}
+          high={high}
+        />
+      ))}
+
+      <CosmosStreams pending={pending} maxStreams={30} trailParticles={14} depthTest={false} />
+      <CosmosDust count={high ? 190 : 80} radius={5.2} height={3.6} y={0} colorA="#1f5ae0" colorB="#a8dcff" size={1} seed={301} opacity={0.62} near={5.6} far={10.5} />
+      <CosmosBloom high={high} />
     </>
   );
 }
 
-/** AI Activity Space — the real agent ecosystem around the central Business Brain. */
+/** AI Activity Space — the real agent ecosystem orbiting the central Business Brain planet. */
 export default function AgentSpaceScene(props: Props) {
-  const profile = useMemo(() => sceneProfile(), []);
+  const profile = useCosmosProfile();
+  const bridge = useRef<LabelBridge>({ onFrame: null });
+  const halted = props.halted;
+  const items: CosmosLabelItem[] = useMemo(
+    () =>
+      props.agents.map((a) => ({
+        key: a.id,
+        accent: halted ? '#879cb6' : STATUS_COLOR[a.effective_status],
+        title: shortName(a.name),
+        sub: halted ? 'Halted' : STATUS_LABEL[a.effective_status],
+        selected: props.selectedId === a.id,
+        onSelect: () => props.onSelect(props.selectedId === a.id ? null : a.id),
+      })),
+    [props.agents, props.selectedId, props.onSelect, halted]
+  );
   return (
-    <Canvas
-      dpr={profile.dpr}
-      camera={{ position: [0, 1.95, 6.15], fov: 38, near: 0.1, far: 60 }}
-      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
-      style={{ touchAction: 'none' }}
-      onPointerMissed={() => props.onSelect(null)}
-      aria-label="Interactive 3D agent command space"
-    >
-      <SceneContent {...props} />
-    </Canvas>
+    <div className="relative h-full w-full bg-[#01030a]">
+      <Canvas
+        camera={{ position: [3.0, 2.3, 5.4], fov: 34, near: 0.05, far: 80 }}
+        dpr={profile.dpr}
+        gl={{ antialias: false, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
+        style={{ touchAction: 'none' }}
+        onPointerMissed={() => props.onSelect(null)}
+        aria-label="Interactive 3D agent system: a particle planet orbited by a moon for each real agent. Drag to orbit, scroll to zoom, click a moon or label to inspect the agent."
+      >
+        <SceneContent {...props} bridge={bridge} />
+      </Canvas>
+      <CosmosLabels bridge={bridge} items={items} compact={false} top={62} bottom={36} side={86} />
+    </div>
   );
 }

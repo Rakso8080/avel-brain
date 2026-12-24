@@ -1,19 +1,33 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
-  HoloBloom,
-  HoloDais,
-  HoloFloor,
-  HoloParallax,
-  HoloParticles,
-  HoloPointerLight,
-  HoloStudio,
-  sceneProfile,
-} from '@/components/three/Holo';
+  buildCosmosPoints,
+  COSMOS_BG,
+  CosmosAtmosphere,
+  CosmosBloom,
+  CosmosDust,
+  CosmosLabels,
+  CosmosOrbit,
+  CosmosPoints,
+  CosmosStars,
+  CosmosStreams,
+  fbm3,
+  hashString,
+  mulberry32,
+  projectLabelPoint,
+  useCosmosProfile,
+  useTrailQueue,
+  type CosmosLabelItem as LabelItem,
+  type CosmosPointsData,
+  type CosmosStar,
+  type LabelBridge,
+  type LabelPoint,
+  type TrailSpec,
+  type V3,
+} from '@/components/cosmos/cosmosKit';
 
 export interface TreeIdea {
   id: string;
@@ -48,33 +62,21 @@ export const STATUS_COLORS: Record<string, string> = {
 
 const CATEGORY_PALETTE = ['#69c5ff', '#6fe8df', '#b39bff', '#5fe6b4', '#ffc76a', '#ffa179', '#f59ac8', '#5fc8ff', '#93c2ff', '#c4b5fd'];
 
-function mulberry32(seed: number) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function hashStr(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
 function V(x: number, y: number, z: number) {
   return new THREE.Vector3(x, y, z);
 }
 
-function bezier(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, t: number): THREE.Vector3 {
+function clamp01(v: number) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function bezier(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, t: number, out: THREE.Vector3): THREE.Vector3 {
   const u = 1 - t;
-  return new THREE.Vector3().addScaledVector(a, u * u).addScaledVector(b, 2 * u * t).addScaledVector(c, t * t);
+  return out
+    .copy(a)
+    .multiplyScalar(u * u)
+    .addScaledVector(b, 2 * u * t)
+    .addScaledVector(c, t * t);
 }
 
 interface CatLayout {
@@ -86,340 +88,570 @@ interface CatLayout {
   ideas: (TreeIdea & { pos: THREE.Vector3 })[];
 }
 
+interface TwigSpec {
+  key: string;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  color: string;
+  category: string;
+}
+
+/** Same category/branch/idea layout as before: real categories spread around the trunk, ideas at branch twigs. */
 function buildLayout(ideas: TreeIdea[]) {
   const cats = Array.from(new Set(ideas.map((i) => i.category || 'Uncategorized'))).sort().slice(0, 12);
   const layouts: CatLayout[] = [];
   const positions = new Map<string, THREE.Vector3>();
+  const twigs: TwigSpec[] = [];
+  const tmp = new THREE.Vector3();
   cats.forEach((category, ci) => {
     const angle = (ci / Math.max(1, cats.length)) * Math.PI * 2 + 0.35;
     const reach = 1.72 + (((ci * 29) % 40) / 100) * 0.42;
     const start = V(0, 0.04, 0);
     const ctrl = V(Math.cos(angle) * reach * 0.3, 1.32, Math.sin(angle) * reach * 0.3);
     const end = V(Math.cos(angle) * reach, 1.34 + ((ci * 17) % 3) * 0.2, Math.sin(angle) * reach);
-    const rand = mulberry32(hashStr(category) + 11);
+    const rand = mulberry32(hashString(category) + 11);
     const catIdeas = ideas.filter((i) => (i.category || 'Uncategorized') === category);
     const perp = V(-Math.sin(angle), 0, Math.cos(angle));
     const out: CatLayout['ideas'] = [];
     catIdeas.forEach((idea, ii) => {
       const count = catIdeas.length;
       const t = 0.56 + ((ii + 0.5) / Math.max(1, count + 0.6)) * 0.42;
-      const p = bezier(start, ctrl, end, t);
+      const p = bezier(start, ctrl, end, t, tmp).clone();
       const side = count === 1 ? (rand() - 0.5) * 0.06 : (ii - (count - 1) / 2) * 0.19 + (rand() - 0.5) * 0.05;
       const up = 0.04 + (count === 1 ? 0.02 : (ii % 2) * 0.06) + ((ii * 13) % 5) * 0.012;
       const pos = V(p.x + perp.x * side + Math.cos(angle) * ((t - 0.5) * 0.14), p.y + up, p.z + perp.z * side + Math.sin(angle) * ((t - 0.5) * 0.14));
       positions.set(idea.id, pos);
       out.push({ ...idea, pos });
+      twigs.push({ key: `twig-${idea.id}`, from: p, to: pos, color: CATEGORY_PALETTE[ci % CATEGORY_PALETTE.length], category });
     });
     layouts.push({ category, color: CATEGORY_PALETTE[ci % CATEGORY_PALETTE.length], start, ctrl, end, ideas: out });
   });
-  return { layouts, positions };
+  return { layouts, positions, twigs };
 }
 
-/** Smooth organic branch rendered as a polished, lightly emissive tube. */
-function Branch({ layout, dimmed }: { layout: CatLayout; dimmed: boolean }) {
-  const geo = useMemo(() => {
-    const curve = new THREE.QuadraticBezierCurve3(layout.start, layout.ctrl, layout.end);
-    return new THREE.TubeGeometry(curve, 44, 0.026, 12, false);
-  }, [layout]);
-  useEffect(() => () => geo.dispose(), [geo]);
-  const color = useMemo(() => new THREE.Color(layout.color), [layout.color]);
-  return (
-    <group>
-      <mesh geometry={geo} frustumCulled={false}>
-        <meshPhysicalMaterial
-          color={color}
-          emissive={color}
-          emissiveIntensity={dimmed ? 0.08 : 0.13}
-          roughness={0.12}
-          metalness={0.55}
-          clearcoat={1}
-          clearcoatRoughness={0.05}
-          iridescence={0.9}
-          transparent
-          opacity={dimmed ? 0.1 : 0.8}
-          envMapIntensity={2.1}
-        />
-      </mesh>
-      <mesh geometry={geo} scale={0.28} frustumCulled={false}>
-        <meshBasicMaterial color={layout.color} transparent opacity={dimmed ? 0.04 : 0.11} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
-      </mesh>
-    </group>
-  );
-}
+// ---------------------------------------------------------------------------
+// Particle sculpture: trunk, category branches, idea twigs and a stardust crown
+// ---------------------------------------------------------------------------
 
-function Twig({ from, to, color, dimmed, delay }: { from: THREE.Vector3; to: THREE.Vector3; color: string; dimmed: boolean; delay: number }) {
-  const geo = useMemo(() => {
-    const mid = from.clone().lerp(to, 0.5);
-    mid.y += 0.14;
-    const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
-    return new THREE.TubeGeometry(curve, 14, 0.009, 6, false);
-  }, [from, to]);
-  useEffect(() => () => geo.dispose(), [geo]);
-  return (
-    <mesh geometry={geo} frustumCulled={false}>
-      <meshPhysicalMaterial
-        color={color}
-        emissive={color}
-        emissiveIntensity={dimmed ? 0.06 : 0.24 + delay * 0.1}
-        roughness={0.18}
-        metalness={0.46}
-        clearcoat={0.9}
-        transparent
-        opacity={dimmed ? 0.07 : 0.72}
-      />
-    </mesh>
-  );
-}
+const TRUNK_POINTS = [V(0, -1.62, 0), V(0.055, -1.18, 0.02), V(-0.045, -0.72, -0.02), V(0.035, -0.3, 0.02), V(0, 0.08, 0)];
 
-/** Rooted, organic glass trunk with a metallic inner light column. */
-function Trunk({ dimmed }: { dimmed: boolean }) {
-  const geos = useMemo(() => {
-    const trunkCurve = new THREE.CatmullRomCurve3([V(0, -1.17, 0), V(0.012, -0.82, 0.004), V(-0.008, -0.44, 0.008), V(0.005, -0.08, 0.004), V(0, 0.14, 0)]);
-    const trunk = new THREE.TubeGeometry(trunkCurve, 28, 0.118, 20, false);
-    const inner = new THREE.TubeGeometry(trunkCurve, 28, 0.03, 10, false);
-    const roots = Array.from({ length: 5 }, (_, i) => {
-      const a = (i / 5) * Math.PI * 2 + 0.5;
-      const rootCurve = new THREE.CatmullRomCurve3([V(0, -1.13, 0), V(Math.cos(a) * 0.2, -1.18, Math.sin(a) * 0.2), V(Math.cos(a) * 0.48, -1.22, Math.sin(a) * 0.48)]);
-      return new THREE.TubeGeometry(rootCurve, 14, 0.023, 8, false);
+function buildTreePoints(layouts: CatLayout[], twigs: TwigSpec[], total: number, filter: string | null): CosmosPointsData {
+  const rand = mulberry32(hashString(filter ?? 'all-tree') + 7719);
+  const records: Parameters<typeof buildCosmosPoints>[0] = [];
+  const trunkCurve = new THREE.CatmullRomCurve3(TRUNK_POINTS);
+  const p = new THREE.Vector3();
+  const base = new THREE.Vector3();
+  const tangent = new THREE.Vector3();
+  const u = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const dimOf = (category: string) => (filter && filter !== category ? 0.42 : 1);
+
+  // 1. Trunk: twisting column of ice-white particles with cobalt edges.
+  const nTrunk = Math.round(total * 0.12);
+  for (let i = 0; i < nTrunk; i++) {
+    const t = Math.pow(rand(), 0.8);
+    trunkCurve.getPoint(t, p);
+    const r0 = 0.135 * (1 - t * 0.62) + 0.024 + 0.075 * Math.exp(-t * 10);
+    const a = rand() * Math.PI * 2;
+    const f = fbm3(Math.cos(a) * 2.2 + t * 2.6, Math.sin(a) * 2.2, t * 7.0);
+    const rr = r0 * Math.sqrt(rand()) * (0.66 + 0.62 * f);
+    const nx = Math.cos(a);
+    const nz = Math.sin(a);
+    p.x += nx * rr;
+    p.z += nz * rr;
+    const shade = clamp01((1 - rr / (r0 * 1.15)) * 0.72 + 0.22 * f + 0.1);
+    const n = new THREE.Vector3(nx, (rand() - 0.3) * 0.8, nz).normalize();
+    records.push({
+      p: [p.x, p.y, p.z],
+      n: [n.x, n.y, n.z],
+      shade,
+      seed: rand(),
+      size: 0.82 + 0.32 * rand(),
+      tint: [0.16, 0.42, 1.0],
+      tintAmt: 0.16,
     });
-    return { trunk, inner, roots };
-  }, []);
-  useEffect(
-    () => () => {
-      geos.trunk.dispose();
-      geos.inner.dispose();
-      geos.roots.forEach((g) => g.dispose());
-    },
-    [geos]
-  );
-  return (
-    <group>
-      <mesh geometry={geos.trunk}>
-        <meshPhysicalMaterial color="#0a1d2e" roughness={0.12} metalness={0.62} clearcoat={1} clearcoatRoughness={0.05} iridescence={0.95} envMapIntensity={1.8} transparent opacity={dimmed ? 0.25 : 0.9} />
-      </mesh>
-      <mesh geometry={geos.inner}>
-        <meshPhysicalMaterial color="#78c9f0" emissive="#3f9fe6" emissiveIntensity={dimmed ? 0.3 : 0.9} roughness={0.2} metalness={0.32} transparent opacity={dimmed ? 0.24 : 0.88} />
-      </mesh>
-      {geos.roots.map((g, i) => (
-        <mesh key={i} geometry={g}>
-          <meshPhysicalMaterial color="#14364f" emissive="#1f5f8f" emissiveIntensity={dimmed ? 0.12 : 0.32} roughness={0.24} metalness={0.66} clearcoat={0.8} envMapIntensity={1.4} transparent opacity={dimmed ? 0.1 : 0.68} />
-        </mesh>
-      ))}
-      {/* brushed instrument collars at the branch junctions */}
-      {[[-0.78, 0.131], [-0.36, 0.129], [0.06, 0.128]].map(([y, r], i) => (
-        <mesh key={i} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[r, 0.01, 8, 48]} />
-          <meshPhysicalMaterial color="#cfdff0" metalness={1} roughness={i === 0 ? 0.34 : 0.16} envMapIntensity={2.1} transparent opacity={dimmed ? 0.3 : 0.95} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
+  }
 
-function Leaf({ idea, selected, dimmed, onSelect }: { idea: TreeIdea & { pos: THREE.Vector3 }; selected: boolean; dimmed: boolean; onSelect: (id: string | null) => void }) {
-  const ref = useRef<THREE.Mesh>(null);
-  const halo = useRef<THREE.Mesh>(null);
-  const ring = useRef<THREE.Mesh>(null);
-  const color = useMemo(() => new THREE.Color(STATUS_COLORS[idea.status] || '#63a6ff'), [idea.status]);
-  const base = 0.086 + Math.min(10, idea.score ?? 4) * 0.0088;
-  const delay = (hashStr(idea.id) % 100) / 100;
-
-  useFrame((state, dt) => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    const t = state.clock.elapsedTime;
-    const target = selected ? 1.65 + Math.sin(t * 4) * 0.06 : dimmed ? 0.74 : 1;
-    const s = THREE.MathUtils.lerp(mesh.scale.x, target, Math.min(1, dt * 6));
-    mesh.scale.setScalar(s);
-    mesh.rotation.y += dt * (selected ? 1.0 : 0.3);
-    mesh.rotation.x += dt * 0.16;
-    // Group already sits at idea.pos; offset only the gentle hover here.
-    mesh.position.y = Math.sin(t * 1.15 + delay * 6.28) * 0.02;
-    if (halo.current) {
-      const mat = halo.current.material as THREE.MeshBasicMaterial;
-      mat.opacity = selected ? 0.2 + Math.sin(t * 4) * 0.05 : dimmed ? 0.015 : 0.04;
-    }
-    if (ring.current) ring.current.rotation.z += dt * 0.8;
-  });
-
-  return (
-    <group position={[idea.pos.x, idea.pos.y, idea.pos.z]}>
-      <mesh
-        ref={ref}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelect(selected ? null : idea.id);
-        }}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          document.body.style.cursor = 'pointer';
-        }}
-        onPointerOut={() => {
-          document.body.style.cursor = 'auto';
-        }}
-      >
-        <icosahedronGeometry args={[base, 1]} />
-        <meshPhysicalMaterial
-          color={color}
-          emissive={color}
-          emissiveIntensity={selected ? 1.8 : dimmed ? 0.18 : 0.8}
-          roughness={0.1}
-          metalness={0.42}
-          clearcoat={1}
-          clearcoatRoughness={0.05}
-          iridescence={1}
-          envMapIntensity={1.5}
-          transparent
-          opacity={dimmed ? 0.28 : 0.97}
-        />
-      </mesh>
-      <mesh ref={halo} scale={1.5}>
-        <sphereGeometry args={[base, 16, 16]} />
-        <meshBasicMaterial color={color} transparent opacity={0.04} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
-      </mesh>
-      {selected ? (
-        <>
-          <mesh ref={ring} scale={base * 2.6}>
-            <icosahedronGeometry args={[1, 1]} />
-            <meshBasicMaterial color="#ffffff" wireframe transparent opacity={0.35} toneMapped={false} />
-          </mesh>
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[base * 3.4, 0.004, 6, 42]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.7} toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-          </mesh>
-        </>
-      ) : null}
-    </group>
-  );
-}
-
-/** Real idea-to-idea connections drawn as living, flowing arcs above the canopy. */
-function IdeaLinks({ links, positions }: { links: TreeLink[]; positions: Map<string, THREE.Vector3> }) {
-  const geo = useMemo(() => {
-    const pts: number[] = [];
-    const cols: number[] = [];
-    const c1 = new THREE.Color('#7fe8ff');
-    const c2 = new THREE.Color('#b7a2ff');
-    const tmp = new THREE.Color();
-    const segs = 16;
-    for (const l of links) {
-      const a = positions.get(l.source);
-      const b = positions.get(l.target);
-      if (!a || !b) continue;
-      const mid = a.clone().lerp(b, 0.5);
-      mid.y += 0.35 + a.distanceTo(b) * 0.12;
-      let prev: THREE.Vector3 | null = null;
-      for (let i = 0; i <= segs; i++) {
-        const t = i / segs;
-        const p = bezier(a, mid, b, t);
-        if (prev) {
-          pts.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
-          tmp.copy(c1).lerp(c2, t);
-          cols.push(tmp.r * 0.75, tmp.g * 0.75, tmp.b * 0.75, tmp.r * 0.75, tmp.g * 0.75, tmp.b * 0.75);
-        }
-        prev = p;
+  // 2. Category branches: curved limbs of particles that tint toward the category colour.
+  if (layouts.length > 0) {
+    const nBranch = Math.round(total * 0.34);
+    const per = Math.floor(nBranch / layouts.length);
+    for (let li = 0; li < layouts.length; li++) {
+      const l = layouts[li];
+      const dim = dimOf(l.category);
+      const count = li === layouts.length - 1 ? nBranch - per * li : per;
+      const col = new THREE.Color(l.color);
+      for (let i = 0; i < count; i++) {
+        const t = rand();
+        bezier(l.start, l.ctrl, l.end, t, p);
+        tangent
+          .copy(l.ctrl)
+          .sub(l.start)
+          .multiplyScalar(2 * (1 - t))
+          .addScaledVector(p.clone().copy(l.end).sub(l.ctrl), 2 * t)
+          .normalize();
+        u.crossVectors(tangent, up);
+        if (u.lengthSq() < 1e-4) u.set(1, 0, 0);
+        u.normalize();
+        v.crossVectors(tangent, u).normalize();
+        const rb = (0.086 * Math.pow(1 - t, 0.9) + 0.015) * (0.84 + 0.38 * Math.exp(-t * 3));
+        const a = rand() * Math.PI * 2;
+        const f = fbm3(p.x * 2.4 + t * 2.0, p.y * 2.4, p.z * 2.4);
+        const rr = rb * Math.sqrt(rand()) * (0.66 + 0.6 * f);
+        const ox = u.x * Math.cos(a) + v.x * Math.sin(a);
+        const oy = u.y * Math.cos(a) + v.y * Math.sin(a);
+        const oz = u.z * Math.cos(a) + v.z * Math.sin(a);
+        const shade = clamp01((1 - rr / (rb * 1.22)) * 0.72 + 0.26 * f + 0.08) * dim;
+        records.push({
+          p: [p.x + ox * rr, p.y + oy * rr, p.z + oz * rr],
+          n: [ox, oy, oz],
+          shade,
+          seed: rand(),
+          size: (0.8 + 0.34 * rand()) * (dim < 1 ? 0.78 : 1),
+          tint: [col.r, col.g, col.b],
+          tintAmt: dim < 1 ? 0.06 : 0.36,
+        });
       }
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
-    return g;
-  }, [links, positions]);
-  useEffect(() => () => geo.dispose(), [geo]);
-  if (!geo.attributes.position) return null;
+  }
+
+  // 3. Twigs: thin bright spines from each branch to its real idea.
+  if (twigs.length > 0) {
+    const nTwig = Math.round(total * 0.12);
+    const perTwig = Math.max(5, Math.round(nTwig / twigs.length));
+    for (const tw of twigs) {
+      const dim = dimOf(tw.category);
+      const col = new THREE.Color(tw.color);
+      for (let i = 0; i < perTwig; i++) {
+        const t = rand();
+        base.copy(tw.from).lerp(tw.to, t);
+        const dx = rand() * 2 - 1;
+        const dy = rand() * 2 - 1;
+        const dz = rand() * 2 - 1;
+        const dl = Math.hypot(dx, dy, dz) || 1;
+        const r = (0.012 + 0.03 * rand()) * dl;
+        const shade = (0.72 + 0.28 * rand()) * dim;
+        records.push({
+          p: [base.x + (dx / dl) * r, base.y + (dy / dl) * r, base.z + (dz / dl) * r],
+          n: [dx / dl, dy / dl, dz / dl],
+          shade,
+          seed: rand(),
+          size: (0.82 + 0.3 * rand()) * (dim < 1 ? 0.78 : 1),
+          tint: [col.r, col.g, col.b],
+          tintAmt: dim < 1 ? 0.06 : 0.34,
+        });
+      }
+    }
+  }
+
+  // 4. Stardust crown: airy leaves around branch tips and idea nodes.
+  if (layouts.length > 0) {
+    const used = records.length;
+    const nCrown = Math.max(0, total - used);
+    for (let i = 0; i < nCrown; i++) {
+      const l = layouts[Math.floor(rand() * layouts.length)];
+      const dim = dimOf(l.category);
+      const col = new THREE.Color(l.color);
+      if (l.ideas.length > 0 && rand() < 0.45) {
+        const idea = l.ideas[Math.floor(rand() * l.ideas.length)];
+        base.copy(idea.pos);
+      } else {
+        const t = 0.55 + rand() * 0.55;
+        bezier(l.start, l.ctrl, l.end, t, base);
+      }
+      // random point in a sphere around the twig / idea
+      let dx = rand() * 2 - 1;
+      let dy = rand() * 2 - 1;
+      let dz = rand() * 2 - 1;
+      const dl = Math.hypot(dx, dy, dz);
+      if (dl < 0.15 || dl > 1) {
+        dx = 0.6;
+        dy = 0.5;
+        dz = 0.62;
+      }
+      const nl = Math.hypot(dx, dy, dz) || 1;
+      const nx = dx / nl;
+      const ny = dy / nl;
+      const nz = dz / nl;
+      const r = 0.09 + 0.4 * Math.pow(rand(), 1.35);
+      const px = base.x + nx * r;
+      const py = base.y + ny * r;
+      const pz = base.z + nz * r;
+      const f = fbm3(px * 1.55 + 3.1, py * 1.55, pz * 1.55);
+      let shade = clamp01((f - 0.3) * 1.85);
+      if (rand() < 0.07) shade = 0.86 + 0.14 * rand();
+      records.push({
+        p: [px, py, pz],
+        n: [nx, ny, nz],
+        shade: shade * dim,
+        seed: rand(),
+        size: (0.6 + 0.62 * Math.pow(rand(), 2)) * (dim < 1 ? 0.75 : 1),
+        tint: [col.r, col.g, col.b],
+        tintAmt: dim < 1 ? 0.04 : 0.28,
+      });
+    }
+  }
+
+  return buildCosmosPoints(records);
+}
+
+// ---------------------------------------------------------------------------
+// Real links: faint additive arcs + travelling particle streams
+// ---------------------------------------------------------------------------
+
+interface LinkCurve {
+  id: string;
+  source: string;
+  target: string;
+  a: V3;
+  c: V3;
+  b: V3;
+  dim: boolean;
+  color: string;
+}
+
+function buildLinkCurves(links: TreeLink[], positions: Map<string, THREE.Vector3>, layouts: CatLayout[], filter: string | null) {
+  const catOf = new Map<string, string>();
+  for (const l of layouts) for (const i of l.ideas) catOf.set(i.id, l.category);
+  const curves: LinkCurve[] = [];
+  const segs = 16;
+  const pts: number[] = [];
+  const cols: number[] = [];
+  const c1 = new THREE.Color('#7fe8ff');
+  const c2 = new THREE.Color('#b7a2ff');
+  const tmpC = new THREE.Color();
+  const p = new THREE.Vector3();
+  const prev = new THREE.Vector3();
+  for (const link of links) {
+    const a = positions.get(link.source);
+    const b = positions.get(link.target);
+    if (!a || !b) continue;
+    const mid = a.clone().lerp(b, 0.5);
+    mid.y += 0.35 + a.distanceTo(b) * 0.12;
+    const c = mid.clone().multiplyScalar(2).addScaledVector(a, -0.5).addScaledVector(b, -0.5);
+    const dimA = !!filter && catOf.get(link.source) !== filter;
+    const dimB = !!filter && catOf.get(link.target) !== filter;
+    curves.push({
+      id: link.id,
+      source: link.source,
+      target: link.target,
+      a: [a.x, a.y, a.z],
+      c: [c.x, c.y, c.z],
+      b: [b.x, b.y, b.z],
+      dim: dimA || dimB,
+      color: curves.length % 2 === 0 ? '#8fe6ff' : '#b7a2ff',
+    });
+    if (dimA || dimB) continue;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      bezier(a, c, b, t, p);
+      if (i > 0) {
+        pts.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
+        tmpC.copy(c1).lerp(c2, t);
+        cols.push(tmpC.r * 0.72, tmpC.g * 0.72, tmpC.b * 0.72, tmpC.r * 0.72, tmpC.g * 0.72, tmpC.b * 0.72);
+      }
+      prev.copy(p);
+    }
+  }
+  let geo: THREE.BufferGeometry | null = null;
+  if (pts.length > 0) {
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  }
+  return { curves, geo };
+}
+
+function LinkLines({ geo }: { geo: THREE.BufferGeometry | null }) {
+  useEffect(() => () => geo?.dispose(), [geo]);
+  if (!geo) return null;
   return (
-    <lineSegments geometry={geo} frustumCulled={false}>
-      <lineBasicMaterial vertexColors transparent opacity={0.32} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+    <lineSegments geometry={geo} frustumCulled={false} renderOrder={4}>
+      <lineBasicMaterial vertexColors transparent opacity={0.3} blending={THREE.AdditiveBlending} depthWrite={false} depthTest={false} toneMapped={false} />
     </lineSegments>
   );
 }
 
-function TreeContent({ ideas, links, categoryFilter, selectedId, onSelect }: Props) {
-  const { layouts, positions } = useMemo(() => buildLayout(ideas), [ideas]);
-  const rootRef = useRef<THREE.Group>(null);
-  const profile = useMemo(() => sceneProfile(), []);
+// ---------------------------------------------------------------------------
+// Label projection
+// ---------------------------------------------------------------------------
 
-  const twigs = useMemo(() => {
-    let budget = 140;
-    const out: { key: string; from: THREE.Vector3; to: THREE.Vector3; color: string; dimmed: boolean; delay: number }[] = [];
+interface LabelTarget {
+  key: string;
+  anchor: V3;
+  labelAt: V3;
+}
+
+function TreeLabelProjector({ bridge, targets }: { bridge: React.MutableRefObject<LabelBridge>; targets: LabelTarget[] }) {
+  const { camera, size } = useThree();
+  const tmp = useMemo(() => new THREE.Vector3(), []);
+  const ref = useRef(targets);
+  ref.current = targets;
+  useFrame(() => {
+    const cb = bridge.current.onFrame;
+    if (!cb) return;
+    const pts: LabelPoint[] = ref.current.map((t) => projectLabelPoint(camera, size, tmp, t.key, t.anchor, t.labelAt));
+    cb(pts);
+  });
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Scene
+// ---------------------------------------------------------------------------
+
+function TreeContent({
+  ideas,
+  links,
+  categoryFilter,
+  selectedId,
+  onSelect,
+  hoveredId,
+  setHoveredId,
+  high,
+  bridge,
+  labelTargets,
+}: Props & {
+  hoveredId: string | null;
+  setHoveredId: (id: string | null) => void;
+  high: boolean;
+  bridge: React.MutableRefObject<LabelBridge>;
+  labelTargets: LabelTarget[];
+}) {
+  const { layouts, positions, twigs } = useMemo(() => buildLayout(ideas), [ideas]);
+  const rootRef = useRef<THREE.Group>(null);
+  const energyRef = useRef(0.18);
+
+  // Particle sculpture follows real categories and the active filter (dimmed branches).
+  const data = useMemo(() => buildTreePoints(layouts, twigs, high ? 45000 : 18000, categoryFilter), [layouts, twigs, high, categoryFilter]);
+
+  const { curves: linkCurves, geo: linkGeo } = useMemo(() => buildLinkCurves(links, positions, layouts, categoryFilter), [links, positions, layouts, categoryFilter]);
+  const linkGeoRef = useRef(linkGeo);
+  linkGeoRef.current = linkGeo;
+  useEffect(() => () => linkGeoRef.current?.dispose(), [linkGeoRef]);
+
+  // Real idea stars.
+  const dimSet = useMemo(() => new Set(layouts.filter((l) => categoryFilter && l.category !== categoryFilter).map((l) => l.category)), [layouts, categoryFilter]);
+  const stars = useMemo<CosmosStar[]>(() => {
+    const out: CosmosStar[] = [];
     for (const l of layouts) {
-      l.ideas.forEach((idea, idx) => {
-        if (budget <= 0) return;
-        budget--;
-        const t = 0.56 + ((idx + 0.5) / Math.max(1, l.ideas.length + 0.6)) * 0.42;
-        const p = bezier(l.start, l.ctrl, l.end, t);
-        out.push({ key: `twig-${idea.id}`, from: p, to: idea.pos, color: l.color, dimmed: !!categoryFilter && categoryFilter !== l.category, delay: t });
-      });
+      const dimmed = dimSet.has(l.category);
+      for (const idea of l.ideas) {
+        const color = STATUS_COLORS[idea.status] || l.color || '#63a6ff';
+        const scoreK = idea.score != null ? Math.min(10, Math.max(0, idea.score)) / 10 : 0.35;
+        const statusK = idea.status === 'validated' ? 0.22 : idea.status === 'archived' ? -0.22 : idea.status === 'parked' ? -0.08 : 0.1;
+        const glow = dimmed ? 0.08 : Math.max(0.2, Math.min(1.0, 0.4 + scoreK * 0.38 + statusK));
+        out.push({ key: idea.id, pos: [idea.pos.x, idea.pos.y, idea.pos.z], color, glow, size: 1 });
+      }
     }
     return out;
-  }, [layouts, categoryFilter]);
+  }, [layouts, dimSet]);
 
-  useFrame((state) => {
-    if (rootRef.current) {
-      rootRef.current.position.y = Math.sin(state.clock.elapsedTime * 0.45) * 0.022;
-      rootRef.current.rotation.y = Math.sin(state.clock.elapsedTime * 0.11) * 0.035;
+  // Selected / hovered / filtered extra glow per star.
+  const glowRef = useRef<Record<string, number> | null>({});
+  const glowMap = useMemo(() => {
+    const m: Record<string, number> = {};
+    for (const l of layouts) {
+      for (const idea of l.ideas) {
+        if (idea.id === selectedId) m[idea.id] = 1.35;
+        else if (idea.id === hoveredId) m[idea.id] = dimSet.has(l.category) ? 0.5 : 0.95;
+        else m[idea.id] = dimSet.has(l.category) ? 0.0 : 0.14;
+      }
     }
+    return m;
+  }, [layouts, selectedId, hoveredId, dimSet]);
+  glowRef.current = glowMap;
+  energyRef.current = selectedId ? 0.55 : hoveredId ? 0.4 : 0.18;
+
+  // Travelling particle streams along real links.
+  const pending = useTrailQueue();
+  const acc = useRef(0);
+  useFrame((state, dt) => {
+    energyRef.current = selectedId ? 0.55 : hoveredId ? 0.4 : 0.18;
+    if (rootRef.current) {
+      const t = state.clock.elapsedTime;
+      rootRef.current.position.y = Math.sin(t * 0.45) * 0.022;
+      rootRef.current.rotation.y = Math.sin(t * 0.11) * 0.035;
+    }
+    if (linkCurves.length === 0) return;
+    acc.current += Math.min(0.05, dt);
+    const interval = selectedId ? 0.45 : 0.9;
+    if (acc.current < interval) return;
+    acc.current = 0;
+    if (pending.current.length > 16) return;
+    // Prefer links attached to the selected idea, otherwise the freshest random link.
+    let pool = linkCurves.filter((c) => !dimSet.has(catOfSource(c, layouts)));
+    if (selectedId) {
+      const mine = pool.filter((c) => c.source === selectedId || c.target === selectedId);
+      if (mine.length > 0) pool = mine;
+    }
+    if (pool.length === 0) return;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    const spec: TrailSpec = {
+      a: pick.a,
+      c: pick.c,
+      b: pick.b,
+      color: pick.color,
+      speed: 0.5 + Math.random() * 0.2,
+      size: 0.8,
+    };
+    if (Math.random() < 0.5) {
+      spec.a = pick.b;
+      spec.b = pick.a;
+    }
+    pending.current.push(spec);
   });
 
   return (
     <>
-      <fogExp2 attach="fog" args={['#03070c', 0.03]} />
-      <HoloStudio primary="#4fe0cc" secondary="#a78cff" warm="#ffcf8f" />
-      <HoloPointerLight color="#c6fff4" accent="#b79cff" intensity={11} />
-      <OrbitControls
-        enablePan={false}
-        enableDamping
-        dampingFactor={0.075}
-        target={[0, 0.52, 0]}
-        minDistance={3.2}
-        maxDistance={9.4}
+      <color attach="background" args={[COSMOS_BG]} />
+      <CosmosAtmosphere />
+      <CosmosOrbit
+        target={[0, 0.1, 0]}
+        minDistance={3.8}
+        maxDistance={13}
         minPolarAngle={Math.PI * 0.16}
-        maxPolarAngle={Math.PI * 0.56}
+        maxPolarAngle={Math.PI * 0.6}
         autoRotate={!selectedId}
-        autoRotateSpeed={0.28}
-        rotateSpeed={0.62}
+        autoRotateSpeed={0.26}
+        rotateSpeed={0.5}
       />
-      <HoloParallax strength={0.036} disabled={profile.low}>
       <group ref={rootRef}>
-        <Trunk dimmed={!!categoryFilter} />
-        {layouts.map((l) => (
-          <group key={l.category}>
-            <Branch layout={l} dimmed={!!categoryFilter && categoryFilter !== l.category} />
-          </group>
-        ))}
-        {twigs.map((tw) => (
-          <Twig key={tw.key} from={tw.from} to={tw.to} color={tw.color} dimmed={tw.dimmed} delay={tw.delay} />
-        ))}
-        <IdeaLinks links={links} positions={positions} />
-        {layouts.map((l) =>
-          l.ideas.map((idea) => (
-            <Leaf key={idea.id} idea={idea} selected={selectedId === idea.id} dimmed={!!categoryFilter && categoryFilter !== l.category} onSelect={onSelect} />
-          ))
-        )}
-        <pointLight position={[0, 0.9, 0.2]} color="#62e8d2" intensity={3.4} distance={5} decay={2} />
+        <CosmosPoints data={data} energyRef={energyRef} sizeK={2.5} near={5.6} far={10.4} breath={0.0022} />
+        <CosmosStars stars={stars} glowRef={glowRef} size={2.3} />
+        <LinkLines geo={linkGeo} />
+        <CosmosStreams pending={pending} maxStreams={28} trailParticles={14} depthTest={false} />
+        {stars.map((s) => {
+          return (
+            <mesh
+              key={s.key}
+              position={s.pos}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(selectedId === s.key ? null : s.key);
+              }}
+              onPointerOver={(e) => {
+                e.stopPropagation();
+                setHoveredId(s.key);
+                document.body.style.cursor = 'pointer';
+              }}
+              onPointerOut={() => {
+                if (hoveredId === s.key) setHoveredId(null);
+                document.body.style.cursor = 'auto';
+              }}
+            >
+              <sphereGeometry args={[0.17, 10, 8]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+            </mesh>
+          );
+        })}
+        <CosmosDust
+          count={high ? 220 : 90}
+          radius={3.4}
+          height={0.55}
+          y={-1.58}
+          colorA="#1f5fd0"
+          colorB="#8fd6ff"
+          size={2.0}
+          seed={811}
+          opacity={0.7}
+          drift={0.02}
+          near={5.6}
+          far={10.4}
+        />
       </group>
-      </HoloParallax>
-      <HoloFloor y={-1.48} size={44} glow="#3fd6c2" />
-      <HoloDais y={-1.42} radius={3.2} color="#58d6c2" ticks={84} />
-      <HoloParticles count={profile.low ? 170 : 280} radius={3.6} height={3.5} size={0.03} colorA="#8ff2e0" colorB="#c0a4ff" speed={0.16} seed={811} opacity={0.42} />
-      {profile.low ? null : <HoloBloom intensity={0.42} />}
+      <TreeLabelProjector bridge={bridge} targets={labelTargets} />
+      <CosmosBloom high={high} />
     </>
   );
 }
 
-/** The Idea Tree — a living 3D tree of the workspace's real idea library. */
+/** Category of the branch that owns an idea, for filter-aware stream spawning. */
+function catOfSource(curve: LinkCurve, layouts: CatLayout[]): string {
+  for (const l of layouts) {
+    for (const i of l.ideas) {
+      if (i.id === curve.source || i.id === curve.target) return l.category;
+    }
+  }
+  return '';
+}
+
+/** The Idea Tree — a living particle sculpture of the workspace's real idea library. */
 export default function IdeaTreeScene(props: Props) {
-  const profile = useMemo(() => sceneProfile(), []);
+  const profile = useCosmosProfile();
+  const bridge = useRef<LabelBridge>({ onFrame: null });
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const { layouts } = useMemo(() => buildLayout(props.ideas), [props.ideas]);
+  const allIdeas = useMemo(() => layouts.flatMap((l) => l.ideas), [layouts]);
+
+  const selected = allIdeas.find((i) => i.id === props.selectedId) ?? null;
+  const hovered = !props.selectedId || props.selectedId !== hoveredId ? allIdeas.find((i) => i.id === hoveredId) ?? null : null;
+
+  const labelIdeas = useMemo(() => {
+    const out: (TreeIdea & { pos: THREE.Vector3 })[] = [];
+    if (selected) out.push(selected);
+    if (hovered && hovered.id !== selected?.id) out.push(hovered);
+    return out;
+  }, [selected, hovered]);
+
+  const labelItems = useMemo<LabelItem[]>(
+    () =>
+      labelIdeas.map((idea) => ({
+        key: idea.id,
+        accent: STATUS_COLORS[idea.status] || '#63a6ff',
+        title: idea.name.length > 26 ? `${idea.name.slice(0, 25)}…` : idea.name,
+        sub: idea.status,
+        selected: idea.id === props.selectedId,
+        onSelect: () => props.onSelect(props.selectedId === idea.id ? null : idea.id),
+      })),
+    [labelIdeas, props]
+  );
+
+  const labelTargets = useMemo<LabelTarget[]>(
+    () =>
+      labelIdeas.map((idea) => {
+        const sx = idea.pos.x >= 0 ? 1 : -1;
+        const sz = idea.pos.z >= 0 ? 1 : -1;
+        return {
+          key: idea.id,
+          anchor: [idea.pos.x, idea.pos.y, idea.pos.z] as V3,
+          labelAt: [idea.pos.x * 1.18 + sx * 0.16, idea.pos.y + 0.38, idea.pos.z * 1.18 + sz * 0.06] as V3,
+        };
+      }),
+    [labelIdeas]
+  );
+
   return (
-    <Canvas
-      dpr={profile.dpr}
-      camera={{ position: [0, 1.72, 5.55], fov: 38, near: 0.1, far: 60 }}
-      gl={{ antialias: true, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
-      style={{ touchAction: 'none' }}
-      onPointerMissed={() => props.onSelect(null)}
-      aria-label="Interactive 3D idea tree"
-    >
-      <TreeContent {...props} />
-    </Canvas>
+    <div className="relative h-full w-full" style={{ background: COSMOS_BG }}>
+      <Canvas
+        dpr={profile.dpr}
+        camera={{ position: [0, 1.0, 8.6], fov: 33, near: 0.05, far: 80 }}
+        gl={{
+          antialias: false,
+          alpha: false,
+          powerPreference: 'high-performance',
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.0,
+        }}
+        style={{ touchAction: 'none' }}
+        onPointerMissed={() => {
+          setHoveredId(null);
+          props.onSelect(null);
+        }}
+        aria-label="Interactive 3D particle idea tree"
+      >
+        <TreeContent
+          {...props}
+          hoveredId={hoveredId}
+          setHoveredId={setHoveredId}
+          high={profile.high}
+          bridge={bridge}
+          labelTargets={labelTargets}
+        />
+      </Canvas>
+      <CosmosLabels bridge={bridge} items={labelItems} compact />
+    </div>
   );
 }
