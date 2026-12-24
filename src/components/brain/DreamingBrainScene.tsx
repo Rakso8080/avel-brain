@@ -347,6 +347,8 @@ function SceneContent({
         autoRotateSpeed={0.16}
         rotateSpeed={0.44}
         zoomSpeed={0.62}
+        focus={selectedKey ? placements.get(selectedKey)?.pos ?? null : null}
+        focusDistance={2.8}
       />
       <CosmosDust count={profile.low ? 110 : 220} radius={4.6} height={2.6} y={0} colorA="#1f5ae0" colorB="#a8dcff" size={1} seed={77} opacity={0.62} drift={0.014} />
 

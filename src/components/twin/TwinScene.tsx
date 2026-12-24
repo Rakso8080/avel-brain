@@ -449,6 +449,9 @@ function SceneContent({
     cb(anchors.map((a) => projectLabelPoint(camera, size, tmp, a.key, a.anchor, a.labelAt)));
   });
 
+  const selectedPos = selectedId ? positions.get(selectedId) : undefined;
+  const focusPos = selectedPos ? ([selectedPos.x, selectedPos.y, selectedPos.z] as [number, number, number]) : null;
+
   return (
     <>
       <color attach="background" args={['#01030a']} />
@@ -465,6 +468,8 @@ function SceneContent({
         rotateSpeed={0.42}
         zoomSpeed={0.7}
         paused={!animate}
+        focus={focusPos}
+        focusDistance={3.8}
       />
 
       {/* Nebula clouds: one per real node type, tinted with the type hue. */}

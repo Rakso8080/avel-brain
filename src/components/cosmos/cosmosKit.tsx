@@ -7,7 +7,7 @@
  * product reads as one visual family.
  */
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
@@ -85,11 +85,67 @@ export function fbm3(x: number, y: number, z: number, octaves = 4): number {
   return s / n;
 }
 
+// Adaptive quality: one shared frame-rate probe. If the device stays under
+// 30 fps for two 2-second windows, every scene drops to its low particle count
+// and lighter bloom. It never flips back, so the scene cannot oscillate.
+let adaptiveLow = false;
+let fpsRaf = 0;
+let fpsFrames = 0;
+let fpsStart = 0;
+let lowStreak = 0;
+const adaptiveSubs = new Set<() => void>();
+
+function startFpsProbe() {
+  if (fpsRaf || typeof window === 'undefined') return;
+  fpsStart = performance.now();
+  fpsFrames = 0;
+  const tick = (now: number) => {
+    if (document.hidden) {
+      fpsStart = now;
+      fpsFrames = 0;
+      fpsRaf = requestAnimationFrame(tick);
+      return;
+    }
+    fpsFrames++;
+    const elapsed = now - fpsStart;
+    if (elapsed >= 2000) {
+      const fps = (fpsFrames * 1000) / elapsed;
+      if (fps < 30) lowStreak++;
+      else if (fps > 46) lowStreak = Math.max(0, lowStreak - 1);
+      if (!adaptiveLow && lowStreak >= 2) {
+        adaptiveLow = true;
+        adaptiveSubs.forEach((fn) => fn());
+      }
+      fpsStart = now;
+      fpsFrames = 0;
+    }
+    fpsRaf = requestAnimationFrame(tick);
+  };
+  fpsRaf = requestAnimationFrame(tick);
+}
+
 export function useCosmosProfile() {
-  return useMemo(() => {
+  const base = useMemo(() => {
     const p = sceneProfile();
-    return { high: !p.low, low: p.low, dpr: p.dpr };
+    return { low: p.low, dpr: p.dpr };
   }, []);
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const cb = () => bump((n) => n + 1);
+    adaptiveSubs.add(cb);
+    startFpsProbe();
+    return () => {
+      adaptiveSubs.delete(cb);
+      if (adaptiveSubs.size === 0 && fpsRaf) {
+        cancelAnimationFrame(fpsRaf);
+        fpsRaf = 0;
+        lowStreak = 0;
+      }
+    };
+  }, []);
+  const low = base.low || adaptiveLow;
+  const dpr: [number, number] = adaptiveLow ? [base.dpr[0], Math.min(base.dpr[1], 1)] : base.dpr;
+  return { high: !low, low, dpr };
 }
 
 // ---------------------------------------------------------------------------
@@ -836,6 +892,26 @@ export function CosmosStars({
   size?: number;
 }) {
   const mat = useRef<THREE.ShaderMaterial>(null);
+  // Live data reactions: a newly arrived star, or one whose state changed
+  // (new colour or brighter glow), flares once. Purely from real data updates.
+  const prevStars = useRef<Map<string, { glow: number; color: string }>>(new Map());
+  const flareRef = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const prev = prevStars.current;
+    const next = new Map<string, { glow: number; color: string }>();
+    const flare = flareRef.current;
+    for (const s of stars) {
+      next.set(s.key, { glow: s.glow, color: s.color });
+      const old = prev.get(s.key);
+      if (old) {
+        if (old.color !== s.color || s.glow > old.glow + 0.03) flare[s.key] = Math.max(flare[s.key] ?? 0, 1.4);
+      } else if (prev.size > 0) {
+        flare[s.key] = Math.max(flare[s.key] ?? 0, 1.4);
+      }
+    }
+    for (const k of Object.keys(flare)) if (!next.has(k)) delete flare[k];
+    prevStars.current = next;
+  }, [stars]);
   const geometry = useMemo(() => {
     const n = stars.length;
     const pos = new Float32Array(n * 3);
@@ -868,16 +944,25 @@ export function CosmosStars({
   useFrame((state, dt) => {
     const m = mat.current;
     if (!m) return;
-    m.uniforms.uTime.value += Math.min(0.05, dt);
+    const dtc = Math.min(0.05, Math.max(0.001, dt));
+    m.uniforms.uTime.value += dtc;
     m.uniforms.uPixelRatio.value = Math.min(2, state.gl.getPixelRatio());
     const map = glowRef?.current;
-    if (map) {
+    const flare = flareRef.current;
+    let anyFlare = false;
+    for (const k of Object.keys(flare)) {
+      flare[k] = Math.max(0, flare[k] - dtc * 0.8);
+      if (flare[k] <= 0.001) delete flare[k];
+      else anyFlare = true;
+    }
+    if (map || anyFlare) {
       const attr = geometry.getAttribute('aGlow') as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
       for (let i = 0; i < stars.length; i++) {
-        const extra = map[stars[i].key];
+        const key = stars[i].key;
+        const extra = map?.[key];
         const base = stars[i].glow;
-        arr[i] = base + (extra ?? 0);
+        arr[i] = base + (extra ?? 0) + (flare[key] ?? 0);
       }
       attr.needsUpdate = true;
     }
@@ -944,6 +1029,10 @@ export function CosmosOrbit({
   zoomSpeed = 0.6,
   target,
   paused = false,
+  flyIn = true,
+  focus = null,
+  focusRef,
+  focusDistance,
 }: {
   minDistance?: number;
   maxDistance?: number;
@@ -955,8 +1044,81 @@ export function CosmosOrbit({
   zoomSpeed?: number;
   target?: V3;
   paused?: boolean;
+  /** Start a little farther out and glide to the resting view once. Default true. */
+  flyIn?: boolean;
+  /** World point to glide the camera toward (e.g. the selected node). */
+  focus?: V3 | null;
+  /** Moving world point to follow (e.g. an orbiting moon). Wins over `focus`. */
+  focusRef?: React.MutableRefObject<THREE.Vector3 | null>;
+  /** Ease the camera to at most this distance from the focused point. */
+  focusDistance?: number;
 }) {
   const controls = useRef<any>(null);
+  const { camera } = useThree();
+  const baseTarget = useMemo(() => new THREE.Vector3(...(target ?? [0, 0, 0])), [target]);
+  const fly = useRef<{ from: THREE.Vector3; to: THREE.Vector3; t: number } | null>(null);
+  const tmpA = useMemo(() => new THREE.Vector3(), []);
+  const tmpB = useMemo(() => new THREE.Vector3(), []);
+
+  // One-time camera fly-in from farther out.
+  useEffect(() => {
+    if (!flyIn || paused) return;
+    const t0 = new THREE.Vector3(...(target ?? [0, 0, 0]));
+    const off = camera.position.clone().sub(t0);
+    const dist = off.length();
+    if (!Number.isFinite(dist) || dist < 0.01) return;
+    const k = Math.min(1.75, (maxDistance / dist) * 0.96);
+    if (k <= 1.05) return;
+    const to = camera.position.clone();
+    camera.position.copy(t0).add(off.multiplyScalar(k));
+    const c = controls.current;
+    if (c) {
+      c.enabled = false;
+      c.update?.();
+    }
+    fly.current = { from: camera.position.clone(), to, t: 0 };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useFrame((_, dt) => {
+    const c = controls.current;
+    if (!c) return;
+    const dtc = Math.min(0.05, Math.max(0.001, dt));
+    if (fly.current) {
+      const f = fly.current;
+      f.t = Math.min(1, f.t + dtc / 1.5);
+      const e = 1 - Math.pow(1 - f.t, 3);
+      camera.position.lerpVectors(f.from, f.to, e);
+      camera.lookAt(c.target ?? baseTarget);
+      if (f.t >= 1) {
+        fly.current = null;
+        c.enabled = true;
+        c.update?.();
+      }
+      return;
+    }
+    // Glide the orbit target (and the camera with it) to the focused object.
+    const moving = focusRef?.current ?? null;
+    if (moving) tmpA.copy(moving);
+    else if (focus) tmpA.set(focus[0], focus[1], focus[2]);
+    else tmpA.copy(baseTarget);
+    tmpB.copy(tmpA).sub(c.target);
+    if (tmpB.lengthSq() > 1e-7) {
+      const k = 1 - Math.exp(-dtc * 3.0);
+      tmpB.multiplyScalar(k);
+      c.target.add(tmpB);
+      camera.position.add(tmpB);
+    }
+    if (focusDistance && (focus || moving)) {
+      tmpB.copy(camera.position).sub(c.target);
+      const d = tmpB.length();
+      if (d > focusDistance) {
+        const nd = d + (focusDistance - d) * (1 - Math.exp(-dtc * 2.2));
+        camera.position.copy(c.target).add(tmpB.setLength(nd));
+      }
+    }
+  });
+
   return (
     <OrbitControls
       ref={controls}

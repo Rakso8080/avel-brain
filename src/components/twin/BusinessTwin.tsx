@@ -18,6 +18,7 @@ import type { TwinLink, TwinNode, TwinNodeType } from '@/server/twin';
 import { Button, Card, EmptyState, InfoNote, Input, Select, Skeleton } from '@/components/ui';
 import { TWIN_TYPE_COLORS } from './twinColors';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
+import { useMotionReduced } from '@/components/cosmos/motionPref';
 
 const TwinScene = dynamic(() => import('./TwinScene'), {
   ssr: false,
@@ -68,19 +69,17 @@ export function BusinessTwin() {
   const apiData = useApi<any>('/api/twin');
   const [view, setView] = useState<'3d' | 'list'>('3d');
   const [can3d, setCan3d] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
   const [failed, setFailed] = useState(false);
+  const reducedMotion = useMotionReduced();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | TwinNodeType>('all');
   const [query, setQuery] = useState('');
 
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const webgl = hasWebGL();
-    setReducedMotion(reduced);
     setCan3d(webgl);
-    if (!webgl || reduced || window.innerWidth < 900) setView(webgl && !reduced && window.innerWidth >= 900 ? '3d' : 'list');
-  }, []);
+    setView(webgl && !reducedMotion && window.innerWidth >= 900 ? '3d' : 'list');
+  }, [reducedMotion]);
 
   const nodes: TwinNode[] = apiData.data?.nodes ?? [];
   const links: TwinLink[] = apiData.data?.links ?? [];

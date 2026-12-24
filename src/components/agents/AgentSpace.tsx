@@ -9,6 +9,7 @@ import { relativeTime } from '@/lib/client';
 import type { AgentEffectiveStatus, SpaceAgent } from './AgentSpaceScene';
 import { CORE_MODES, coreSignalsFromAgentState, deriveCoreMode } from '@/components/three/coreState';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
+import { useMotionReduced } from '@/components/cosmos/motionPref';
 
 const AgentSpaceScene = dynamic(() => import('./AgentSpaceScene'), {
   ssr: false,
@@ -59,13 +60,13 @@ export function AgentSpace({
   const [can3d, setCan3d] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  const reduced = useMotionReduced();
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const small = window.innerWidth < 768;
     const ok = hasWebGL() && !reduced;
     setCan3d(ok);
-    if (!ok || small) setView('list');
-  }, []);
+    setView(ok && !small ? '3d' : 'list');
+  }, [reduced]);
 
   const use3d = view === '3d' && can3d && !failed;
   const active = agents.filter((a) => a.effective_status === 'running').length;

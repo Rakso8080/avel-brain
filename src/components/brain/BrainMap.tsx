@@ -22,6 +22,7 @@ import { MEMORY_CATEGORY_COLORS, MEMORY_CATEGORY_LABELS, type MemoryCategory } f
 import { Badge, Button, Card, EmptyState, InfoNote, Skeleton } from '@/components/ui';
 import type { BrainMapLink, BrainMapNode, BrainPulse } from './DreamingBrainScene';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
+import { useMotionReduced } from '@/components/cosmos/motionPref';
 
 const DreamingBrainScene = dynamic(() => import('./DreamingBrainScene'), {
   ssr: false,
@@ -108,15 +109,15 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map.data]);
 
-  // Decide default view mode once on the client
+  const reducedMotion = useMotionReduced();
+  // Decide default view mode on the client; reacts to the motion setting.
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const small = window.innerWidth < 768;
     const webgl = hasWebGL();
     setIsMobile(small);
-    setCanRender3D(webgl && !reduced);
-    if (reduced || !webgl || small) setView('list');
-  }, []);
+    setCanRender3D(webgl && !reducedMotion);
+    setView(webgl && !reducedMotion && !small ? '3d' : 'list');
+  }, [reducedMotion]);
 
   // Poll real brain events
   useEffect(() => {

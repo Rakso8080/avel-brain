@@ -9,6 +9,7 @@ import clsx from 'clsx';
 import { relativeTime, useApi } from '@/lib/client';
 import { Badge, Card, EmptyState, InfoNote, Skeleton } from '@/components/ui';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
+import { useMotionReduced } from '@/components/cosmos/motionPref';
 
 const IdeaTreeScene = dynamic(() => import('./IdeaTreeScene'), {
   ssr: false,
@@ -59,13 +60,13 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
   const [selectedId, setSelectedId] = useState<string | null>(initialSelect ?? null);
   const [category, setCategory] = useState<string | null>(null);
 
+  const reducedMotion = useMotionReduced();
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const small = window.innerWidth < 768;
-    const ok = hasWebGL() && !reduced;
+    const ok = hasWebGL() && !reducedMotion;
     setCan3d(ok);
-    if (!ok || small) setView('list');
-  }, []);
+    setView(ok && !small ? '3d' : 'list');
+  }, [reducedMotion]);
 
   // Refresh the tree periodically so it reflects new, edited or archived ideas
   useEffect(() => {

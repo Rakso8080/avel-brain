@@ -51,6 +51,8 @@ import { AuthProvider, useAuth, type Me } from '@/components/AuthProvider';
 import { ChatPanel } from '@/components/ChatPanel';
 import { Button, Field, InfoNote, Input, Modal, ToastProvider, useToast } from '@/components/ui';
 import { VoiceControl } from '@/components/VoiceControl';
+import { CosmosBackdrop, CosmosRouteFlight } from '@/components/cosmos/CosmosBackdrop';
+import { setMotionReduced, useMotionReduced } from '@/components/cosmos/motionPref';
 
 interface NavItem {
   href: string;
@@ -188,6 +190,7 @@ function Shell({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [clock, setClock] = useState<string | null>(null);
+  const motionReduced = useMotionReduced();
   const overview = useApi<any>('/api/overview');
 
   // Each module gets its own subtle environment light signature.
@@ -280,7 +283,9 @@ function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="relative min-h-screen">
       <div aria-hidden className="cursor-light" />
+      <CosmosBackdrop />
       <ArrivalVeil />
+      <CosmosRouteFlight />
       {/* Mobile sidebar backdrop */}
       <AnimatePresence>
         {mobileOpen ? (
@@ -421,6 +426,22 @@ function Shell({ children }: { children: ReactNode }) {
             </button>
             <button onClick={() => setPaletteOpen(true)} className="rounded-lg p-2 text-mist-300 transition hover:bg-white/8 md:hidden" aria-label="Search">
               <Search size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMotionReduced(!motionReduced)}
+              aria-pressed={motionReduced}
+              title={motionReduced ? 'Turn 3D motion back on' : 'Reduce motion: switch 3D scenes to their list views'}
+              className={clsx(
+                'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition',
+                motionReduced
+                  ? 'border-amber-300/30 bg-amber-400/10 text-amber-200'
+                  : 'border-white/[0.075] bg-white/[0.03] text-mist-400 hover:border-[rgba(var(--env-a),0.32)] hover:bg-white/[0.055] hover:text-mist-100'
+              )}
+            >
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: motionReduced ? '#fbbf24' : '#67e8f9' }} />
+              <span className="hidden sm:inline">{motionReduced ? 'Motion off' : 'Motion on'}</span>
+              <span className="sm:hidden">{motionReduced ? 'Off' : 'Motion'}</span>
             </button>
             <VoiceControl />
             <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-8 shadow-[0_0_24px_-10px_rgba(var(--env-a),0.7)]">

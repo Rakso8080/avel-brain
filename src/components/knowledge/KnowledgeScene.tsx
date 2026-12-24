@@ -382,6 +382,7 @@ function SceneContent({ docs, hoveredId, onHover, onOpen, reducedMotion, bridge 
   });
 
   const hoveredNode = nodes.find((n) => n.doc.id === hovered) ?? null;
+  const focusPos = hoveredNode ? hoveredNode.pos : null;
   const items: CosmosLabelItem[] = hoveredNode
     ? [
         {
@@ -408,6 +409,8 @@ function SceneContent({ docs, hoveredId, onHover, onOpen, reducedMotion, bridge 
         autoRotateSpeed={0.2}
         rotateSpeed={0.45}
         target={[0, 0.02, 0]}
+        focus={focusPos}
+        focusDistance={2.6}
       />
       <ArchiveDriver nodes={nodes} hoveredId={hovered} energyRef={energyRef} pending={pending} />
       <DocLabelProjection bridge={bridge} nodes={nodes} hoveredId={hovered} />

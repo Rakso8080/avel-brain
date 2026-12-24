@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { Boxes, FileText, List } from 'lucide-react';
 import clsx from 'clsx';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
+import { useMotionReduced } from '@/components/cosmos/motionPref';
 
 const KnowledgeScene = dynamic(() => import('./KnowledgeScene'), {
   ssr: false,
@@ -63,16 +64,14 @@ export function KnowledgeConstellation({
   const [hover, setHover] = useState<ConstellationDoc | null>(null);
   const [view, setView] = useState<'3d' | '2d'>('3d');
   const [can3d, setCan3d] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(false);
   const [sceneFailed, setSceneFailed] = useState(false);
+  const reducedMotion = useMotionReduced();
 
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const ok = hasWebGL() && !reduced && window.innerWidth >= 900;
-    setReducedMotion(reduced);
+    const ok = hasWebGL() && !reducedMotion && window.innerWidth >= 900;
     setCan3d(ok);
-    if (!ok) setView('2d');
-  }, []);
+    setView(ok ? '3d' : '2d');
+  }, [reducedMotion]);
 
   const { nodes, folders } = useMemo(() => {
     const shown = docs.slice(0, 48);

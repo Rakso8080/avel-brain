@@ -503,6 +503,9 @@ function TreeContent({
     pending.current.push(spec);
   });
 
+  const selectedPos = selectedId ? positions.get(selectedId) : undefined;
+  const focusPos = selectedPos ? ([selectedPos.x, selectedPos.y, selectedPos.z] as [number, number, number]) : null;
+
   return (
     <>
       <color attach="background" args={[COSMOS_BG]} />
@@ -516,6 +519,8 @@ function TreeContent({
         autoRotate={!selectedId}
         autoRotateSpeed={0.26}
         rotateSpeed={0.5}
+        focus={focusPos}
+        focusDistance={3.6}
       />
       <group ref={rootRef}>
         <CosmosPoints data={data} energyRef={energyRef} sizeK={2.5} near={5.6} far={10.4} breath={0.0022} />

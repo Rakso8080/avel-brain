@@ -404,6 +404,7 @@ function SceneContent({ agents, selectedId, onSelect, halted, mode, bridge }: Pr
   const moonPositions = useRef<THREE.Vector3[]>([]);
   const spinRef = useRef(0.045);
   const ringRef = useRef<THREE.Group>(null);
+  const focusRef = useRef<THREE.Vector3 | null>(null);
 
   const planet = useMemo(() => buildPlanet(high ? 52000 : 18000, PLANET_RADIUS, 771), [high]);
   const ring = useMemo(() => buildRing(high ? 9500 : 3600, 1.42, 2.32, 419), [high]);
@@ -411,6 +412,9 @@ function SceneContent({ agents, selectedId, onSelect, halted, mode, bridge }: Pr
 
   useFrame((_, dt) => {
     if (ringRef.current) ringRef.current.rotation.y += Math.min(0.05, dt) * 0.03;
+    // Camera follows the selected agent's moving moon.
+    const idx = selectedId ? agents.findIndex((a) => a.id === selectedId) : -1;
+    focusRef.current = idx >= 0 ? moonPositions.current[idx] ?? null : null;
   });
 
   return (
@@ -426,6 +430,8 @@ function SceneContent({ agents, selectedId, onSelect, halted, mode, bridge }: Pr
         autoRotateSpeed={0.2}
         rotateSpeed={0.45}
         target={[0, 0, 0]}
+        focusRef={focusRef}
+        focusDistance={2.9}
       />
       <ActivityDriver agents={agents} halted={halted} energyRef={energyRef} errorRef={errorRef} />
       <MoonLabelProjection bridge={bridge} agents={agents} moonPositions={moonPositions} />
