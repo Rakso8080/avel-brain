@@ -17,6 +17,7 @@ import {
 } from '@/lib/neural';
 import { SceneBoundary } from '@/components/three/sceneGuards';
 import type { Quality } from './brainModel';
+import type { BrainMood, BrainView } from './NeuralBrainScene';
 import type { NeuralFeed } from './useNeuralFeed';
 import { agentNamesForRegion, eventsForRegion, regionSummary } from './feedHelpers';
 import { NeuralFallback } from './NeuralFallback';
@@ -84,6 +85,9 @@ export function NeuralInspection({
   onSelect,
   paused,
   onClose,
+  mood = 'calm',
+  view = 'surface',
+  moment = 0,
 }: {
   feed: NeuralFeed;
   can3d: boolean;
@@ -92,6 +96,9 @@ export function NeuralInspection({
   onSelect: (key: RegionKey | null) => void;
   paused: boolean;
   onClose: () => void;
+  mood?: BrainMood;
+  view?: BrainView;
+  moment?: number;
 }) {
   const [mounted, setMounted] = useState(false);
   const [sceneFailed, setSceneFailed] = useState(false);
@@ -216,6 +223,9 @@ export function NeuralInspection({
                   inspect
                   autoRotate={!selected}
                   paused={paused}
+                  mood={mood}
+                  view={view}
+                  moment={moment}
                   onFail={() => setSceneFailed(true)}
                 />
               </SceneBoundary>

@@ -39,6 +39,8 @@ import {
   ShieldCheck,
   Sparkles,
   SquarePlus,
+  Volume2,
+  VolumeX,
   Users,
   X,
   type LucideIcon,
@@ -53,6 +55,7 @@ import { Button, Field, InfoNote, Input, Modal, ToastProvider, useToast } from '
 import { VoiceControl } from '@/components/VoiceControl';
 import { CosmosBackdrop, CosmosRouteFlight } from '@/components/cosmos/CosmosBackdrop';
 import { setMotionReduced, useMotionReduced } from '@/components/cosmos/motionPref';
+import { setSoundEnabled, useSoundEnabled } from '@/components/cosmos/soundPref';
 import { CosmosLiveFeed, CosmosTour } from '@/components/cosmos/CosmosLive';
 import { QuickCapture } from '@/components/QuickCapture';
 
@@ -193,6 +196,7 @@ function Shell({ children }: { children: ReactNode }) {
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [clock, setClock] = useState<string | null>(null);
   const motionReduced = useMotionReduced();
+  const soundOn = useSoundEnabled();
   const overview = useApi<any>('/api/overview');
 
   // Each module gets its own subtle environment light signature.
@@ -419,7 +423,7 @@ function Shell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="space-y-2 border-t border-white/[0.055] p-2.5">
-          {/* Motion setting for phones (the header toggle is desktop-only) */}
+          {/* Motion and sound settings for phones (header toggles are desktop-only) */}
           <button
             type="button"
             onClick={() => setMotionReduced(!motionReduced)}
@@ -431,6 +435,18 @@ function Shell({ children }: { children: ReactNode }) {
               {motionReduced ? '3D motion is off' : '3D motion is on'}
             </span>
             <span className="text-[11px] text-mist-500">{motionReduced ? 'Turn on' : 'Turn off'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoundEnabled(!soundOn)}
+            aria-pressed={soundOn}
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] border border-white/[0.07] bg-white/[0.025] px-2.5 py-2 text-left text-[12.5px] text-mist-200 transition hover:bg-white/[0.05] lg:hidden"
+          >
+            <span className="inline-flex items-center gap-2">
+              <span className={clsx('h-1.5 w-1.5 rounded-full', soundOn ? 'bg-cyan-300' : 'bg-mist-600')} />
+              {soundOn ? '3D sound is on' : '3D sound is off'}
+            </span>
+            <span className="text-[11px] text-mist-500">{soundOn ? 'Turn off' : 'Turn on'}</span>
           </button>
           {/* AI status */}
           <div className="glass-subtle relative flex items-center gap-2.5 overflow-hidden rounded-[6px] px-2.5 py-2">
@@ -509,6 +525,22 @@ function Shell({ children }: { children: ReactNode }) {
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ background: motionReduced ? '#fbbf24' : '#67e8f9' }} />
               <span className="hidden xl:inline">{motionReduced ? 'Motion off' : 'Motion on'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoundEnabled(!soundOn)}
+              aria-pressed={soundOn}
+              aria-label={soundOn ? 'Turn 3D sound off' : 'Turn 3D sound on'}
+              title={soundOn ? 'Turn 3D sound off' : 'Optional 3D sound: soft tones for real brain events (off by default)'}
+              className={clsx(
+                'hidden h-8 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition sm:inline-flex',
+                soundOn
+                  ? 'border-cyan-300/30 bg-cyan-400/10 text-cyan-100'
+                  : 'border-white/[0.075] bg-white/[0.03] text-mist-400 hover:border-[rgba(var(--env-a),0.32)] hover:bg-white/[0.055] hover:text-mist-100'
+              )}
+            >
+              {soundOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
+              <span className="hidden xl:inline">{soundOn ? 'Sound on' : 'Sound off'}</span>
             </button>
             <div className="hidden sm:block">
               <VoiceControl />

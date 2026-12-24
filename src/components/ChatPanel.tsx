@@ -28,6 +28,7 @@ import clsx from 'clsx';
 import { api, ApiClientError, errorMessage, relativeTime } from '@/lib/client';
 import type { Citation } from '@/lib/types';
 import { AvelMark } from '@/components/Brand';
+import { emitAnswerSpark } from '@/components/neural/answerSpark';
 import { Button, InfoNote, Markdown, Spinner } from '@/components/ui';
 
 interface UiTool {
@@ -379,12 +380,14 @@ export function ChatPanel({
         }
         if (sseError) throw new Error(sseError);
         patchAssistant({ pending: false, content: acc, citations: cites, tools: [...tools] });
+        emitAnswerSpark({ sources: cites.length, tools: tools.length, ok: true });
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') {
           patchAssistant({ pending: false, content: acc ? acc + '\n\n_(Stopped.)_' : '_Stopped before an answer was produced._', tools: [...tools] });
         } else {
           const msg = errorMessage(err);
           patchAssistant({ pending: false, error: msg, content: acc, tools: [...tools] });
+          emitAnswerSpark({ sources: cites.length, tools: tools.length, ok: false });
         }
       } finally {
         abortRef.current = null;
@@ -622,7 +625,7 @@ export function ChatPanel({
                         </div>
                       ) : null}
                       {!m.pending && m.citations && m.citations.length > 0 ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <div className="answer-spark mt-3 flex flex-wrap items-center gap-1.5">
                           <span className="mr-1 text-[11px] font-medium uppercase tracking-[0.1em] text-mist-500">Sources</span>
                           {m.citations.map((c) => (
                             <Link

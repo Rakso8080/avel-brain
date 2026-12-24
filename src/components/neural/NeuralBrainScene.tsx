@@ -30,6 +30,23 @@ import {
 } from './brainModel';
 import { loadBrainSurface, subsample, type BrainSurface } from './brainSurface';
 import { regionSummary } from './feedHelpers';
+import { onAnswerSpark } from './answerSpark';
+
+export type BrainMood = 'calm' | 'focused' | 'waiting' | 'error' | 'done';
+export type BrainView = 'surface' | 'heat' | 'flow';
+export interface ReplayCue {
+  nonce: number;
+  region: RegionKey;
+  tone: string;
+}
+
+export const MOOD_STYLE: Record<BrainMood, { color: string; k: number }> = {
+  calm: { color: '#4f7fd8', k: 0.16 },
+  focused: { color: '#7fb6ff', k: 0.55 },
+  waiting: { color: '#ffc266', k: 0.78 },
+  error: { color: '#ff6b7a', k: 0.85 },
+  done: { color: '#6ff0c2', k: 0.72 },
+};
 
 export interface NeuralSceneProps {
   ops: NeuralOp[];
@@ -46,6 +63,14 @@ export interface NeuralSceneProps {
   onReady?: () => void;
   /** Called when the brain asset or WebGL cannot start, so the host can show the 2D fallback. */
   onFail?: () => void;
+  /** Colour mood driven by the real agent/feed state. */
+  mood?: BrainMood;
+  /** X-ray view: surface (default), heat map or flow map. */
+  view?: BrainView;
+  /** One-shot camera moment on a big task completion. Increment to trigger. */
+  moment?: number;
+  /** One-shot replay pulse for the progress timeline. */
+  replay?: ReplayCue | null;
 }
 
 interface FxState {
@@ -61,6 +86,15 @@ interface Anchor {
   pos: V3;
   inv: number; // 1 / (2 * sigma^2)
 }
+
+/** One expanding touch ripple in brain model space. `born` is a performance time in seconds. */
+export interface BrainRipple {
+  pos: [number, number, number];
+  born: number;
+}
+
+const MAX_RIPPLES = 4;
+const RIPPLE_LIFE = 2.2;
 
 /** All anatomical anchors with their region index and falloff radius. */
 const ANCHORS: Anchor[] = REGIONS.flatMap((r) =>
@@ -188,12 +222,23 @@ function BrainPoints({
   surface,
   fx,
   selected,
+  ripples,
+  mood,
+  view,
 }: {
   surface: BrainSurface;
   fx: FxRef;
   selected: RegionKey | null;
+  ripples: React.MutableRefObject<BrainRipple[]>;
+  mood: BrainMood;
+  view: BrainView;
 }) {
   const mat = useRef<THREE.ShaderMaterial>(null);
+  const moodRef = useRef(mood);
+  moodRef.current = mood;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const moodColor = useMemo(() => new THREE.Color(), []);
 
   const geometry = useMemo(() => {
     const { idx, w } = computeWeights(surface.positions, surface.count, false);
@@ -216,6 +261,10 @@ function BrainPoints({
       uSelect: { value: 8 },
       uError: { value: 0 },
       uSizeK: { value: 1.22 },
+      uMood: { value: new THREE.Color('#4f7fd8') },
+      uMoodK: { value: 0.2 },
+      uView: { value: 0 },
+      uRipples: { value: [new THREE.Vector4(0, 0, 0, -1), new THREE.Vector4(0, 0, 0, -1), new THREE.Vector4(0, 0, 0, -1), new THREE.Vector4(0, 0, 0, -1)] },
     }),
     []
   );
@@ -230,6 +279,21 @@ function BrainPoints({
     m.uniforms.uSelect.value = selected ? REGION_BY_KEY[selected].index : 8;
     const en = m.uniforms.uEnergy.value as Float32Array;
     for (let i = 0; i < 8; i++) en[i] = Math.min(2, f.energy[i] + f.pulse[i] * 1.0);
+    const now = performance.now() / 1000;
+    const arr = m.uniforms.uRipples.value as THREE.Vector4[];
+    for (let i = 0; i < MAX_RIPPLES; i++) {
+      const r = ripples.current[i];
+      if (!r) {
+        arr[i].set(0, 0, 0, -1);
+        continue;
+      }
+      arr[i].set(r.pos[0], r.pos[1], r.pos[2], now - r.born);
+    }
+    const ms = MOOD_STYLE[moodRef.current];
+    moodColor.set(ms.color);
+    (m.uniforms.uMood.value as THREE.Color).lerp(moodColor, 0.06);
+    m.uniforms.uMoodK.value += (ms.k - m.uniforms.uMoodK.value) * 0.05;
+    m.uniforms.uView.value = viewRef.current === 'heat' ? 1 : viewRef.current === 'flow' ? 2 : 0;
   });
 
   return (
@@ -248,6 +312,10 @@ function BrainPoints({
           uniform float uSelect;
           uniform float uError;
           uniform float uSizeK;
+          uniform vec3 uMood;
+          uniform float uMoodK;
+          uniform float uView;
+          uniform vec4 uRipples[4];
           attribute vec3 aNormal;
           attribute float aFold;
           attribute float aSeed;
@@ -267,8 +335,22 @@ function BrainPoints({
               aW.y * step(abs(aIdx.y - uSelect), 0.5) +
               aW.z * step(abs(aIdx.z - uSelect), 0.5);
 
+            // Touch ripples: a soft wave of light travels across the surface.
+            float rip = 0.0;
+            for (int i = 0; i < 4; i++) {
+              vec4 r = uRipples[i];
+              if (r.w >= 0.0 && r.w < 2.2) {
+                vec3 dd = position - r.xyz;
+                float dist = length(vec3(dd.x, dd.y * 1.15, dd.z));
+                float radius = r.w * 1.25;
+                float band = exp(-pow((dist - radius) / 0.17, 2.0));
+                rip += band * (1.0 - r.w / 2.2);
+              }
+            }
+            glow = min(glow + rip * 0.85, 2.3);
+
             vec3 n = normalize(aNormal);
-            float breathe = sin(uTime * 0.5 + aSeed * 41.0);
+            float breathe = sin(uTime * (0.5 + 0.35 * uMoodK) + aSeed * 41.0);
             vec3 p = position + n * (breathe * 0.0026 * (0.4 + aFold));
             vec4 world = modelMatrix * vec4(p, 1.0);
             vec4 mv = viewMatrix * world;
@@ -282,7 +364,8 @@ function BrainPoints({
             float sulcus = 1.0 - smoothstep(0.44, 0.66, aFold);
             float lum = 0.03 + crest * 0.72 + pow(ndl, 1.5) * 0.42 + fres * 0.42 + back * 0.05 - sulcus * 0.12;
             lum += glow * (0.07 + crest * 0.11 + fres * 0.06) + selW * 0.28;
-            float twinkle = 0.84 + 0.16 * sin(uTime * (0.6 + aSeed * 1.9) + aSeed * 83.0);
+            lum += rip * 0.55;
+            float twinkle = 0.84 + 0.16 * sin(uTime * (0.6 + aSeed * 1.9) * (1.0 + 0.35 * uMoodK) + aSeed * 83.0);
             lum *= twinkle;
             lum = max(lum, 0.0);
 
@@ -295,10 +378,31 @@ function BrainPoints({
             col = mix(col, ice, smoothstep(0.58, 0.92, lum));
             col += vec3(0.14, 0.45, 1.0) * glow * 0.26 + vec3(0.22, 0.62, 1.0) * selW * 0.24;
             col = mix(col, vec3(1.0, 0.30, 0.36), 0.6 * uError * (0.35 + crest * 0.65));
-            vColor = col;
+
+            // Mood: the whole brain shifts colour with the real agent state.
+            col = mix(col, uMood * (0.45 + 0.55 * lum), 0.42 * uMoodK * (0.35 + 0.65 * min(1.0, lum + glow * 0.4)));
+            col += uMood * (glow * 0.12 + rip * 0.2) * uMoodK;
+
             float depthK = mix(1.0, 0.5, smoothstep(3.0, 4.8, -mv.z));
-            vAlpha = clamp((0.05 + lum * lum * 0.78) * depthK, 0.0, 0.95);
+            float baseAlpha = clamp((0.05 + lum * lum * 0.78) * depthK, 0.0, 0.95);
+
+            // X-ray views: 1 = heat map, 2 = flow map.
+            float heatK = smoothstep(0.5, 0.9, uView) * (1.0 - smoothstep(1.5, 1.9, uView));
+            float flowK = smoothstep(1.5, 1.9, uView);
+            vec3 heatCol = mix(vec3(0.02, 0.07, 0.30), vec3(0.08, 0.62, 1.0), smoothstep(0.0, 0.8, glow));
+            heatCol = mix(heatCol, vec3(1.0, 0.70, 0.25), smoothstep(0.55, 1.15, glow));
+            heatCol = mix(heatCol, vec3(1.0, 0.98, 0.92), smoothstep(1.1, 1.7, glow));
+            heatCol += vec3(0.25, 0.20, 0.05) * selW;
+            heatCol += vec3(1.0, 0.85, 0.5) * rip * 0.7;
+            col = mix(col, heatCol, heatK);
+            col = mix(col, col * 0.34 + vec3(0.05, 0.16, 0.42) * crest * 0.28, flowK);
+            float heatAlpha = clamp(0.05 + glow * 0.5 + rip * 0.4 + selW * 0.3 + crest * 0.06, 0.0, 0.95);
+            float flowAlpha = clamp(baseAlpha * 0.42, 0.0, 0.95);
+            vAlpha = mix(mix(baseAlpha, heatAlpha, heatK), flowAlpha, flowK);
+
+            vColor = col;
             float size = (1.05 + crest * 1.05 + glow * 0.42 + selW * 0.5 + fres * 0.5) * (0.8 + aSeed * 0.45);
+            size *= 1.0 + flowK * 0.0 + heatK * 0.15;
             gl_PointSize = clamp(size * uPixelRatio * uSizeK * (3.2 / max(0.5, -mv.z)), 1.0, 14.0 * uPixelRatio);
           }
         `}
@@ -320,8 +424,12 @@ function BrainPoints({
 }
 
 /** Sparse deep points inside the brain volume: the light glowing from within. */
-function CorePoints({ surface, fx }: { surface: BrainSurface; fx: FxRef }) {
+function CorePoints({ surface, fx, mood, view }: { surface: BrainSurface; fx: FxRef; mood: BrainMood; view: BrainView }) {
   const mat = useRef<THREE.ShaderMaterial>(null);
+  const moodRef = useRef(mood);
+  moodRef.current = mood;
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
   const geometry = useMemo(() => {
     const { idx, w } = computeWeights(surface.corePositions, surface.coreCount, true);
@@ -340,9 +448,13 @@ function CorePoints({ surface, fx }: { surface: BrainSurface; fx: FxRef }) {
       uPixelRatio: { value: 1 },
       uEnergy: { value: new Float32Array(8) },
       uError: { value: 0 },
+      uMood: { value: new THREE.Color('#4f7fd8') },
+      uMoodK: { value: 0.2 },
+      uView: { value: 0 },
     }),
     []
   );
+  const moodColor = useMemo(() => new THREE.Color(), []);
 
   useFrame((state, dt) => {
     const m = mat.current;
@@ -353,6 +465,11 @@ function CorePoints({ surface, fx }: { surface: BrainSurface; fx: FxRef }) {
     m.uniforms.uError.value = f.error;
     const en = m.uniforms.uEnergy.value as Float32Array;
     for (let i = 0; i < 8; i++) en[i] = Math.min(2, f.energy[i] + f.pulse[i] * 1.0);
+    const ms = MOOD_STYLE[moodRef.current];
+    moodColor.set(ms.color);
+    (m.uniforms.uMood.value as THREE.Color).lerp(moodColor, 0.06);
+    m.uniforms.uMoodK.value += (ms.k - m.uniforms.uMoodK.value) * 0.05;
+    m.uniforms.uView.value = viewRef.current === 'heat' ? 1 : viewRef.current === 'flow' ? 2 : 0;
   });
 
   return (
@@ -368,6 +485,9 @@ function CorePoints({ surface, fx }: { surface: BrainSurface; fx: FxRef }) {
           uniform float uPixelRatio;
           uniform float uEnergy[8];
           uniform float uError;
+          uniform vec3 uMood;
+          uniform float uMoodK;
+          uniform float uView;
           attribute float aSeed;
           attribute vec3 aIdx;
           attribute vec3 aW;
@@ -377,7 +497,7 @@ function CorePoints({ surface, fx }: { surface: BrainSurface; fx: FxRef }) {
           void main() {
             int i0 = int(floor(aIdx.x + 0.5));
             float glow = min(aW.x * engAt(i0), 1.6);
-            float drift = sin(uTime * 0.32 + aSeed * 57.0);
+            float drift = sin(uTime * (0.32 + 0.2 * uMoodK) + aSeed * 57.0);
             vec3 p = position + vec3(drift * 0.012, cos(uTime * 0.27 + aSeed * 31.0) * 0.010, 0.0);
             vec4 mv = modelViewMatrix * vec4(p, 1.0);
             gl_Position = projectionMatrix * mv;
@@ -385,8 +505,11 @@ function CorePoints({ surface, fx }: { surface: BrainSurface; fx: FxRef }) {
             vColor = mix(vec3(0.012, 0.050, 0.260), vec3(0.080, 0.300, 0.950), clamp(glow * 0.8 + 0.18, 0.0, 1.0));
             vColor += vec3(0.55, 0.80, 1.0) * glow * 0.35;
             vColor = mix(vColor, vec3(1.0, 0.28, 0.34), 0.5 * uError);
-            vAlpha = (0.020 + 0.024 * aSeed + glow * 0.032) * pulse;
-            float size = (4.5 + aSeed * 6.5 + glow * 2.6);
+            vColor = mix(vColor, uMood, 0.4 * uMoodK * (0.3 + glow * 0.7));
+            float flowK = smoothstep(1.5, 1.9, uView);
+            vColor = mix(vColor, vColor * 0.45, flowK);
+            vAlpha = (0.020 + 0.024 * aSeed + glow * 0.032) * pulse * (1.0 - 0.55 * flowK);
+            float size = (4.5 + aSeed * 6.5 + glow * 2.6) * (1.0 - 0.35 * flowK);
             gl_PointSize = clamp(size * uPixelRatio * (3.2 / max(0.5, -mv.z)), 2.0, 40.0 * uPixelRatio);
           }
         `}
@@ -498,8 +621,10 @@ interface TrailStream {
 const WHITE_ICE = new THREE.Color(0.78, 0.9, 1.0);
 const SIGNAL_CYAN = new THREE.Color(0.08, 0.6, 1.0);
 
-function SignalTrails({ fx, pending }: { fx: FxRef; pending: React.MutableRefObject<SignalSpawn[]> }) {
+function SignalTrails({ fx, pending, flow }: { fx: FxRef; pending: React.MutableRefObject<SignalSpawn[]>; flow: boolean }) {
   const mat = useRef<THREE.ShaderMaterial>(null);
+  const flowRef = useRef(flow);
+  flowRef.current = flow;
   const point: V3 = useMemo(() => [0, 0, 0], []);
   const streams = useMemo<TrailStream[]>(
     () =>
@@ -532,12 +657,13 @@ function SignalTrails({ fx, pending }: { fx: FxRef; pending: React.MutableRefObj
   }, []);
   useEffect(() => () => geometry.dispose(), [geometry]);
 
-  const uniforms = useMemo(() => ({ uPixelRatio: { value: 1 } }), []);
+  const uniforms = useMemo(() => ({ uPixelRatio: { value: 1 }, uFlow: { value: 0 } }), []);
 
   useFrame((state, dt) => {
     const m = mat.current;
     if (!m) return;
     m.uniforms.uPixelRatio.value = Math.min(2, state.gl.getPixelRatio());
+    m.uniforms.uFlow.value += ((flowRef.current ? 1 : 0) - m.uniforms.uFlow.value) * 0.08;
     const dtc = Math.min(0.05, Math.max(0.001, dt));
     const f = fx.current;
 
@@ -633,6 +759,7 @@ function SignalTrails({ fx, pending }: { fx: FxRef; pending: React.MutableRefObj
         blending={THREE.AdditiveBlending}
         vertexShader={/* glsl */ `
           uniform float uPixelRatio;
+          uniform float uFlow;
           attribute vec3 aColor;
           attribute float aAlpha;
           attribute float aSize;
@@ -641,9 +768,9 @@ function SignalTrails({ fx, pending }: { fx: FxRef; pending: React.MutableRefObj
           void main() {
             vec4 mv = modelViewMatrix * vec4(position, 1.0);
             gl_Position = projectionMatrix * mv;
-            gl_PointSize = clamp(aSize * uPixelRatio * (3.0 / max(0.5, -mv.z)), 1.0, 26.0 * uPixelRatio);
+            gl_PointSize = clamp(aSize * (1.0 + uFlow * 0.8) * uPixelRatio * (3.0 / max(0.5, -mv.z)), 1.0, 26.0 * uPixelRatio);
             vColor = aColor;
-            vA = aAlpha;
+            vA = min(1.0, aAlpha * (1.0 + uFlow * 0.45));
           }
         `}
         fragmentShader={/* glsl */ `
@@ -665,6 +792,121 @@ function SignalTrails({ fx, pending }: { fx: FxRef; pending: React.MutableRefObj
 }
 
 // ---------------------------------------------------------------------------
+// Touch ripples: tap or drag sends a ring of light across the brain
+// ---------------------------------------------------------------------------
+
+function BrainRipples({ ripples }: { ripples: React.MutableRefObject<BrainRipple[]> }) {
+  const { camera, gl } = useThree();
+  const ringRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const matRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+
+  useEffect(() => {
+    const dom = gl.domElement;
+    const ndc = new THREE.Vector2();
+    const ray = new THREE.Raycaster();
+    const n = new THREE.Vector3();
+    const hit = new THREE.Vector3();
+    let dragging = false;
+    let last = 0;
+    const spawn = (e: PointerEvent) => {
+      const now = performance.now() / 1000;
+      if (now - last < 0.16) return;
+      last = now;
+      const rect = dom.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      camera.getWorldDirection(n);
+      n.negate();
+      const denom = ray.ray.direction.dot(n);
+      if (Math.abs(denom) < 1e-4) return;
+      const t = -ray.ray.origin.dot(n) / denom;
+      if (!Number.isFinite(t) || t <= 0) return;
+      ray.ray.at(t, hit);
+      if (hit.length() > 1.35) hit.setLength(1.35);
+      const list = ripples.current;
+      list.unshift({ pos: [hit.x, hit.y, hit.z], born: now });
+      if (list.length > MAX_RIPPLES) list.length = MAX_RIPPLES;
+    };
+    const onDown = (e: PointerEvent) => {
+      dragging = true;
+      spawn(e);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (dragging) spawn(e);
+    };
+    const onUp = () => {
+      dragging = false;
+    };
+    dom.addEventListener('pointerdown', onDown);
+    dom.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      dom.removeEventListener('pointerdown', onDown);
+      dom.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [camera, gl, ripples]);
+
+  useFrame(({ camera: cam }) => {
+    const now = performance.now() / 1000;
+    const list = ripples.current;
+    for (let i = 0; i < MAX_RIPPLES; i++) {
+      const mesh = ringRefs.current[i];
+      const mat = matRefs.current[i];
+      if (!mesh || !mat) continue;
+      const r = list[i];
+      if (!r) {
+        mesh.visible = false;
+        continue;
+      }
+      const age = now - r.born;
+      if (age > RIPPLE_LIFE) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.visible = true;
+      mesh.position.set(r.pos[0], r.pos[1], r.pos[2]);
+      const k = age / RIPPLE_LIFE;
+      mesh.scale.setScalar(0.16 + k * 0.95);
+      mesh.quaternion.copy(cam.quaternion);
+      mat.opacity = (1 - k) * (1 - k) * 0.6;
+    }
+  });
+
+  return (
+    <group>
+      {Array.from({ length: MAX_RIPPLES }).map((_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            ringRefs.current[i] = el;
+          }}
+          visible={false}
+        >
+          <ringGeometry args={[0.86, 1, 56]} />
+          <meshBasicMaterial
+            ref={(m) => {
+              matRefs.current[i] = m;
+            }}
+            color="#9fd8ff"
+            transparent
+            opacity={0}
+            depthWrite={false}
+            depthTest={false}
+            blending={THREE.AdditiveBlending}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Camera
 // ---------------------------------------------------------------------------
 
@@ -673,17 +915,28 @@ function CameraRig({
   inspect,
   autoRotate,
   paused,
+  moment = 0,
 }: {
   focus: RegionKey | null;
   inspect: boolean;
   autoRotate: boolean;
   paused: boolean;
+  moment?: number;
 }) {
   const controls = useRef<any>(null);
   const { camera } = useThree();
   const goalPos = useRef(DEFAULT_CAM.clone());
   const goalTarget = useRef(DEFAULT_TARGET.clone());
   const moving = useRef(false);
+  // One-shot camera moment on a big task completion: a short dolly in and back.
+  const momentT = useRef(0);
+  const lastMoment = useRef(moment);
+  useEffect(() => {
+    if (moment !== lastMoment.current) {
+      lastMoment.current = moment;
+      if (moment > 0) momentT.current = 1;
+    }
+  }, [moment]);
 
   useEffect(() => {
     if (focus) {
@@ -707,14 +960,27 @@ function CameraRig({
   useFrame((_, dt) => {
     const c = controls.current;
     if (!c) return;
+    const dtc = Math.min(0.05, Math.max(0.001, dt));
     if (moving.current) {
-      const k = 1 - Math.exp(-Math.min(0.05, dt) * 3.0);
+      const k = 1 - Math.exp(-dtc * 3.0);
       camera.position.lerp(goalPos.current, k);
       c.target.lerp(goalTarget.current, k);
       if (camera.position.distanceTo(goalPos.current) < 0.015 && c.target.distanceTo(goalTarget.current) < 0.015) {
         moving.current = false;
       }
       c.update();
+    }
+    if (momentT.current > 0) {
+      momentT.current = Math.max(0, momentT.current - dtc / 1.8);
+      const k = Math.sin(Math.PI * (1 - momentT.current));
+      if (k > 0.001) {
+        const offset = camera.position.clone().sub(c.target);
+        const dolly = 1 - 0.14 * k;
+        offset.multiplyScalar(dolly);
+        offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.085 * k);
+        camera.position.copy(c.target).add(offset);
+        c.update();
+      }
     }
   });
 
@@ -890,6 +1156,10 @@ function SceneContent({
   onReady,
   surface,
   bridge,
+  mood = 'calm',
+  view = 'surface',
+  moment = 0,
+  replay = null,
 }: NeuralSceneProps & { surface: BrainSurface; bridge: React.MutableRefObject<LabelBridge> }) {
   const high = quality === 'high';
   useEffect(() => {
@@ -905,6 +1175,32 @@ function SceneContent({
   const seenInit = useRef(false);
   const seen = useRef<Set<number>>(new Set());
   const tmpVec = useMemo(() => new THREE.Vector3(), []);
+  const ripples = useRef<BrainRipple[]>([]);
+
+  // A finished chat answer sends a spark from the region that produced it.
+  useEffect(
+    () =>
+      onAnswerSpark((spark) => {
+        const key: RegionKey = !spark.ok ? 'output' : spark.sources > 0 ? 'research' : spark.tools > 0 ? 'reasoning' : 'output';
+        const idx = REGION_BY_KEY[key].index;
+        fx.current.pulse[idx] = Math.min(1.6, fx.current.pulse[idx] + 1.1);
+        pending.current.push({ from: 'input', to: key, tone: 'reasoning' });
+        pending.current.push({ from: key, to: 'outside', tone: 'output' });
+      }),
+    []
+  );
+
+  // Replay timeline: one real past event pulses its region again.
+  const lastReplay = useRef(0);
+  useEffect(() => {
+    if (!replay || replay.nonce === lastReplay.current) return;
+    lastReplay.current = replay.nonce;
+    const idx = REGION_BY_KEY[replay.region]?.index;
+    if (idx === undefined) return;
+    fx.current.pulse[idx] = Math.min(1.8, fx.current.pulse[idx] + 1.4);
+    pending.current.push({ from: replay.region, to: 'outside', tone: replay.tone });
+    pending.current.push({ from: 'input', to: replay.region, tone: 'research' });
+  }, [replay]);
 
   // Turn real backend events into travelling signals and region pulses.
   useEffect(() => {
@@ -956,11 +1252,12 @@ function SceneContent({
     <>
       <color attach="background" args={['#01030a']} />
       <Atmosphere />
-      <CameraRig focus={focus} inspect={inspect} autoRotate={autoRotate} paused={paused} />
+      <CameraRig focus={focus} inspect={inspect} autoRotate={autoRotate} paused={paused} moment={moment} />
       <CoreDynamics fx={fx} opsRef={opsRef} phaseRef={phaseRef} />
+      <BrainRipples ripples={ripples} />
       <group>
-        <CorePoints surface={surface} fx={fx} />
-        <BrainPoints surface={surface} fx={fx} selected={selected} />
+        <CorePoints surface={surface} fx={fx} mood={mood} view={view} />
+        <BrainPoints surface={surface} fx={fx} selected={selected} ripples={ripples} mood={mood} view={view} />
         {REGIONS.map((r) =>
           r.centers.map((c, side) => (
             <mesh
@@ -983,7 +1280,7 @@ function SceneContent({
             </mesh>
           ))
         )}
-        <SignalTrails fx={fx} pending={pending} />
+        <SignalTrails fx={fx} pending={pending} flow={view === 'flow'} />
       </group>
       {/* The composer also supplies the tone-mapping + colour-space output pass, so every device sees the same palette. */}
       <EffectComposer multisampling={0} enableNormalPass={false}>

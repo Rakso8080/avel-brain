@@ -1169,6 +1169,8 @@ export interface CosmosLabelItem {
   sub?: string;
   selected?: boolean;
   onSelect?: () => void;
+  /** Optional real facts shown in a holographic card when the item is selected. */
+  detail?: string[];
 }
 
 /** Projects a world anchor and its label anchor to screen pixels. */
@@ -1342,6 +1344,24 @@ export function CosmosLabels({
               style={{ color: it.selected ? it.accent : '#879cb6' }}
             >
               {it.sub}
+            </span>
+          ) : null}
+          {it.selected && it.detail && it.detail.length > 0 ? (
+            <span
+              className="holo-scan relative mt-1.5 flex w-[168px] max-w-[168px] flex-col gap-1 overflow-hidden rounded-[4px] border px-2 py-1.5 text-left"
+              style={{
+                borderColor: `${it.accent}66`,
+                background: `linear-gradient(135deg, ${it.accent}1f, rgba(4, 10, 20, 0.9) 55%, ${it.accent}12)`,
+                boxShadow: `0 0 18px -6px ${it.accent}99, inset 0 1px 0 rgba(255,255,255,0.12)`,
+                transform: 'perspective(420px) rotateX(8deg)',
+              }}
+            >
+              {it.detail.map((line, i) => (
+                <span key={i} className="flex items-start gap-1.5 font-mono text-[7.5px] uppercase leading-[1.35] tracking-[0.1em] text-[#cfe6ff]">
+                  <span className="mt-[3px] h-[3px] w-[3px] shrink-0 rotate-45" style={{ background: it.accent }} />
+                  <span className="normal-case tracking-normal text-[9.5px] text-[#dcecff]">{line}</span>
+                </span>
+              ))}
             </span>
           ) : null}
         </button>

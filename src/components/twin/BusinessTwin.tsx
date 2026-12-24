@@ -78,6 +78,9 @@ export function BusinessTwin() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | TwinNodeType>('all');
   const [query, setQuery] = useState('');
+  // What-if preview: a hypothetical scale for one real cluster. Never saved.
+  const [whatIfType, setWhatIfType] = useState<TwinNodeType | null>(null);
+  const [whatIfPct, setWhatIfPct] = useState(100);
 
   useEffect(() => {
     const webgl = hasWebGL();
@@ -229,6 +232,58 @@ export function BusinessTwin() {
             ? 'The graph is capped for performance; counts in the workspace may be higher. Use the 2D list or underlying modules for the complete sets.'
             : 'Every node is a real workspace record and every line is a saved link or foreign key.'}
         </p>
+        {use3d ? (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2">
+            <span className="font-mono text-[8.5px] font-medium uppercase tracking-[0.18em] text-mist-500">What-if preview</span>
+            <Select
+              value={whatIfType ?? ''}
+              onChange={(e) => {
+                const v = e.target.value as TwinNodeType | '';
+                setWhatIfType(v || null);
+                if (!v) setWhatIfPct(100);
+              }}
+              className="w-auto min-w-[140px]"
+              aria-label="What-if cluster to scale"
+            >
+              <option value="">Off</option>
+              {TYPE_ORDER.filter((t) => countsByType[t]).map((t) => (
+                <option key={t} value={t}>
+                  {TYPE_LABELS[t]} ({countsByType[t]})
+                </option>
+              ))}
+            </Select>
+            <input
+              type="range"
+              min={50}
+              max={180}
+              step={5}
+              value={whatIfPct}
+              disabled={!whatIfType}
+              onChange={(e) => setWhatIfPct(Number(e.target.value))}
+              aria-label="What-if scale percent"
+              className="h-1.5 w-[130px] accent-sky-400 disabled:opacity-40"
+            />
+            <span className="font-mono text-[10px] tabular-nums text-mist-300">{whatIfPct}%</span>
+            {whatIfType && whatIfPct !== 100 ? (
+              <button
+                type="button"
+                onClick={() => setWhatIfPct(100)}
+                className="rounded-[4px] border border-white/10 px-2 py-0.5 text-[10px] text-mist-300 transition hover:text-mist-50"
+              >
+                Reset
+              </button>
+            ) : null}
+            <span className="w-full text-[10.5px] leading-relaxed text-mist-500">
+              {whatIfType ? (
+                <>
+                  Preview only: [{TYPE_LABELS[whatIfType]}] at {whatIfPct}% of today&apos;s spread. No data is saved. Ghost stars mark today&apos;s positions.
+                </>
+              ) : (
+                'Pick a cluster and drag the slider to see a hypothetical size change. Ghost stars mark today\u2019s positions. No data is saved.'
+              )}
+            </span>
+          </div>
+        ) : null}
       </Card>
 
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -248,7 +303,14 @@ export function BusinessTwin() {
             ) : use3d ? (
               <div className="absolute inset-0 z-10">
                 <SceneBoundary onError={() => setFailed(true)}>
-                  <TwinScene nodes={visibleNodes} links={visibleLinks} selectedId={selectedId && visibleIds.has(selectedId) ? selectedId : null} onSelect={selectNode} reducedMotion={reducedMotion} />
+                  <TwinScene
+                    nodes={visibleNodes}
+                    links={visibleLinks}
+                    selectedId={selectedId && visibleIds.has(selectedId) ? selectedId : null}
+                    onSelect={selectNode}
+                    reducedMotion={reducedMotion}
+                    whatIf={whatIfType && countsByType[whatIfType] ? { type: whatIfType, factor: whatIfPct / 100 } : null}
+                  />
                 </SceneBoundary>
               </div>
             ) : (

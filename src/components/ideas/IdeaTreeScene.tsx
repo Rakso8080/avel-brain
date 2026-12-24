@@ -255,9 +255,21 @@ function buildTreePoints(layouts: CatLayout[], twigs: TwigSpec[], total: number,
       const l = layouts[Math.floor(rand() * layouts.length)];
       const dim = dimOf(l.category);
       const col = new THREE.Color(l.color);
+      let crownAmt = dim < 1 ? 0.04 : 0.28;
       if (l.ideas.length > 0 && rand() < 0.45) {
         const idea = l.ideas[Math.floor(rand() * l.ideas.length)];
         base.copy(idea.pos);
+        // Leaves that grow with the business: gold for validated and building ideas.
+        if (idea.status === 'validated' || idea.status === 'building') {
+          col.set('#ffd166');
+          crownAmt = dim < 1 ? 0.06 : 0.58;
+        } else if (idea.status === 'parked') {
+          col.set('#63758f');
+          crownAmt = dim < 1 ? 0.03 : 0.14;
+        } else if (idea.status === 'archived') {
+          col.set('#4b5b72');
+          crownAmt = dim < 1 ? 0.02 : 0.08;
+        }
       } else {
         const t = 0.55 + rand() * 0.55;
         bezier(l.start, l.ctrl, l.end, t, base);
@@ -290,7 +302,7 @@ function buildTreePoints(layouts: CatLayout[], twigs: TwigSpec[], total: number,
         seed: rand(),
         size: (0.6 + 0.62 * Math.pow(rand(), 2)) * (dim < 1 ? 0.75 : 1),
         tint: [col.r, col.g, col.b],
-        tintAmt: dim < 1 ? 0.04 : 0.28,
+        tintAmt: crownAmt,
       });
     }
   }
@@ -453,6 +465,20 @@ function TreeContent({
           glow = !hasScore ? 0.18 : 0.26 + scoreK * 0.62;
           size = !hasScore ? 0.9 : 0.85 + scoreK * 0.5;
         }
+        if (colorMode === 'status') {
+          // Gold leaves for ideas that grow the business; parked ideas fade back.
+          if (idea.status === 'validated' || idea.status === 'building') {
+            color = '#ffd166';
+            glow = Math.min(1.15, glow + 0.24);
+            size = 1.14;
+          } else if (idea.status === 'parked') {
+            glow *= 0.5;
+            size = 0.84;
+          } else if (idea.status === 'archived') {
+            glow *= 0.42;
+            size = 0.78;
+          }
+        }
         if (dimmed) glow = 0.08;
         out.push({ key: idea.id, pos: [idea.pos.x, idea.pos.y, idea.pos.z], color, glow, size });
       }
@@ -462,6 +488,8 @@ function TreeContent({
 
   // Selected / hovered / filtered extra glow per star.
   const glowRef = useRef<Record<string, number> | null>({});
+  const glowBaseRef = useRef<Record<string, number>>({});
+  const growthRef = useRef(0.15);
   const glowMap = useMemo(() => {
     const m: Record<string, number> = {};
     for (const l of layouts) {
@@ -473,13 +501,23 @@ function TreeContent({
     }
     return m;
   }, [layouts, selectedId, hoveredId, dimSet]);
-  glowRef.current = glowMap;
+  glowBaseRef.current = glowMap;
+  // New or changed ideas grow in instead of popping in at full size.
+  useEffect(() => {
+    growthRef.current = 0.12;
+  }, [ideas]);
   energyRef.current = selectedId ? 0.55 : hoveredId ? 0.4 : 0.18;
 
   // Travelling particle streams along real links.
   const pending = useTrailQueue();
   const acc = useRef(0);
   useFrame((state, dt) => {
+    const dtc = Math.min(0.05, Math.max(0.001, dt));
+    growthRef.current = Math.min(1, growthRef.current + dtc * 0.55);
+    const grow = 0.15 + 0.85 * growthRef.current;
+    const baseGlow = glowBaseRef.current;
+    const outGlow = glowRef.current ?? (glowRef.current = {});
+    for (const k of Object.keys(baseGlow)) outGlow[k] = baseGlow[k] * grow;
     energyRef.current = selectedId ? 0.55 : hoveredId ? 0.4 : 0.18;
     if (rootRef.current) {
       const t = state.clock.elapsedTime;
@@ -617,10 +655,17 @@ export default function IdeaTreeScene(props: Props) {
     () =>
       labelIdeas.map((idea) => ({
         key: idea.id,
-        accent: STATUS_COLORS[idea.status] || '#63a6ff',
+        accent: idea.status === 'validated' || idea.status === 'building' ? '#ffd166' : STATUS_COLORS[idea.status] || '#63a6ff',
         title: idea.name.length > 26 ? `${idea.name.slice(0, 25)}…` : idea.name,
         sub: idea.status,
         selected: idea.id === props.selectedId,
+        detail:
+          idea.id === props.selectedId
+            ? [
+                `${idea.category || 'Uncategorized'} · ${idea.status}`,
+                idea.score != null ? `Score ${idea.score.toFixed(1)} / 10` : 'No score yet',
+              ]
+            : undefined,
         onSelect: () => props.onSelect(props.selectedId === idea.id ? null : idea.id),
       })),
     [labelIdeas, props]

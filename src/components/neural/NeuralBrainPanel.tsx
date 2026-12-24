@@ -3,14 +3,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import clsx from 'clsx';
-import { Maximize2 } from 'lucide-react';
-import { PHASE_META, type RegionKey } from '@/lib/neural';
+import { History, Maximize2, RotateCcw, X } from 'lucide-react';
+import { PHASE_META, REGION_BY_KEY, relativeAge, type NeuralEvent, type RegionKey } from '@/lib/neural';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
+import { playBrainTone, useSoundEnabled } from '@/components/cosmos/soundPref';
 import type { Quality } from './brainModel';
+import type { BrainMood, BrainView, ReplayCue } from './NeuralBrainScene';
 import { useNeuralFeed } from './useNeuralFeed';
 import { NeuralFallback } from './NeuralFallback';
 import { NeuralLegend } from './NeuralLegend';
 import { NeuralInspection } from './NeuralInspection';
+
+const VIEWS: { key: BrainView; label: string }[] = [
+  { key: 'surface', label: 'Surface' },
+  { key: 'heat', label: 'Heat' },
+  { key: 'flow', label: 'Flow' },
+];
+
+function moodForPhase(phase: NeuralFeedPhase): BrainMood {
+  if (phase === 'waiting') return 'waiting';
+  if (phase === 'error' || phase === 'halted') return 'error';
+  if (phase === 'completed') return 'done';
+  if (phase === 'working') return 'focused';
+  return 'calm';
+}
+
+type NeuralFeedPhase = ReturnType<typeof useNeuralFeed>['phase'];
 
 const NeuralBrainScene = dynamic(() => import('./NeuralBrainScene'), { ssr: false });
 
@@ -37,7 +55,73 @@ export function NeuralBrainPanel({
   const [selected, setSelected] = useState<RegionKey | null>(null);
   const [phone, setPhone] = useState(false);
   const [want3d, setWant3d] = useState(false);
+  const [view, setView] = useState<BrainView>('surface');
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [replayIdx, setReplayIdx] = useState(0);
+  const [replayCue, setReplayCue] = useState<ReplayCue | null>(null);
+  const [moment, setMoment] = useState(0);
+  const soundOn = useSoundEnabled();
   const handleReady = useCallback(() => setReady(true), []);
+  const history = useMemo(() => [...feed.recent].sort((a, b) => a.id - b.id).slice(-40), [feed.recent]);
+  const replayEvent: NeuralEvent | null = history[replayIdx] ?? null;
+
+  const triggerReplay = useCallback(
+    (idx: number) => {
+      const ev = history[idx];
+      if (!ev) return;
+      setReplayIdx(idx);
+      setReplayCue((c) => ({ nonce: (c?.nonce ?? 0) + 1, region: ev.region, tone: ev.tone }));
+    },
+    [history]
+  );
+
+  // Big task completions trigger a short camera moment (with a cooldown).
+  const lastMomentId = useRef<number | null>(null);
+  const lastMomentAt = useRef(0);
+  useEffect(() => {
+    const newest = feed.recent[0];
+    if (!newest) return;
+    if (lastMomentId.current === null) {
+      lastMomentId.current = newest.id;
+      return;
+    }
+    if (newest.id === lastMomentId.current) return;
+    lastMomentId.current = newest.id;
+    if (newest.status === 'complete' && newest.tone !== 'neutral') {
+      const now = Date.now();
+      if (now - lastMomentAt.current > 20000) {
+        lastMomentAt.current = now;
+        setMoment((n) => n + 1);
+      }
+    }
+  }, [feed.recent]);
+
+  // Optional sound: off by default. Soft tones follow real feed events.
+  const lastSoundId = useRef<number | null>(null);
+  const lastToneAt = useRef(0);
+  useEffect(() => {
+    const newest = feed.recent[0];
+    if (!newest) return;
+    if (lastSoundId.current === null) {
+      lastSoundId.current = newest.id;
+      return;
+    }
+    if (lastSoundId.current === newest.id) return;
+    lastSoundId.current = newest.id;
+    if (!soundOn) return;
+    const now = Date.now();
+    if (now - lastToneAt.current < 420) return;
+    lastToneAt.current = now;
+    playBrainTone(
+      newest.status === 'failed' || newest.tone === 'error'
+        ? 'error'
+        : newest.tone === 'approval' || newest.status === 'waiting'
+          ? 'waiting'
+          : newest.status === 'complete'
+            ? 'done'
+            : 'signal'
+    );
+  }, [feed.recent, soundOn]);
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -61,6 +145,7 @@ export function NeuralBrainPanel({
   }, []);
 
   const meta = PHASE_META[feed.phase];
+  const mood = moodForPhase(feed.phase);
   // Phones start on the light list view. The 3D brain loads only after a tap.
   const show3d = can3d && !sceneFailed && (!phone || want3d);
   const canShow3d = can3d && (!phone || want3d);
@@ -123,6 +208,10 @@ export function NeuralBrainPanel({
                   inspect={false}
                   autoRotate
                   paused={paused}
+                  mood={mood}
+                  view={view}
+                  moment={moment}
+                  replay={replayCue}
                   onReady={handleReady}
                   onFail={() => setSceneFailed(true)}
                 />
@@ -185,6 +274,86 @@ export function NeuralBrainPanel({
             </div>
           </div>
 
+          {show3d ? (
+            <div className="absolute inset-x-2 bottom-3 z-20 flex flex-col items-center gap-1.5">
+              {replayOpen && replayEvent ? (
+                <div className="pointer-events-auto w-full max-w-[420px] rounded-lg border border-white/10 bg-[#040a14]/92 px-3 py-2 shadow-[0_18px_40px_-18px_rgba(0,0,0,0.9)] backdrop-blur-md">
+                  <div className="flex items-center gap-2">
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: REGION_BY_KEY[replayEvent.region].color, boxShadow: `0 0 7px ${REGION_BY_KEY[replayEvent.region].color}` }} />
+                    <p className="min-w-0 flex-1 truncate text-[11px] text-mist-100">{replayEvent.label}</p>
+                    <span className="shrink-0 font-mono text-[8px] uppercase tracking-[0.12em] text-mist-500">{relativeAge(replayEvent.created_at)}</span>
+                    <button
+                      type="button"
+                      onClick={() => setReplayOpen(false)}
+                      aria-label="Close replay timeline"
+                      className="rounded p-0.5 text-mist-500 transition hover:text-mist-100"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, history.length - 1)}
+                    value={replayIdx}
+                    onChange={(e) => triggerReplay(Number(e.target.value))}
+                    aria-label="Replay workspace progress timeline"
+                    className="mt-2 w-full accent-sky-400"
+                  />
+                  <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[8px] uppercase tracking-[0.12em] text-mist-500">
+                    <span>
+                      {replayIdx + 1} / {history.length}
+                    </span>
+                    <span className="truncate">
+                      {REGION_BY_KEY[replayEvent.region].short} · {replayEvent.status}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => triggerReplay(history.length - 1)}
+                      className="inline-flex items-center gap-1 transition hover:text-mist-100"
+                    >
+                      <RotateCcw size={9} /> Latest
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 rounded-md border border-white/[0.08] bg-[#040910]/75 p-0.5 backdrop-blur">
+                {VIEWS.map((v) => (
+                  <button
+                    key={v.key}
+                    type="button"
+                    onClick={() => setView(v.key)}
+                    aria-pressed={view === v.key}
+                    title={v.key === 'surface' ? 'Normal brain surface' : v.key === 'heat' ? 'X-ray heat map of live activity' : 'X-ray flow map: signals and paths'}
+                    className={clsx(
+                      'rounded-[4px] px-2 py-1 text-[10px] font-medium transition',
+                      view === v.key ? 'bg-sky-500/25 text-sky-50' : 'text-mist-400 hover:text-mist-100'
+                    )}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+                {history.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!replayOpen) triggerReplay(history.length - 1);
+                      setReplayOpen((o) => !o);
+                    }}
+                    aria-expanded={replayOpen}
+                    title="Replay real workspace progress on the brain"
+                    className={clsx(
+                      'inline-flex items-center gap-1 rounded-[4px] px-2 py-1 text-[10px] font-medium transition',
+                      replayOpen ? 'bg-amber-400/20 text-amber-100' : 'text-mist-400 hover:text-mist-100'
+                    )}
+                  >
+                    <History size={10} /> Replay
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           {show3d && !ready ? (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
               <span className="font-mono text-[9px] uppercase tracking-[0.24em] text-mist-500">Calibrating neural core…</span>
@@ -192,8 +361,8 @@ export function NeuralBrainPanel({
           ) : null}
 
           {show3d && ready ? (
-            <div className="pointer-events-none absolute bottom-3 right-5 z-10 hidden font-mono text-[8px] uppercase tracking-[0.16em] text-mist-500 sm:right-6 sm:block">
-              Drag to orbit · Click a region
+            <div className="pointer-events-none absolute bottom-10 right-4 z-10 hidden font-mono text-[8px] uppercase tracking-[0.16em] text-mist-500 sm:block">
+              Drag to orbit · Tap to ripple
             </div>
           ) : null}
 
@@ -222,6 +391,9 @@ export function NeuralBrainPanel({
           selected={selected}
           onSelect={setSelected}
           paused={!tabVisible}
+          mood={mood}
+          view={view}
+          moment={moment}
           onClose={closeInspect}
         />
       ) : null}

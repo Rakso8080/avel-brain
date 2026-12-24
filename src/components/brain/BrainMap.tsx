@@ -93,6 +93,8 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
   const [sceneFailed, setSceneFailed] = useState(false);
   const [canRender3D, setCanRender3D] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  // Short daily "dream" replay: a chronological playback of today's real brain events.
+  const [dream, setDream] = useState<{ active: boolean; idx: number; items: BrainEvent[] } | null>(null);
   const sinceRef = useRef<string>(new Date(Date.now() - 60 * 60 * 1000).toISOString());
   const seenRef = useRef<Set<string>>(new Set());
 
@@ -165,13 +167,59 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
   const selected = useMemo(() => nodes.find((n) => n.key === selectedKey) ?? null, [nodes, selectedKey]);
 
   const onSelect = useCallback((key: string | null) => setSelectedKey(key), []);
+  const use3d = view === '3d' && canRender3D && !sceneFailed;
+
+  const startDream = useCallback(
+    (source?: BrainEvent[]) => {
+      const all = (source ?? events).slice().sort((a, b) => +new Date(a.created_at) - +new Date(b.created_at));
+      const day = all.filter((e) => Date.now() - new Date(e.created_at).getTime() < 24 * 60 * 60 * 1000);
+      const list = (day.length ? day : all).slice(-12);
+      if (!list.length) return;
+      setDream({ active: true, idx: 0, items: list });
+    },
+    [events]
+  );
+
+  // Auto-play the short replay once per day when the 3D map loads with real events.
+  const dreamAuto = useRef(false);
+  useEffect(() => {
+    if (!use3d || dream || dreamAuto.current || events.length === 0) return;
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      if (window.localStorage.getItem('avel.dream.last') === today) return;
+    } catch {
+      /* storage blocked */
+    }
+    dreamAuto.current = true;
+    const t = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem('avel.dream.last', today);
+      } catch {
+        /* ignore */
+      }
+      startDream();
+    }, 1400);
+    return () => window.clearTimeout(t);
+  }, [use3d, dream, events, startDream]);
+
+  useEffect(() => {
+    if (!dream?.active) return;
+    const ev = dream.items[dream.idx];
+    if (!ev) {
+      const t = window.setTimeout(() => setDream(null), 1100);
+      return () => window.clearTimeout(t);
+    }
+    setPulse({ id: `dream-${ev.id}-${dream.idx}-${Date.now()}`, targetKey: ev.node_key });
+    const t = window.setTimeout(() => {
+      setDream((d) => (d ? { ...d, idx: d.idx + 1 } : d));
+    }, 1700);
+    return () => window.clearTimeout(t);
+  }, [dream]);
 
   function focusEvent(e: BrainEvent) {
     if (e.node_key) setSelectedKey(e.node_key);
     setPulse({ id: `${e.id}-${Date.now()}`, targetKey: e.node_key });
   }
-
-  const use3d = view === '3d' && canRender3D && !sceneFailed;
 
   if (map.loading && !map.data) {
     return (
@@ -212,6 +260,21 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
               <span className="hidden font-mono text-[8px] uppercase tracking-[0.18em] text-mist-500 sm:block">
                 {stats?.memories ?? 0} memories · {stats?.ideas ?? 0} ideas · {stats?.links ?? 0} connections
               </span>
+              {use3d && events.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => (dream?.active ? setDream(null) : startDream())}
+                  className={clsx(
+                    'pointer-events-auto rounded-[4px] border px-2 py-1 text-[10px] font-medium backdrop-blur transition',
+                    dream?.active
+                      ? 'border-amber-300/35 bg-amber-400/15 text-amber-100'
+                      : 'border-white/10 bg-[#040910]/75 text-mist-300 hover:text-mist-50'
+                  )}
+                  title="Play today's real brain events in order"
+                >
+                  {dream?.active ? 'Stop replay' : 'Dream replay'}
+                </button>
+              ) : null}
               {pulse ? <span className="hidden" /> : null}
             </div>
 
@@ -232,7 +295,17 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
               </button>
             </div>
 
-            {use3d ? (
+            {use3d && dream?.active && dream.items[dream.idx] ? (
+              <div className="pointer-events-none absolute inset-x-3 bottom-10 z-20 mx-auto max-w-md rounded-lg border border-white/10 bg-[#040a14]/92 px-3 py-2 text-center shadow-[0_18px_40px_-18px_rgba(0,0,0,0.9)] backdrop-blur-md">
+                <p className="font-mono text-[8px] uppercase tracking-[0.22em] text-[rgba(var(--env-a),0.86)]">
+                  Dream replay · {dream.idx + 1} / {dream.items.length}
+                </p>
+                <p className="mt-1 truncate text-[12px] text-mist-100">{dream.items[dream.idx].title}</p>
+                {dream.items[dream.idx].detail ? (
+                  <p className="mt-0.5 truncate text-[10.5px] text-mist-500">{dream.items[dream.idx].detail}</p>
+                ) : null}
+              </div>
+            ) : use3d ? (
               <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded-[4px] border border-white/[0.07] bg-[#040910]/70 px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.16em] text-mist-400 backdrop-blur sm:block">
                 Drag to orbit · Scroll to zoom · Click a node · Pulses are real brain events
               </div>

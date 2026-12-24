@@ -111,12 +111,13 @@ export function OpportunityRadar({
             <line key={a} x1="140" y1="140" x2={140 + Math.cos((a * Math.PI) / 180) * 124} y2={140 + Math.sin((a * Math.PI) / 180) * 124} stroke="rgba(140,200,255,0.07)" />
           ))}
 
-          {activeRuns ? (
-            <g className="radar-arm" style={{ transformOrigin: '140px 140px' }}>
-              <path d="M140 140 L264 140 A124 124 0 0 0 220 55 Z" fill="url(#radar-sweep)" />
-              <line x1="140" y1="140" x2="264" y2="140" stroke="rgba(150,222,255,0.45)" strokeWidth="1" />
-            </g>
-          ) : null}
+          <g
+            className={clsx('radar-arm', !activeRuns && total === 0 && 'opacity-30')}
+            style={{ transformOrigin: '140px 140px', animationDuration: activeRuns ? '4.2s' : total > 0 ? '7.5s' : '11s' }}
+          >
+            <path d="M140 140 L264 140 A124 124 0 0 0 220 55 Z" fill="url(#radar-sweep)" />
+            <line x1="140" y1="140" x2="264" y2="140" stroke="rgba(150,222,255,0.45)" strokeWidth="1" />
+          </g>
 
           <circle cx="140" cy="140" r="3" fill="#bfe8ff" filter="url(#radar-glow)" />
 
@@ -148,6 +149,20 @@ export function OpportunityRadar({
                 opacity={muted ? 0.28 : 1}
               >
                 <circle cx={s.x} cy={s.y} r={active ? 13 : 9} fill="none" stroke={color} strokeWidth="1.2" opacity={active ? 0.85 : 0} />
+                {/* live ping: each real signal re-pulses as the sweep passes, never on dismissed items */}
+                {status !== 'dismissed' ? (
+                  <circle
+                    className={clsx('radar-ping', !activeRuns && 'radar-ping-idle')}
+                    cx={s.x}
+                    cy={s.y}
+                    r={5}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth="1"
+                    opacity={0.5}
+                    style={{ animationDelay: `${(hash(s.id) % 36) / 10}s` }}
+                  />
+                ) : null}
                 <circle cx={s.x} cy={s.y} r={active ? 11 : 8} fill={color} opacity={active ? 0.22 : 0.1} />
                 <circle cx={s.x} cy={s.y} r={active ? 4.4 : 3.2} fill={color} filter="url(#radar-glow)" />
                 <circle cx={s.x} cy={s.y} r={1.3} fill="#ffffff" opacity={0.9} />

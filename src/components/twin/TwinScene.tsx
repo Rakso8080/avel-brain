@@ -388,6 +388,7 @@ function SceneContent({
   nodesById,
   anchors,
   bridge,
+  ghosts,
 }: {
   nodes: TwinNode[];
   links: TwinLink[];
@@ -401,6 +402,7 @@ function SceneContent({
   nodesById: Map<string, TwinNode>;
   anchors: AnchorSpec[];
   bridge: React.MutableRefObject<LabelBridge>;
+  ghosts: CosmosStar[];
 }) {
   const form = useMemo(() => buildTwinForm(nodes, positions, high), [nodes, positions, high]);
   const energy = useRef(0);
@@ -486,6 +488,8 @@ function SceneContent({
       <CosmosStreams pending={pending} maxStreams={12} trailParticles={12} depthTest={false} />
 
       <CosmosStars stars={stars} glowRef={glowRef} size={3.0} />
+      {/* What-if ghost outline: today's real positions, so the change is easy to see. */}
+      {ghosts.length > 0 ? <CosmosStars stars={ghosts} size={2.2} /> : null}
 
       {/* Invisible picking volumes for every real node. */}
       {nodes.map((n) => {
@@ -527,20 +531,58 @@ export default function TwinScene({
   selectedId,
   onSelect,
   reducedMotion,
+  whatIf = null,
 }: {
   nodes: TwinNode[];
   links: TwinLink[];
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   reducedMotion: boolean;
+  /** Hypothetical preview: grow or shrink one real cluster around the core. Never saved. */
+  whatIf?: { type: TwinNodeType; factor: number } | null;
 }) {
   const animate = !reducedMotion;
   const { high, dpr } = useCosmosProfile();
   const bridge = useRef<LabelBridge>({ onFrame: null });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const positions = useMemo(() => clusterPositions(nodes), [nodes]);
+  const basePositions = useMemo(() => clusterPositions(nodes), [nodes]);
+  const positions = useMemo(() => {
+    if (!whatIf || Math.abs(whatIf.factor - 1) < 0.01) return basePositions;
+    const f = whatIf.factor;
+    const out = new Map<string, THREE.Vector3>();
+    for (const n of nodes) {
+      const p = basePositions.get(n.id);
+      if (!p) continue;
+      if (n.type !== whatIf.type) {
+        out.set(n.id, p);
+        continue;
+      }
+      out.set(
+        n.id,
+        new THREE.Vector3(
+          CORE_CENTER[0] + (p.x - CORE_CENTER[0]) * f,
+          CORE_CENTER[1] + (p.y - CORE_CENTER[1]) * f,
+          CORE_CENTER[2] + (p.z - CORE_CENTER[2]) * f
+        )
+      );
+    }
+    return out;
+  }, [nodes, basePositions, whatIf]);
   const nodesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  // Ghost stars at today's real positions for the cluster under a what-if preview.
+  const ghosts = useMemo<CosmosStar[]>(() => {
+    if (!whatIf || Math.abs(whatIf.factor - 1) < 0.01) return [];
+    const out: CosmosStar[] = [];
+    for (const n of nodes) {
+      if (n.type !== whatIf.type) continue;
+      const p = basePositions.get(n.id);
+      if (!p) continue;
+      out.push({ key: `ghost:${n.id}`, pos: [p.x, p.y, p.z], color: '#7d90ab', glow: 0.07, size: 0.7 });
+    }
+    return out;
+  }, [nodes, basePositions, whatIf]);
 
   useEffect(() => {
     return () => {
@@ -610,6 +652,7 @@ export default function TwinScene({
           nodesById={nodesById}
           anchors={anchors}
           bridge={bridge}
+          ghosts={ghosts}
         />
       </Canvas>
       <CosmosLabels bridge={bridge} items={items} compact />

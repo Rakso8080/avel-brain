@@ -225,6 +225,10 @@ function AgentMoon({
 }) {
   const group = useRef<THREE.Group>(null);
   const energyRef = useRef(0);
+  const beaconRef = useRef<THREE.Mesh>(null);
+  const beaconMat = useRef<THREE.MeshBasicMaterial>(null);
+  const trailRef = useRef<V3 | null>(null);
+  const trailAcc = useRef(0);
   const status = halted ? 'idle' : agent.effective_status;
   const statusColor = STATUS_COLOR[status];
   const radius = 0.19 + (index % 3) * 0.018;
@@ -239,8 +243,9 @@ function AgentMoon({
     return buildMoon(high ? 420 : 150, radius, 101 + (hashString(agent.id) % 997), tint);
   }, [agent.id, agent.avatar, high, radius]);
 
-  useFrame((_, dt) => {
+  useFrame((state, dt) => {
     const dtc = Math.min(0.05, Math.max(0.001, dt));
+    const t = state.clock.elapsedTime;
     const omega = status === 'running' ? 0.19 : status === 'waiting_approval' ? 0.05 : status === 'error' ? 0.03 : omegaBase;
     theta.current += dtc * omega;
     const p = orbitPoint(theta.current, orbitR, inc);
@@ -249,6 +254,33 @@ function AgentMoon({
       const targetScale = selected ? 1.22 : status === 'disabled' ? 0.72 : 1;
       const s = THREE.MathUtils.lerp(group.current.scale.x, targetScale, Math.min(1, dtc * 7));
       group.current.scale.setScalar(s);
+    }
+    // Approval beacon: a pulsing amber light around a moon that waits for a decision.
+    if (beaconRef.current && beaconMat.current) {
+      const active = status === 'waiting_approval' || status === 'error' || status === 'running';
+      beaconRef.current.visible = active;
+      if (active) {
+        const speed = status === 'waiting_approval' ? 4.6 : status === 'error' ? 3.4 : 2.2;
+        const pulse = 0.5 + 0.5 * Math.sin(t * speed + index);
+        beaconMat.current.color.set(statusColor);
+        beaconMat.current.opacity = status === 'running' ? 0.16 + pulse * 0.14 : 0.3 + pulse * 0.4;
+        beaconRef.current.scale.setScalar(1 + pulse * (status === 'waiting_approval' ? 0.9 : 0.45));
+      }
+    }
+    // Running moons drag a short comet trail to show speed of real work.
+    if (status === 'running' && !halted) {
+      trailAcc.current += dtc;
+      if (trailAcc.current >= 0.1 && pending.current.length < 22) {
+        trailAcc.current = 0;
+        const prev = trailRef.current;
+        if (prev) {
+          const mid: V3 = [(prev[0] + p[0]) / 2, (prev[1] + p[1]) / 2 + 0.04, (prev[2] + p[2]) / 2];
+          pending.current.push({ a: prev, c: mid, b: [p[0], p[1], p[2]], color: '#8fd8ff', speed: 1.5, size: 0.72 });
+        }
+      }
+      trailRef.current = [p[0], p[1], p[2]];
+    } else {
+      trailRef.current = null;
     }
     const pos = moonPositions.current[index];
     if (pos) pos.set(p[0], p[1], p[2]);
@@ -292,6 +324,11 @@ function AgentMoon({
         <mesh>
           <sphereGeometry args={[0.034, 12, 12]} />
           <meshBasicMaterial color={statusColor} toneMapped={false} />
+        </mesh>
+        {/* pulsing halo for running, approval and error states */}
+        <mesh ref={beaconRef} visible={false}>
+          <sphereGeometry args={[0.105, 16, 12]} />
+          <meshBasicMaterial ref={beaconMat} color={statusColor} transparent opacity={0} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
         </mesh>
         {/* invisible picking volume */}
         <mesh
