@@ -213,6 +213,11 @@ export function CosmosAtmosphere({ tint = [0.01, 0.036, 0.13] as V3 }: { tint?: 
             vec3 col = vec3(0.002, 0.004, 0.011);
             col += uTint * haze * (0.25 + band * 0.9);
             col += uTint * 2.4 * pow(haze * band, 1.8) * 0.55;
+            // Slow aurora ribbon drifting through the upper sky.
+            float wave = sin(d.x * 3.2 + uTime * 0.05) * 0.12 + sin(d.z * 2.4 - uTime * 0.04) * 0.08;
+            float ribbon = exp(-pow((d.y - 0.28 + wave) * 6.0, 2.0));
+            float ribbonMask = smoothstep(0.35, 0.75, cloud2);
+            col += vec3(0.04, 0.18, 0.42) * ribbon * ribbonMask * 0.5;
             gl_FragColor = vec4(col, 1.0);
           }
         `}

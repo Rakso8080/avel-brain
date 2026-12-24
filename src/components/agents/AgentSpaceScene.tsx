@@ -491,7 +491,7 @@ export default function AgentSpaceScene(props: Props) {
       <Canvas
         camera={{ position: [3.0, 2.3, 5.4], fov: 34, near: 0.05, far: 80 }}
         dpr={profile.dpr}
-        gl={{ antialias: false, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
+        gl={{ antialias: false, preserveDrawingBuffer: true, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
         style={{ touchAction: 'none' }}
         onPointerMissed={() => props.onSelect(null)}
         aria-label="Interactive 3D agent system: a particle planet orbited by a moon for each real agent. Drag to orbit, scroll to zoom, click a moon or label to inspect the agent."

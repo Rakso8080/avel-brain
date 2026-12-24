@@ -451,7 +451,7 @@ export default function DreamingBrainScene(props: Props) {
         dpr={profile.dpr}
         camera={{ position: [3.3, 1.9, 3.6], fov: 32, near: 0.05, far: 80 }}
         gl={{
-          antialias: false,
+          antialias: false, preserveDrawingBuffer: true,
           alpha: false,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,

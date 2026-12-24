@@ -19,6 +19,7 @@ import { Button, Card, EmptyState, InfoNote, Input, Select, Skeleton } from '@/c
 import { TWIN_TYPE_COLORS } from './twinColors';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
+import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
 
 const TwinScene = dynamic(() => import('./TwinScene'), {
   ssr: false,
@@ -107,6 +108,12 @@ export function BusinessTwin() {
   useEffect(() => {
     if (selectedId && !nodesById.has(selectedId)) setSelectedId(null);
   }, [nodesById, selectedId]);
+
+  // A shared view link can open with one node already selected.
+  useEffect(() => {
+    const sel = new URLSearchParams(window.location.search).get('sel');
+    if (sel) setSelectedId(sel);
+  }, []);
 
   const neighbours = useMemo(() => {
     if (!selectedId) return [];
@@ -296,6 +303,11 @@ export function BusinessTwin() {
                     <X size={11} /> Clear selection
                   </button>
                 ) : null}
+                <CosmosViewTools
+                  items={visibleNodes.map((n) => ({ key: n.id, label: n.label, sub: TYPE_LABELS[n.type] }))}
+                  onPick={(key) => setSelectedId(key)}
+                  selection={selectedId}
+                />
               </>
             ) : null}
           </div>

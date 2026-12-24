@@ -23,6 +23,7 @@ import { Badge, Button, Card, EmptyState, InfoNote, Skeleton } from '@/component
 import type { BrainMapLink, BrainMapNode, BrainPulse } from './DreamingBrainScene';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
+import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
 
 const DreamingBrainScene = dynamic(() => import('./DreamingBrainScene'), {
   ssr: false,
@@ -110,6 +111,11 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
   }, [map.data]);
 
   const reducedMotion = useMotionReduced();
+  // A shared view link can open with one node already selected.
+  useEffect(() => {
+    const sel = new URLSearchParams(window.location.search).get('sel');
+    if (sel) setSelectedKey(sel);
+  }, []);
   // Decide default view mode on the client; reacts to the motion setting.
   useEffect(() => {
     const small = window.innerWidth < 768;
@@ -235,6 +241,14 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
               </div>
             ) : null}
 
+            {use3d ? (
+              <CosmosViewTools
+                items={nodes.map((n) => ({ key: n.key, label: n.label, sub: n.type === 'idea' ? 'Idea' : n.category || 'Memory' }))}
+                onPick={(key) => setSelectedKey(key)}
+                selection={selectedKey}
+              />
+            ) : null}
+
             {/* Selected node inspector */}
             <AnimatePresence>
               {selected ? (
@@ -258,9 +272,14 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
                       </div>
                       <div className="mt-3 flex items-center gap-2">
                         {selected.type === 'idea' ? (
-                          <Link href={`/ideas/${selected.id}`} className="btn btn-primary btn-sm">
-                            Open idea <ArrowUpRight size={13} />
-                          </Link>
+                          <>
+                            <Link href={`/ideas/${selected.id}`} className="btn btn-primary btn-sm">
+                              Open idea <ArrowUpRight size={13} />
+                            </Link>
+                            <Link href={`/ideas/atlas?sel=${selected.id}`} className="btn btn-secondary btn-sm">
+                              Show in Idea Tree
+                            </Link>
+                          </>
                         ) : onOpenMemory ? (
                           <button onClick={() => onOpenMemory(selected.id)} className="btn btn-primary btn-sm">
                             Open memory <ArrowUpRight size={13} />

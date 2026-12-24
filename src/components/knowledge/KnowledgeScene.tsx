@@ -469,7 +469,7 @@ export default function KnowledgeScene(props: Props) {
       <Canvas
         camera={{ position: [1.8, 1.85, 6.0], fov: 32, near: 0.05, far: 80 }}
         dpr={profile.dpr}
-        gl={{ antialias: false, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
+        gl={{ antialias: false, preserveDrawingBuffer: true, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
         style={{ touchAction: 'pan-y' }}
         aria-label="Interactive 3D archive planet: a ringed particle world where each real document is a star. Drag to orbit, scroll to zoom, click a star to open the document."
         onPointerMissed={() => props.onHover(null)}

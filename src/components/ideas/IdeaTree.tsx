@@ -10,6 +10,7 @@ import { relativeTime, useApi } from '@/lib/client';
 import { Badge, Card, EmptyState, InfoNote, Skeleton } from '@/components/ui';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
+import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
 
 const IdeaTreeScene = dynamic(() => import('./IdeaTreeScene'), {
   ssr: false,
@@ -59,6 +60,8 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
   const [failed, setFailed] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelect ?? null);
   const [category, setCategory] = useState<string | null>(null);
+  const [colorMode, setColorMode] = useState<'status' | 'score'>('status');
+  const [busyStatus, setBusyStatus] = useState(false);
 
   const reducedMotion = useMotionReduced();
   useEffect(() => {
@@ -67,6 +70,29 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
     setCan3d(ok);
     setView(ok && !small ? '3d' : 'list');
   }, [reducedMotion]);
+
+  // A shared view link can open with one idea already selected.
+  useEffect(() => {
+    const sel = new URLSearchParams(window.location.search).get('sel');
+    if (sel) setSelectedId(sel);
+  }, []);
+
+  async function changeStatus(id: string, status: string) {
+    if (busyStatus) return;
+    setBusyStatus(true);
+    try {
+      const res = await fetch(`/api/ideas/${id}`, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) graph.refresh();
+    } catch {
+      /* offline: keep the old state */
+    }
+    setBusyStatus(false);
+  }
 
   // Refresh the tree periodically so it reflects new, edited or archived ideas
   useEffect(() => {
@@ -129,7 +155,7 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_76%,rgba(var(--env-a),0.11),transparent_62%)]" />
           {use3d ? (
             <SceneBoundary onError={() => setFailed(true)}>
-              <IdeaTreeScene ideas={ideas} links={links} categoryFilter={category} selectedId={selectedId} onSelect={onSelect} />
+              <IdeaTreeScene ideas={ideas} links={links} categoryFilter={category} selectedId={selectedId} onSelect={onSelect} colorMode={colorMode} />
             </SceneBoundary>
           ) : (
             <GraphList ideas={ideas} links={links} category={category} selectedId={selectedId} onSelect={onSelect} />
@@ -160,6 +186,14 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
             >
               <List size={12} /> List
             </button>
+            <button
+              onClick={() => setColorMode((m) => (m === 'status' ? 'score' : 'status'))}
+              className="rounded-[4px] px-2 py-1 text-[10.5px] font-medium text-mist-400 transition hover:bg-white/8 hover:text-mist-100"
+              title="Colour leaves by idea status or by score"
+            >
+              <span className="hidden sm:inline">Colour: </span>
+              {colorMode === 'status' ? 'Status' : 'Score'}
+            </button>
             <button onClick={() => graph.refresh()} className="rounded-[4px] p-1 text-mist-400 transition hover:bg-white/8 hover:text-mist-100" aria-label="Refresh graph" title="Refresh">
               <RefreshCw size={12} />
             </button>
@@ -187,6 +221,15 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
             ))}
           </div>
 
+          {use3d ? (
+            <CosmosViewTools
+              className="absolute right-12 top-14 z-30 items-end"
+              items={ideas.map((i) => ({ key: i.id, label: i.name, sub: i.category || 'Idea' }))}
+              onPick={(key) => onSelect(key)}
+              selection={selectedId}
+            />
+          ) : null}
+
           {/* Selected idea inspector */}
           <AnimatePresence>
             {selected ? (
@@ -210,6 +253,27 @@ export function IdeaTree({ initialSelect, className }: { initialSelect?: string 
                   </Badge>
                   {selected.score != null ? <Badge tone="cyan">Score {selected.score.toFixed(1)}/10</Badge> : null}
                   <span className="text-[10.5px] text-mist-500">Updated {relativeTime(selected.updated_at)}</span>
+                </div>
+                <div className="mt-2.5">
+                  <p className="text-[9.5px] font-semibold uppercase tracking-[0.12em] text-mist-500">Move to stage</p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {['seed', 'exploring', 'validated', 'building', 'parked', 'archived'].map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        disabled={busyStatus || selected.status === s}
+                        onClick={() => changeStatus(selected.id, s)}
+                        className={clsx(
+                          'rounded-[4px] border px-2 py-0.5 text-[10px] font-medium capitalize transition',
+                          selected.status === s
+                            ? 'border-azure-400/45 bg-azure-500/20 text-mist-50'
+                            : 'border-white/[0.08] bg-white/[0.03] text-mist-400 hover:border-white/20 hover:text-mist-100 disabled:opacity-50'
+                        )}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 {selectedLinks.length > 0 ? (
                   <div className="mt-3 space-y-1">

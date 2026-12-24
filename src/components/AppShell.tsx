@@ -53,6 +53,7 @@ import { Button, Field, InfoNote, Input, Modal, ToastProvider, useToast } from '
 import { VoiceControl } from '@/components/VoiceControl';
 import { CosmosBackdrop, CosmosRouteFlight } from '@/components/cosmos/CosmosBackdrop';
 import { setMotionReduced, useMotionReduced } from '@/components/cosmos/motionPref';
+import { CosmosLiveFeed, CosmosTour } from '@/components/cosmos/CosmosLive';
 
 interface NavItem {
   href: string;
@@ -240,6 +241,51 @@ function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('avel:unauthorized', onUnauthorized);
   }, [router]);
 
+  // After a deploy, already-loaded pages can ask for old lazy chunks that no longer exist.
+  // Reload once so the tab picks up the new build.
+  useEffect(() => {
+    const KEY = 'avel.chunk-reload';
+    let cleared = 0;
+    try {
+      if (sessionStorage.getItem(KEY)) {
+        cleared = window.setTimeout(() => {
+          try {
+            sessionStorage.removeItem(KEY);
+          } catch {
+            /* ignore */
+          }
+        }, 12000);
+      }
+    } catch {
+      /* ignore */
+    }
+    const reloadOnce = () => {
+      try {
+        if (sessionStorage.getItem(KEY)) return;
+        sessionStorage.setItem(KEY, String(Date.now()));
+      } catch {
+        return;
+      }
+      window.location.reload();
+    };
+    const onReject = (e: PromiseRejectionEvent) => {
+      const r = e.reason as { name?: string; message?: string } | string | undefined;
+      const msg = typeof r === 'string' ? r : `${r?.name ?? ''} ${r?.message ?? ''}`;
+      if (/ChunkLoadError|Loading chunk|dynamically imported module|Importing a module script failed/i.test(msg)) reloadOnce();
+    };
+    const onError = (e: ErrorEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t.tagName === 'SCRIPT') reloadOnce();
+    };
+    window.addEventListener('unhandledrejection', onReject);
+    window.addEventListener('error', onError, true);
+    return () => {
+      window.removeEventListener('unhandledrejection', onReject);
+      window.removeEventListener('error', onError, true);
+      if (cleared) window.clearTimeout(cleared);
+    };
+  }, []);
+
   // Poll overview for live badges, halt state and AI status
   useEffect(() => {
     const id = setInterval(() => overview.refresh(), 30000);
@@ -409,7 +455,7 @@ function Shell({ children }: { children: ReactNode }) {
             <span className="truncate text-[13px] font-medium text-mist-100">{current?.item.label ?? 'AVEL BRAIN'}</span>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <div className="mr-1 hidden items-center gap-2.5 border-r border-white/[0.07] pr-3.5 xl:flex">
+            <div className="mr-1 hidden items-center gap-2.5 border-r border-white/[0.07] pr-3.5 2xl:flex">
               <span className="inline-flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[0.16em] text-mist-500">
                 <span className={clsx('h-1.5 w-1.5 rounded-full', aiConfigured === false ? 'bg-amber-400' : 'bg-emerald-400')} />
                 {aiConfigured === false ? 'AI offline' : 'System live'}
@@ -427,6 +473,8 @@ function Shell({ children }: { children: ReactNode }) {
             <button onClick={() => setPaletteOpen(true)} className="rounded-lg p-2 text-mist-300 transition hover:bg-white/8 md:hidden" aria-label="Search">
               <Search size={17} />
             </button>
+            <CosmosTour />
+            <CosmosLiveFeed />
             <button
               type="button"
               onClick={() => setMotionReduced(!motionReduced)}
@@ -440,8 +488,7 @@ function Shell({ children }: { children: ReactNode }) {
               )}
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ background: motionReduced ? '#fbbf24' : '#67e8f9' }} />
-              <span className="hidden sm:inline">{motionReduced ? 'Motion off' : 'Motion on'}</span>
-              <span className="sm:hidden">{motionReduced ? 'Off' : 'Motion'}</span>
+              <span className="hidden xl:inline">{motionReduced ? 'Motion off' : 'Motion on'}</span>
             </button>
             <VoiceControl />
             <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setAiOpen(true)} className="h-8 shadow-[0_0_24px_-10px_rgba(var(--env-a),0.7)]">

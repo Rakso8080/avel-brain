@@ -49,6 +49,8 @@ interface Props {
   categoryFilter: string | null;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Colour leaves by workflow status (default) or by real idea score. */
+  colorMode?: 'status' | 'score';
 }
 
 export const STATUS_COLORS: Record<string, string> = {
@@ -405,6 +407,7 @@ function TreeContent({
   ideas,
   links,
   categoryFilter,
+  colorMode,
   selectedId,
   onSelect,
   hoveredId,
@@ -438,15 +441,24 @@ function TreeContent({
     for (const l of layouts) {
       const dimmed = dimSet.has(l.category);
       for (const idea of l.ideas) {
-        const color = STATUS_COLORS[idea.status] || l.color || '#63a6ff';
         const scoreK = idea.score != null ? Math.min(10, Math.max(0, idea.score)) / 10 : 0.35;
+        const hasScore = idea.score != null;
         const statusK = idea.status === 'validated' ? 0.22 : idea.status === 'archived' ? -0.22 : idea.status === 'parked' ? -0.08 : 0.1;
-        const glow = dimmed ? 0.08 : Math.max(0.2, Math.min(1.0, 0.4 + scoreK * 0.38 + statusK));
-        out.push({ key: idea.id, pos: [idea.pos.x, idea.pos.y, idea.pos.z], color, glow, size: 1 });
+        let color = STATUS_COLORS[idea.status] || l.color || '#63a6ff';
+        let glow = Math.max(0.2, Math.min(1.0, 0.4 + scoreK * 0.38 + statusK));
+        let size = 1;
+        if (colorMode === 'score') {
+          // Cool ice ramp for real scores; unscored ideas stay calm cobalt.
+          color = !hasScore ? '#4b7bff' : scoreK >= 0.75 ? '#b9efff' : scoreK >= 0.5 ? '#7cc8ff' : '#4b8fff';
+          glow = !hasScore ? 0.18 : 0.26 + scoreK * 0.62;
+          size = !hasScore ? 0.9 : 0.85 + scoreK * 0.5;
+        }
+        if (dimmed) glow = 0.08;
+        out.push({ key: idea.id, pos: [idea.pos.x, idea.pos.y, idea.pos.z], color, glow, size });
       }
     }
     return out;
-  }, [layouts, dimSet]);
+  }, [layouts, dimSet, colorMode]);
 
   // Selected / hovered / filtered extra glow per star.
   const glowRef = useRef<Record<string, number> | null>({});
@@ -634,7 +646,7 @@ export default function IdeaTreeScene(props: Props) {
         dpr={profile.dpr}
         camera={{ position: [0, 1.0, 8.6], fov: 33, near: 0.05, far: 80 }}
         gl={{
-          antialias: false,
+          antialias: false, preserveDrawingBuffer: true,
           alpha: false,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,

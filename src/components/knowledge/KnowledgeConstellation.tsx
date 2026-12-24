@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Boxes, FileText, List } from 'lucide-react';
 import clsx from 'clsx';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
+import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
 
 const KnowledgeScene = dynamic(() => import('./KnowledgeScene'), {
   ssr: false,
@@ -68,10 +69,24 @@ export function KnowledgeConstellation({
   const reducedMotion = useMotionReduced();
 
   useEffect(() => {
-    const ok = hasWebGL() && !reducedMotion && window.innerWidth >= 900;
+    const ok = hasWebGL() && !reducedMotion;
     setCan3d(ok);
-    setView(ok ? '3d' : '2d');
+    // Phones and narrow tablets start on the light 2D orbit; the 3D toggle stays available.
+    setView(ok && window.innerWidth >= 900 ? '3d' : '2d');
   }, [reducedMotion]);
+
+  // A shared view link can open with one document already selected.
+  const selApplied = useRef(false);
+  useEffect(() => {
+    if (selApplied.current || docs.length === 0) return;
+    const sel = new URLSearchParams(window.location.search).get('sel');
+    if (!sel) return;
+    const doc = docs.find((d) => d.id === sel);
+    if (doc) {
+      selApplied.current = true;
+      setHover(doc);
+    }
+  }, [docs]);
 
   const { nodes, folders } = useMemo(() => {
     const shown = docs.slice(0, 48);
@@ -264,6 +279,17 @@ export function KnowledgeConstellation({
             </svg>
           </div>
         )}
+
+        {use3d ? (
+          <CosmosViewTools
+            items={docs.map((d) => ({ key: d.id, label: d.name, sub: d.folder || 'General' }))}
+            onPick={(key) => {
+              const doc = docs.find((d) => d.id === key);
+              if (doc) setHover(doc);
+            }}
+            selection={hover?.id ?? null}
+          />
+        ) : null}
 
         {hover && active ? (
           <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 mx-auto max-w-md rounded-md border border-white/10 bg-[#040a13]/92 px-3 py-2 backdrop-blur-md">

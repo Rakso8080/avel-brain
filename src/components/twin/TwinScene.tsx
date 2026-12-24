@@ -592,7 +592,7 @@ export default function TwinScene({
         camera={{ position: [0.4, 2.8, 11.8], fov: 42, near: 0.1, far: 90 }}
         dpr={dpr}
         frameloop={animate ? 'always' : 'demand'}
-        gl={{ antialias: false, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.0 }}
+        gl={{ antialias: false, preserveDrawingBuffer: true, alpha: false, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.0 }}
         onPointerMissed={() => onSelect(null)}
         aria-label="Interactive 3D Business Digital Twin star map"
         style={{ touchAction: 'none' }}

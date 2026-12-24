@@ -10,6 +10,7 @@ import type { AgentEffectiveStatus, SpaceAgent } from './AgentSpaceScene';
 import { CORE_MODES, coreSignalsFromAgentState, deriveCoreMode } from '@/components/three/coreState';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
+import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
 
 const AgentSpaceScene = dynamic(() => import('./AgentSpaceScene'), {
   ssr: false,
@@ -129,6 +130,13 @@ export function AgentSpace({
             <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 hidden -translate-x-1/2 whitespace-nowrap rounded-[4px] border border-white/[0.07] bg-[#040910]/70 px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.16em] text-mist-400 backdrop-blur sm:block">
               Drag to orbit · Scroll to zoom · Click an agent to inspect
             </div>
+          ) : null}
+          {use3d ? (
+            <CosmosViewTools
+              items={agents.map((a) => ({ key: a.id, label: a.name, sub: a.role_title }))}
+              onPick={(key) => onSelect(key)}
+              selection={selectedId}
+            />
           ) : null}
         </div>
       </div>

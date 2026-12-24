@@ -75,7 +75,7 @@ function AgentsInner() {
   const { success, error: toastError } = useToast();
   const agentsApi = useApi<any>('/api/agents');
   const runsApi = useApi<{ runs: any[] }>('/api/agents/runs?limit=30');
-  const [selectedId, setSelectedId] = useState<string | null>(sp.get('agent'));
+  const [selectedId, setSelectedId] = useState<string | null>(sp.get('agent') ?? sp.get('sel'));
   const [runId, setRunId] = useState<string | null>(sp.get('run'));
   const [runModalAgent, setRunModalAgent] = useState<any | null>(null);
   const [configAgent, setConfigAgent] = useState<any | null>(null);
