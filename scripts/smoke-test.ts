@@ -2095,6 +2095,53 @@ async function main(): Promise<void> {
 
     const chatNoAi = await owner.chat({ message: 'This should fail cleanly without a provider.' });
     check('Chat returns a normal JSON error when AI is not configured', chatNoAi.status === 412 && chatNoAi.json?.code === 'ai_not_configured', `status ${chatNoAi.status} body=${chatNoAi.raw.slice(0, 120)}`);
+
+    /* Main pages render for a signed-in user */
+    section('Main pages render');
+    const pagePaths = [
+      '/command', '/brain', '/ideas', '/ideas/atlas', '/discover', '/knowledge', '/projects', '/tasks',
+      '/teams', '/analytics', '/simulations', '/twin', '/launch', '/compliance', '/decisions', '/agents',
+      '/activity', '/approvals', '/settings/ai', '/settings/integrations', '/settings/permissions', '/settings/workspace',
+    ];
+    for (const p of pagePaths) {
+      const res = await owner.request(p, { rawText: true });
+      const hit = ['Application error: a client-side exception', 'Application error: a server-side exception', 'Internal Server Error', '__next_error__'].find((m) => res.text.includes(m));
+      check(`Page ${p} renders for a signed-in user`, res.status === 200 && !hit, `status ${res.status}${hit ? ` marker=${hit}` : ''}`);
+    }
+
+    /* Shared sources library and customer feedback */
+    section('Shared sources and customer feedback');
+    const newSource = await owner.post('/api/sources', { url: 'https://example.com/research-report', title: 'Example research report', note: 'Smoke source note' });
+    const sourceId = newSource.json?.source?.id;
+    check('A source can be saved', newSource.status === 201 && !!sourceId && newSource.json?.source?.title === 'Example research report', `status ${newSource.status} ${newSource.text.slice(0, 140)}`);
+    const badSource = await owner.post('/api/sources', { url: 'javascript:alert(1)', title: 'Bad link' });
+    check('Sources reject non-http links', badSource.status === 422, `status ${badSource.status}`);
+    const sourceList = await owner.get('/api/sources?q=Example');
+    check('Saved source appears in the library', sourceList.status === 200 && (sourceList.json?.sources || []).some((s: Json) => s.id === sourceId), `status ${sourceList.status}`);
+    const sourceDel = await owner.del(`/api/sources/${sourceId}`);
+    const sourceAfter = await owner.get('/api/sources');
+    check('Saved source can be deleted', sourceDel.status === 200 && !(sourceAfter.json?.sources || []).some((s: Json) => s.id === sourceId), `status ${sourceDel.status}`);
+    const newFeedback = await owner.post('/api/feedback', { customer: 'Smoke customer', channel: 'interview', content: 'Customers ask for a cheaper plan.', rating: 4 });
+    const feedbackId = newFeedback.json?.feedback?.id;
+    check('Customer feedback can be recorded', newFeedback.status === 201 && !!feedbackId && newFeedback.json?.feedback?.content === 'Customers ask for a cheaper plan.', `status ${newFeedback.status} ${newFeedback.text.slice(0, 140)}`);
+    const feedbackList = await owner.get('/api/feedback');
+    check('Customer feedback appears in the list', feedbackList.status === 200 && (feedbackList.json?.feedback || []).some((f: Json) => f.id === feedbackId), `status ${feedbackList.status}`);
+    const feedbackDel = await owner.del(`/api/feedback/${feedbackId}`);
+    const feedbackAfter = await owner.get('/api/feedback');
+    check('Customer feedback can be deleted', feedbackDel.status === 200 && !(feedbackAfter.json?.feedback || []).some((f: Json) => f.id === feedbackId), `status ${feedbackDel.status}`);
+
+    /* Server backups */
+    section('Server backups');
+    const backupRun = await owner.post('/api/backups', {});
+    const backupFile = backupRun.json?.backup?.file;
+    check('Admin can run a server backup', backupRun.status === 201 && typeof backupFile === 'string' && backupFile.endsWith('.json.gz') && Number(backupRun.json?.backup?.rows) > 0, `status ${backupRun.status} ${backupRun.text.slice(0, 140)}`);
+    const backupList = await owner.get('/api/backups');
+    check('Server backup list shows the new file', backupList.status === 200 && (backupList.json?.backups || []).some((b: Json) => b.name === backupFile), `status ${backupList.status}`);
+    const backupViewer = await viewer.get('/api/backups');
+    check('Non-admin cannot list server backups', backupViewer.status === 403, `status ${backupViewer.status}`);
+    const digestOff = await owner.patch('/api/workspace', { weekly_digest_email: false, backup_enabled: false });
+    const wsAfterDigest = await owner.get('/api/workspace');
+    check('Digest and backup settings can be saved', digestOff.status === 200 && wsAfterDigest.json?.workspace?.settings?.weekly_digest_email === false && wsAfterDigest.json?.workspace?.settings?.backup_enabled === false, `status ${digestOff.status}`);
   } finally {
     await llm.close().catch(() => undefined);
     await smtp.close().catch(() => undefined);

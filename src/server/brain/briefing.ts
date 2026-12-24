@@ -3,6 +3,7 @@ import { ApiError } from '../http';
 import { chatRole, resolveRouteForRole } from '../ai/router';
 import { logActivity } from '../events';
 import { getWorkspaceOverview } from '../workspace';
+import { getSmtpIntegration, sendEmailViaIntegration } from '../research/search';
 import type { WorkspaceSettings } from '@/lib/types';
 
 export type ReportKind = 'daily' | 'weekly' | 'monthly';
@@ -183,5 +184,40 @@ Be specific and direct. No greeting, no filler.`,
     entityId: workspaceId,
     summary: `${REPORT_LABELS[kind]} generated for ${period}${args.trigger === 'schedule' ? ' (scheduled)' : ''}`,
   });
+  // Weekly digest email: when the scheduled weekly review is ready and SMTP is set up,
+  // send it to the workspace owners (unless they turned the digest off).
+  if (kind === 'weekly' && args.trigger === 'schedule' && ws.settings?.weekly_digest_email !== false) {
+    try {
+      const smtp = await getSmtpIntegration(workspaceId);
+      if (smtp) {
+        const owners = await query<{ email: string }>(
+          `SELECT u.email FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.role = 'owner'`,
+          [workspaceId]
+        );
+        let sent = 0;
+        for (const o of owners) {
+          await sendEmailViaIntegration(workspaceId, {
+            to: o.email,
+            subject: `AVEL BRAIN weekly idea review — ${ws.name}`,
+            text: report.text,
+          });
+          sent += 1;
+        }
+        if (sent > 0) {
+          await logActivity({
+            workspaceId,
+            actorType: 'system',
+            actorName: 'Business Brain',
+            action: 'report.emailed',
+            entityType: 'workspace',
+            entityId: workspaceId,
+            summary: `Weekly idea review emailed to ${sent} owner${sent === 1 ? '' : 's'} for ${period}`,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('[briefing] weekly digest email failed:', err instanceof Error ? err.message.slice(0, 200) : err);
+    }
+  }
   return { report, cached: false, model: res.model };
 }

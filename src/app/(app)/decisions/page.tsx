@@ -687,7 +687,7 @@ export default function DecisionsPage() {
             </Field>
           </div>
           <p className="text-[11.5px] leading-relaxed text-mist-500">
-            The evaluator can read the linked item and permission-filtered workspace memories/documents. It cannot read other users' private items.
+            The evaluator can read the linked item and permission-filtered workspace memories/documents. It cannot read other users&apos; private items.
           </p>
         </div>
       </Modal>

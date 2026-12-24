@@ -431,7 +431,7 @@ export default function LaunchListPage() {
           <section>
             <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-azure-300/80">2 · Geography</h3>
             <p className="mb-3 text-xs leading-relaxed text-mist-400">
-              These are different legal questions: where you live, where the company is registered, where you operate and where customers are. Selecting one country does not mean only one country's rules apply.
+              These are different legal questions: where you live, where the company is registered, where you operate and where customers are. Selecting one country does not mean only one country&apos;s rules apply.
             </p>
             <div className="grid gap-4 md:grid-cols-2">
               <CountrySelect label="Where are you based?" hint="Founder residence or where owners operate." value={form.founder_country} onChange={(v) => update('founder_country', v)} />

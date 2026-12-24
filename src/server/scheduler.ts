@@ -41,3 +41,30 @@ export async function scheduleDueReports(): Promise<void> {
     }
   }
 }
+
+/** Queue one daily server backup per workspace (JSON snapshot in DATA_DIR/backups). */
+export async function scheduleDueBackups(): Promise<void> {
+  const workspaces = await query<{ id: string; timezone: string; settings: WorkspaceSettings }>(
+    `SELECT id, timezone, settings FROM workspaces`
+  );
+  for (const ws of workspaces) {
+    const settings = ws.settings ?? {};
+    if (settings.backup_enabled === false) continue;
+    let today: string;
+    try {
+      today = new Intl.DateTimeFormat('en-CA', { timeZone: ws.timezone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    } catch {
+      today = new Date().toISOString().slice(0, 10);
+    }
+    if (settings.last_backup_date === today) continue;
+    const existing = await queryOne(
+      `SELECT 1 FROM jobs
+       WHERE workspace_id = $1 AND kind = 'backup.run' AND payload->>'date' = $2
+         AND (status IN ('queued','running') OR (status = 'failed' AND updated_at > now() - interval '2 hours'))
+       LIMIT 1`,
+      [ws.id, today]
+    );
+    if (existing) continue;
+    await enqueue(ws.id, 'backup.run', { workspaceId: ws.id, date: today }, { maxAttempts: 2 });
+  }
+}

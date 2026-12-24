@@ -12,7 +12,7 @@ const schema = z.object({
   message: z.string().trim().min(1).max(2000),
   stack: z.string().max(8000).nullable().optional(),
   url: z.string().max(1000).nullable().optional(),
-  meta: z.record(z.unknown()).optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Any signed-in user can report a client error. */

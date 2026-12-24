@@ -5,6 +5,7 @@ import { synthesizeWorkflow } from './agents/orchestrator';
 import { extractConversationMemories } from './brain/extract-memory';
 import { processLegalResearch } from './launch/legal';
 import { generateReport, type ReportKind } from './brain/briefing';
+import { createWorkspaceBackup } from './backups';
 
 export type JobHandler = (payload: Record<string, any>) => Promise<void>;
 
@@ -29,6 +30,11 @@ export const JOB_HANDLERS: Record<string, JobHandler> = {
   },
   'launch.legal_research': async (p) => {
     await processLegalResearch(String(p.runId ?? ''));
+  },
+  'backup.run': async (p) => {
+    const id = String(p.workspaceId ?? '');
+    if (!id) return;
+    await createWorkspaceBackup(id);
   },
   'report.generate': async (p) => {
     const id = String(p.workspaceId ?? '');

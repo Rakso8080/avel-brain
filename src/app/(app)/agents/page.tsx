@@ -911,7 +911,7 @@ function TemplateModal({ open, onClose, onCreated }: { open: boolean; onClose: (
       .catch((err) => setError(errorMessage(err)));
   }, [open]);
 
-  async function useTemplate(key: string) {
+  async function applyTemplate(key: string) {
     if (busy) return;
     setBusy(key);
     try {
@@ -946,7 +946,7 @@ function TemplateModal({ open, onClose, onCreated }: { open: boolean; onClose: (
             <p className="mt-1.5 flex-1 text-[12px] leading-relaxed text-mist-400">{t.description}</p>
             <div className="mt-2.5 flex items-center justify-between gap-2">
               <span className="text-[11px] text-mist-500">L{t.autonomy} · up to {t.max_steps} steps</span>
-              <Button variant="secondary" size="sm" loading={busy === t.key} onClick={() => useTemplate(t.key)}>
+              <Button variant="secondary" size="sm" loading={busy === t.key} onClick={() => applyTemplate(t.key)}>
                 Use template
               </Button>
             </div>

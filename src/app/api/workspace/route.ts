@@ -15,6 +15,8 @@ const patchSchema = z.object({
   currency: z.string().max(8).optional(),
   kind: z.enum(['personal', 'team']).optional(),
   schedule_reports: z.boolean().optional(),
+  weekly_digest_email: z.boolean().optional(),
+  backup_enabled: z.boolean().optional(),
   retention_days: z.number().int().min(7).max(3650).nullable().optional(),
 });
 
@@ -51,6 +53,8 @@ export const PATCH = authed(
     }
     const settingsPatch: Record<string, unknown> = {};
     if (body.schedule_reports !== undefined) settingsPatch.schedule_reports = body.schedule_reports;
+    if (body.weekly_digest_email !== undefined) settingsPatch.weekly_digest_email = body.weekly_digest_email;
+    if (body.backup_enabled !== undefined) settingsPatch.backup_enabled = body.backup_enabled;
     if (body.retention_days !== undefined) settingsPatch.retention_days = body.retention_days;
     if (sets.length) {
       params.push(wsId);

@@ -56,7 +56,7 @@ The free plan gives 0.5 GB. The embedded Postgres database lives in `/app/storag
 
 - **Idle sleep:** on the free plan the service sleeps after a few idle minutes. The first request after that can take 30–60 seconds to wake. Later requests are fast.
 - **Updating:** push to `main` on GitHub; Railway rebuilds and redeploys. Database migrations run automatically at start. Take a backup first if you keep important data.
-- **Backups:** the free volume has no file browser. You can copy your data from the service shell (Railway CLI: `railway ssh`) with `tar -czf - -C /app/storage . > avel-backup.tar.gz` (tar inside the container may need installing). Download the archive and keep it private.
+- **Backups:** the app saves one gzip JSON snapshot per workspace per day in `/app/storage/data/backups` (the newest 14 are kept) when the worker runs and automatic backups are on. Run one now in **Settings → Workspace Settings → Backup, restore and CSV**. These snapshots hold database rows, not uploaded files, and they live on the same volume. For an off-server copy, use the Railway CLI: `railway ssh` and then `tar -czf - -C /app/storage .` (or copy `/app/storage/data/backups` on its own), download the archive and keep it private. The free volume has no file browser.
 - **Memory:** the free service has about 0.5 GB RAM. Normal use works, but very large PDFs or several agents at once can hit the limit. Upgrade the plan if you see out-of-memory restarts.
 - **Sign in:** cookies are secure because Railway serves HTTPS. Do not set `COOKIE_SECURE=false`.
 - **Troubleshooting:**

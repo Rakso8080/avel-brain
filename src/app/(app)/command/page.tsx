@@ -29,6 +29,7 @@ import { AvelMark } from '@/components/Brand';
 import { useAuth } from '@/components/AuthProvider';
 import { Badge, Button, Card, EmptyState, ErrorState, InfoNote, Markdown, PageHeader, Progress, Skeleton, useToast } from '@/components/ui';
 import { NeuralBrainPanel } from '@/components/neural/NeuralBrainPanel';
+import { JourneyCard } from '@/components/command/JourneyCard';
 
 const QUICK_PROMPTS = [
   'What should I work on today?',
@@ -136,7 +137,7 @@ export default function CommandCenterPage() {
       <PageHeader
         eyebrow={formatDate(new Date().toISOString(), { timeZone: tz } as any)}
         title={
-          <span className="inline-flex flex-wrap items-center gap-2">
+          <span className="inline-flex flex-wrap items-center gap-2" suppressHydrationWarning>
             {greeting(tz)}, {firstName}
             <span className="text-spectral">.</span>
           </span>
@@ -153,6 +154,8 @@ export default function CommandCenterPage() {
           </>
         }
       />
+
+      <JourneyCard counts={o?.counts ?? null} aiConfigured={o?.ai_configured !== false} />
 
       {/* Phone-first: next actions come before the stage and the 3D brain */}
       <div className="mb-4 space-y-3 xl:hidden">
@@ -380,7 +383,7 @@ export default function CommandCenterPage() {
                 </span>
                 <div>
                   <h2 className="font-display text-[14.5px] font-semibold tracking-[-0.004em] text-mist-50">AI daily briefing</h2>
-                  <p className="text-[11px] text-mist-500">
+                  <p className="text-[11px] text-mist-500" suppressHydrationWarning>
                     {o?.briefing ? `Generated ${relativeTime(o.briefing.generated_at)} from real workspace data` : 'A short, grounded summary of your workspace'}
                   </p>
                 </div>
@@ -544,7 +547,7 @@ export default function CommandCenterPage() {
                       <span className="h-8 w-1 shrink-0 rounded-full bg-gradient-to-b from-azure-400 to-violet-400/50" />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13.5px] font-medium text-mist-50">{idea.name}</p>
-                        <p className="mt-0.5 truncate text-[11px] text-mist-500">
+                        <p className="mt-0.5 truncate text-[11px] text-mist-500" suppressHydrationWarning>
                           {idea.category} · {IDEA_STATUS_LABELS[idea.status as IdeaStatus] ?? idea.status} · updated {relativeTime(idea.updated_at)}
                         </p>
                       </div>
@@ -630,7 +633,7 @@ export default function CommandCenterPage() {
                         <span className="block truncate text-[12.5px] font-medium text-mist-50">{a.agent_name || 'Agent'} · {a.action.replace(/_/g, ' ')}</span>
                         <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-relaxed text-mist-300">{a.summary}</span>
                       </span>
-                      <span className="shrink-0 pt-0.5 text-[10.5px] text-mist-500">{relativeTime(a.created_at)}</span>
+                      <span className="shrink-0 pt-0.5 text-[10.5px] text-mist-500" suppressHydrationWarning>{relativeTime(a.created_at)}</span>
                     </Link>
                   ))}
                 </div>
@@ -662,7 +665,7 @@ export default function CommandCenterPage() {
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[12.5px] font-medium text-mist-100">{a.name}</span>
-                        <span className="block truncate text-[10.5px] text-mist-500">{a.last_run ? `${a.last_run.status.replace(/_/g, ' ')} · ${relativeTime(a.last_run.created_at)}` : 'Has not run yet'}</span>
+                        <span className="block truncate text-[10.5px] text-mist-500" suppressHydrationWarning>{a.last_run ? `${a.last_run.status.replace(/_/g, ' ')} · ${relativeTime(a.last_run.created_at)}` : 'Has not run yet'}</span>
                       </span>
                       <span className={clsx('h-2 w-2 shrink-0 rounded-full', !a.enabled ? 'bg-mist-600' : running ? 'animate-pulse bg-azure-400' : st === 'waiting_approval' ? 'bg-amber-400' : st === 'failed' || st === 'error' ? 'bg-rose-400' : 'bg-mist-600')} />
                     </Link>
@@ -694,7 +697,7 @@ export default function CommandCenterPage() {
                       <span className={clsx('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', a.actor_type === 'agent' ? 'bg-azure-400' : a.actor_type === 'system' ? 'bg-mist-500' : 'bg-emerald-400/80')} />
                       <div className="min-w-0 flex-1">
                         <p className="text-[12px] leading-snug text-mist-200">{a.summary}</p>
-                        <p className="mt-0.5 text-[10.5px] text-mist-500">{relativeTime(a.created_at)}</p>
+                        <p className="mt-0.5 text-[10.5px] text-mist-500" suppressHydrationWarning>{relativeTime(a.created_at)}</p>
                       </div>
                     </motion.div>
                   ))}

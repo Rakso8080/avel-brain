@@ -26,7 +26,7 @@ const patchSchema = z.object({
   customer_type: z.string().max(300).optional(),
   current_stage: z.number().int().min(1).max(10).optional(),
   status: z.enum(['active', 'launched', 'paused', 'archived']).optional(),
-  answers: z.record(z.any()).optional(),
+  answers: z.record(z.string(), z.any()).optional(),
 });
 
 export const GET = authed(async (_req, auth, params) => {

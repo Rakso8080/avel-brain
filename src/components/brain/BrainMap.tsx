@@ -353,7 +353,7 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge tone={selected.visibility === 'private' ? 'amber' : 'neutral'}>{selected.visibility === 'private' ? 'Private' : 'Shared'}</Badge>
                   {selected.type === 'idea' && selected.score != null ? <Badge tone="cyan">Score {selected.score.toFixed(1)}/10</Badge> : null}
-                  <span className="text-[10.5px] text-mist-500">Updated {relativeTime(selected.updated_at)}</span>
+                  <span className="text-[10.5px] text-mist-500" suppressHydrationWarning>Updated {relativeTime(selected.updated_at)}</span>
                 </div>
                 <p className="mt-2.5 text-[11.5px] leading-relaxed text-mist-400">
                   {selected.type === 'idea'
@@ -411,7 +411,7 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
                   <span className="min-w-0 flex-1">
                     <span className="flex items-start justify-between gap-2">
                       <span className="line-clamp-2 text-[12.5px] font-medium leading-snug text-mist-100">{e.title}</span>
-                      <span className="shrink-0 whitespace-nowrap pt-0.5 text-[10px] text-mist-500">{relativeTime(e.created_at)}</span>
+                      <span className="shrink-0 whitespace-nowrap pt-0.5 text-[10px] text-mist-500" suppressHydrationWarning>{relativeTime(e.created_at)}</span>
                     </span>
                     {e.detail ? <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-relaxed text-mist-400">{e.detail}</span> : null}
                     <span className={clsx('mt-1.5 inline-flex items-center rounded-full border px-1.5 py-px text-[9.5px] font-medium uppercase tracking-wider', eventTone(e.type))}>

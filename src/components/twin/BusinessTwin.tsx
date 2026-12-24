@@ -459,7 +459,7 @@ export function BusinessTwin() {
               <div className="mt-4 border-t border-white/[0.06] pt-4">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-mist-500">Relationships ({neighbours.length})</p>
                 {neighbours.length === 0 ? (
-                  <p className="mt-1.5 text-[12px] leading-relaxed text-mist-400">No saved links connect this record yet. Links come from real fields such as a task's project, a decision's linked launch, or an idea link.</p>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-mist-400">No saved links connect this record yet. Links come from real fields such as a task&apos;s project, a decision&apos;s linked launch, or an idea link.</p>
                 ) : (
                   <div className="mt-2 max-h-[260px] space-y-1.5 overflow-y-auto pr-1">
                     {neighbours.map(({ node, relation, direction }) => (

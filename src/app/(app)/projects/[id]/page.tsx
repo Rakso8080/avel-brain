@@ -20,6 +20,7 @@ import {
   Plus,
   Send,
   Sparkles,
+  Star,
   Trash2,
   User,
   X,
@@ -31,13 +32,14 @@ import { Badge, Button, Card, ErrorState, Field, InfoNote, Input, Markdown, Moda
 import { useAuth } from '@/components/AuthProvider';
 import { TaskModal, type TaskLike } from '@/components/TaskModal';
 
-type Tab = 'tasks' | 'milestones' | 'plan' | 'docs' | 'comments' | 'activity';
+type Tab = 'tasks' | 'milestones' | 'plan' | 'docs' | 'comments' | 'feedback' | 'activity';
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: 'tasks', label: 'Tasks', icon: ListTodo },
   { key: 'milestones', label: 'Milestones', icon: Flag },
   { key: 'plan', label: 'AI Plan', icon: Sparkles },
   { key: 'docs', label: 'Documents', icon: FileText },
   { key: 'comments', label: 'Comments', icon: MessageSquare },
+  { key: 'feedback', label: 'Feedback', icon: Star },
   { key: 'activity', label: 'Activity', icon: BrainCircuit },
 ];
 const PRIORITY_TONE: Record<string, 'neutral' | 'blue' | 'amber' | 'red'> = { low: 'neutral', medium: 'blue', high: 'amber', urgent: 'red' };
@@ -82,11 +84,21 @@ export default function ProjectDetailPage() {
   const [commentText, setCommentText] = useState('');
   const [commentBusy, setCommentBusy] = useState(false);
 
+  // customer feedback
+  const feedbackApi = useApi<{ feedback: any[] }>(id ? `/api/feedback?project_id=${id}` : null);
+  const [fbCustomer, setFbCustomer] = useState('');
+  const [fbChannel, setFbChannel] = useState('note');
+  const [fbRating, setFbRating] = useState('');
+  const [fbContent, setFbContent] = useState('');
+  const [fbBusy, setFbBusy] = useState(false);
+  const [fbDeleting, setFbDeleting] = useState<string | null>(null);
+
   const data = proj.data;
   const project = data?.project;
   const tasks: any[] = data?.tasks ?? [];
   const milestones: any[] = data?.milestones ?? [];
   const comments: any[] = data?.comments ?? [];
+  const feedback: any[] = feedbackApi.data?.feedback ?? [];
   const documents: any[] = data?.documents ?? [];
   const activity: any[] = data?.activity ?? [];
   const members: any[] = membersApi.data?.members ?? [];
@@ -236,6 +248,48 @@ export default function ProjectDetailPage() {
     }
   }
 
+  async function addFeedback() {
+    if (!canWrite || fbBusy) return;
+    const content = fbContent.trim();
+    if (!content) return;
+    setFbBusy(true);
+    try {
+      await api('/api/feedback', {
+        body: {
+          project_id: id,
+          customer: fbCustomer.trim() || 'Customer',
+          channel: fbChannel,
+          content,
+          rating: fbRating ? Number(fbRating) : null,
+        },
+      });
+      setFbCustomer('');
+      setFbChannel('note');
+      setFbRating('');
+      setFbContent('');
+      feedbackApi.refresh();
+      success('Feedback saved', 'It is now linked to this project.');
+    } catch (err) {
+      toastError('Could not save feedback', errorMessage(err));
+    } finally {
+      setFbBusy(false);
+    }
+  }
+
+  async function deleteFeedback(fid: string) {
+    if (!canWrite || fbDeleting) return;
+    if (!window.confirm('Delete this customer feedback entry?')) return;
+    setFbDeleting(fid);
+    try {
+      await api(`/api/feedback/${fid}`, { method: 'DELETE' });
+      feedbackApi.refresh();
+    } catch (err) {
+      toastError('Could not delete feedback', errorMessage(err));
+    } finally {
+      setFbDeleting(null);
+    }
+  }
+
   async function toggleArchive() {
     if (!project || !canWrite) return;
     try {
@@ -358,7 +412,7 @@ export default function ProjectDetailPage() {
       {/* Tabs */}
       <div className="mt-5 flex flex-wrap items-center gap-1.5">
         {TABS.map((t) => {
-          const count = t.key === 'tasks' ? tasks.length : t.key === 'milestones' ? milestones.length : t.key === 'docs' ? documents.length : t.key === 'comments' ? comments.length : null;
+          const count = t.key === 'tasks' ? tasks.length : t.key === 'milestones' ? milestones.length : t.key === 'docs' ? documents.length : t.key === 'comments' ? comments.length : t.key === 'feedback' ? feedback.length : null;
           return (
             <button
               key={t.key}
@@ -736,6 +790,108 @@ export default function ProjectDetailPage() {
                       <span>{relativeTime(c.created_at)}</span>
                     </div>
                     <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-mist-100">{c.body}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {/* CUSTOMER FEEDBACK */}
+        {tab === 'feedback' ? (
+          <div className="space-y-4">
+            {canWrite ? (
+              <Card className="rounded-2xl">
+                <h2 className="font-display text-[14.5px] font-semibold text-mist-50">Add customer feedback</h2>
+                <p className="mt-0.5 text-[12px] leading-relaxed text-mist-400">
+                  Record what a real customer said — from a call, interview, email or survey. Keep it short and exact; do not invent quotes.
+                </p>
+                <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
+                  <Field label="Customer">
+                    <Input value={fbCustomer} onChange={(e) => setFbCustomer(e.target.value)} placeholder="Name or group" maxLength={160} />
+                  </Field>
+                  <Field label="Channel">
+                    <Select value={fbChannel} onChange={(e) => setFbChannel(e.target.value)}>
+                      <option value="note">Note</option>
+                      <option value="email">Email</option>
+                      <option value="call">Call</option>
+                      <option value="interview">Interview</option>
+                      <option value="survey">Survey</option>
+                      <option value="other">Other</option>
+                    </Select>
+                  </Field>
+                  <Field label="Rating" hint="Optional, 1 to 5">
+                    <Select value={fbRating} onChange={(e) => setFbRating(e.target.value)}>
+                      <option value="">No rating</option>
+                      <option value="5">5 — Very positive</option>
+                      <option value="4">4 — Positive</option>
+                      <option value="3">3 — Neutral</option>
+                      <option value="2">2 — Negative</option>
+                      <option value="1">1 — Very negative</option>
+                    </Select>
+                  </Field>
+                </div>
+                <div className="mt-3">
+                  <Field label="What did the customer say?">
+                    <Textarea value={fbContent} onChange={(e) => setFbContent(e.target.value)} rows={3} placeholder="Quote or summary of the feedback…" maxLength={4000} />
+                  </Field>
+                </div>
+                <div className="mt-3">
+                  <Button variant="primary" icon={Plus} loading={fbBusy} disabled={!fbContent.trim()} onClick={addFeedback}>
+                    Save feedback
+                  </Button>
+                </div>
+              </Card>
+            ) : (
+              <InfoNote>Your role is viewer — you can read customer feedback but not add or delete it.</InfoNote>
+            )}
+            {feedbackApi.loading && !feedbackApi.data ? (
+              <div className="space-y-2">
+                <Skeleton className="h-16 w-full" />
+                <Skeleton className="h-16 w-full" />
+              </div>
+            ) : feedback.length === 0 ? (
+              <Card className="rounded-2xl">
+                <div className="flex flex-col items-center px-4 py-10 text-center">
+                  <Star size={22} className="text-mist-500" />
+                  <p className="mt-3 font-display text-[15px] font-semibold text-mist-100">No customer feedback yet</p>
+                  <p className="mt-1 max-w-md text-[12.5px] leading-relaxed text-mist-400">
+                    Add what customers tell you about this project. Real feedback shows what to build next and what to fix first.
+                  </p>
+                </div>
+              </Card>
+            ) : (
+              <div className="space-y-2.5">
+                {feedback.map((f) => (
+                  <div key={f.id} className="glass rounded-xl px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-mist-500">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-mist-200">{f.customer || 'Customer'}</span>
+                        <Badge tone="neutral">{f.channel}</Badge>
+                        {f.rating != null ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/25 bg-amber-400/10 px-2 py-px text-[11px] font-semibold text-amber-200">
+                            <Star size={11} /> {f.rating}/5
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <span>{relativeTime(f.created_at)}</span>
+                        {canWrite ? (
+                          <button
+                            type="button"
+                            onClick={() => deleteFeedback(f.id)}
+                            disabled={fbDeleting === f.id}
+                            className="rounded p-1 text-mist-500 transition hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-50"
+                            aria-label="Delete feedback"
+                            title="Delete feedback"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        ) : null}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap text-[13px] leading-relaxed text-mist-100">{f.content}</p>
+                    {f.created_by_name ? <p className="mt-1.5 text-[10.5px] text-mist-500">Added by {f.created_by_name}</p> : null}
                   </div>
                 ))}
               </div>

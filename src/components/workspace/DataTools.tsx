@@ -12,7 +12,10 @@ export function DataTools({ canManage, isAdmin }: { canManage: boolean; isAdmin:
   const { success, error: toastError } = useToast();
   const wsSettings = ((me.workspace as any).settings ?? {}) as Record<string, any>;
   const [scheduleReports, setScheduleReports] = useState(wsSettings.schedule_reports !== false);
+  const [weeklyDigest, setWeeklyDigest] = useState(wsSettings.weekly_digest_email !== false);
+  const [backupEnabled, setBackupEnabled] = useState(wsSettings.backup_enabled !== false);
   const [retention, setRetention] = useState(String(wsSettings.retention_days ?? ''));
+  const [serverBackups, setServerBackups] = useState<any[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [errorLog, setErrorLog] = useState<any[] | null>(null);
@@ -26,7 +29,12 @@ export function DataTools({ canManage, isAdmin }: { canManage: boolean; isAdmin:
     try {
       await api('/api/workspace', {
         method: 'PATCH',
-        body: { schedule_reports: scheduleReports, retention_days: retention === '' ? null : Number(retention) },
+        body: {
+          schedule_reports: scheduleReports,
+          weekly_digest_email: weeklyDigest,
+          backup_enabled: backupEnabled,
+          retention_days: retention === '' ? null : Number(retention),
+        },
       });
       await refresh();
       success('Data settings saved', 'Scheduled reports and retention now follow these settings.');
@@ -70,6 +78,33 @@ export function DataTools({ canManage, isAdmin }: { canManage: boolean; isAdmin:
     }
   }
 
+  async function loadBackups() {
+    if (busy) return;
+    setBusy('backup-list');
+    try {
+      const res = await api<{ backups: any[] }>('/api/backups');
+      setServerBackups(res.backups || []);
+    } catch (err) {
+      toastError('Could not load server backups', errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runBackup() {
+    if (busy) return;
+    setBusy('backup-run');
+    try {
+      const res = await api<{ backup: { file: string; bytes: number; rows: number }; backups: any[] }>('/api/backups', { method: 'POST' });
+      setServerBackups(res.backups || []);
+      success('Server backup saved', `${res.backup.file} · ${res.backup.rows} rows · ${Math.max(1, Math.round(res.backup.bytes / 1024))} KB`);
+    } catch (err) {
+      toastError('Backup failed', errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function loadErrors() {
     if (busy) return;
     setBusy('errors');
@@ -102,6 +137,32 @@ export function DataTools({ canManage, isAdmin }: { canManage: boolean; isAdmin:
             <span>
               <span className="block text-[12.5px] font-medium text-mist-100">Run scheduled reports</span>
               <span className="mt-0.5 block text-[11.5px] leading-relaxed text-mist-500">Daily, weekly and monthly reports generate without a click.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 accent-azure-500"
+              checked={weeklyDigest}
+              disabled={!canManage || busy !== null}
+              onChange={(e) => setWeeklyDigest(e.target.checked)}
+            />
+            <span>
+              <span className="block text-[12.5px] font-medium text-mist-100">Email the weekly digest</span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-mist-500">When SMTP is set up, owners get the weekly idea review by email.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 accent-azure-500"
+              checked={backupEnabled}
+              disabled={!canManage || busy !== null}
+              onChange={(e) => setBackupEnabled(e.target.checked)}
+            />
+            <span>
+              <span className="block text-[12.5px] font-medium text-mist-100">Automatic server backups</span>
+              <span className="mt-0.5 block text-[11.5px] leading-relaxed text-mist-500">One gzip JSON snapshot per day in DATA_DIR/backups. The newest 14 are kept.</span>
             </span>
           </label>
           <Field label="Data retention" hint="Applies to neural activity and error logs.">
@@ -159,6 +220,39 @@ export function DataTools({ canManage, isAdmin }: { canManage: boolean; isAdmin:
             </a>
           ) : null}
         </div>
+        {isAdmin ? (
+          <div className="mt-3 border-t border-white/[0.06] pt-3">
+            <p className="text-[12px] font-medium text-mist-200">Server backups (saved on this installation)</p>
+            <p className="mt-0.5 text-[11.5px] leading-relaxed text-mist-500">
+              The background worker saves one snapshot per day when automatic backups are on. Snapshots hold workspace rows, not uploaded files. Copy DATA_DIR/backups to your own storage for off-server copies.
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" icon={RefreshCw} loading={busy === 'backup-run'} disabled={busy !== null && busy !== 'backup-run'} onClick={runBackup}>
+                Run server backup now
+              </Button>
+              <Button variant="ghost" size="sm" loading={busy === 'backup-list'} onClick={loadBackups}>
+                Load server backups
+              </Button>
+              {wsSettings.last_backup_at ? (
+                <span className="text-[11.5px] text-mist-500">Last: {new Date(String(wsSettings.last_backup_at)).toLocaleString()}</span>
+              ) : null}
+            </div>
+            {serverBackups ? (
+              serverBackups.length === 0 ? (
+                <p className="mt-2 text-[11.5px] text-mist-500">No server backups yet.</p>
+              ) : (
+                <ul className="mt-2 space-y-1.5">
+                  {serverBackups.slice(0, 8).map((b) => (
+                    <li key={b.name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-[11.5px] text-mist-300">
+                      <span className="min-w-0 truncate font-mono text-mist-200">{b.name}</span>
+                      <span className="shrink-0 text-mist-500">{Math.max(1, Math.round(Number(b.size) / 1024))} KB · {new Date(b.modified_at).toLocaleString()}</span>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : null}
+          </div>
+        ) : null}
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
           <input ref={ideasInput} type="file" accept="text/csv,.csv" className="hidden" onChange={(e) => { void importCsv('ideas', e.target.files?.[0]); e.target.value = ''; }} />
           <Button variant="secondary" size="sm" icon={Upload} loading={busy === 'ideas'} onClick={() => ideasInput.current?.click()}>

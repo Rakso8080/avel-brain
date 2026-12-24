@@ -451,7 +451,7 @@ export function ChatPanel({
               >
                 <button onClick={() => loadConversation(c.id)} className="min-h-[44px] min-w-0 flex-1 py-1 text-left lg:min-h-0 lg:py-0">
                   <span className="block truncate text-[13px] font-medium">{c.title}</span>
-                  <span className="mt-0.5 block text-[11px] text-mist-500">
+                  <span className="mt-0.5 block text-[11px] text-mist-500" suppressHydrationWarning>
                     {relativeTime(c.updated_at)} · {c.message_count} message{c.message_count === 1 ? '' : 's'}
                   </span>
                 </button>

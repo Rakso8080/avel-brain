@@ -155,7 +155,7 @@ export function MemoriesPanel({ initialMemoryId, className }: { initialMemoryId?
                   {m.visibility === 'private' ? <Lock size={11} className="shrink-0 text-amber-300/80" aria-label="Private memory" /> : null}
                 </span>
                 <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-relaxed text-mist-400">{m.content}</span>
-                <span className="mt-1 block text-[10.5px] text-mist-500">
+                <span className="mt-1 block text-[10.5px] text-mist-500" suppressHydrationWarning>
                   {MEMORY_CATEGORY_LABELS[m.category] ?? m.category} · v{m.version} · updated {relativeTime(m.updated_at)}
                 </span>
               </span>
@@ -475,7 +475,7 @@ function MemoryDetailModal({
                 {detail.data.versions.slice(0, 8).map((v: any) => (
                   <details key={v.id} className="group rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2">
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[12px] text-mist-300">
-                      <span>
+                      <span suppressHydrationWarning>
                         <span className="font-medium text-mist-100">v{v.version}</span> · {v.author_name || 'System'} · {relativeTime(v.created_at)}
                       </span>
                       <span className="text-[11px] text-mist-500 group-open:hidden">Show</span>

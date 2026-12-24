@@ -44,7 +44,7 @@ const restoreSchema = z.object({
   data: z.object({
     format: z.literal('avel-brain-backup'),
     workspace_id: z.string(),
-    tables: z.record(z.array(z.record(z.unknown()))),
+    tables: z.record(z.string(), z.array(z.record(z.string(), z.unknown()))),
   }),
 });
 

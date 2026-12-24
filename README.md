@@ -23,13 +23,13 @@ Ideas & analysis → Projects & tasks → Knowledge with citations → Agents wi
 | **Decision Room** | Frames a decision with options, context and linked records; AI evaluation compares options, risks, evidence and gives a recommendation. Only the user can record the choice, reasoning and later outcome. |
 | **Business Digital Twin** | 3D and 2D map of real workspace records (ideas, projects, tasks, documents, memories, agents, opportunities, simulations, launches, compliance items, decisions) with saved links and a permission-aware inspector. |
 | **Voice Command Center** | Browser Web Speech API recognition and speech synthesis for navigation commands and Business Brain questions. Unsupported browsers get a clear message and a typed alternative; no simulated voice. |
-| **Knowledge Center** | Upload PDF, DOCX, XLSX/XLS, TXT, Markdown, CSV, JSON, HTML, code files and images. Extracts text, chunks and embeds it, writes an AI summary and creates a linked memory. |
-| **Projects, tasks, milestones** | Kanban tasks, milestones, comments, budgets, an AI planner that proposes tasks/milestones, and explicit accept before anything is created. |
+| **Knowledge Center** | Upload PDF, DOCX, XLSX/XLS, TXT, Markdown, CSV, JSON, HTML, code files and images. Extracts text, chunks and embeds it, writes an AI summary and creates a linked memory. Includes a **Saved sources** library of shared links with title, note and tags (workspace or private). |
+| **Projects, tasks, milestones** | Kanban tasks, milestones, comments, budgets, an AI planner that proposes tasks/milestones, and explicit accept before anything is created. Each project has a **Feedback** tab for customer feedback (customer, channel, optional 1–5 rating, the customer's words). |
 | **Agents** | Seven default agents (CEO, Research, Finance, Innovation, Growth, Project, Critical) with editable instructions, model role, tools and 4 autonomy levels. Real tool runs with a visible step log. Sensitive actions (email) pause for explicit approval. Emergency stop. Team review workflow (Research + Finance + Critical, then CEO synthesis). |
 | **Business Simulator** | Deterministic financial model with base, best and worst scenarios. Saved simulations stay linked to ideas. |
 | **3D experiences** | Dreaming Brain (voxel WebGL2, Canvas 2D fallback), Idea Universe (3D graph of ideas, categories, projects and notes) and AI Activity Universe built from real workspace data and events. |
 | **Collaboration & privacy** | Roles: owner, admin, editor, viewer. Invite by secure link (and email when SMTP is configured). Private ideas, memories and documents stay private; search, AI context, activity and export respect visibility. |
-| **Operations** | Analytics, token usage and estimated cost, spending limit, activity log, workspace JSON export, SMTP + search integrations, backup/restore scripts, Docker Compose, health endpoint. |
+| **Operations** | Analytics, token usage and estimated cost, spending limit, activity log, workspace JSON export, SMTP + search integrations, backup/restore scripts, **automatic daily server backups** (gzip JSON snapshots kept in `DATA_DIR/backups`), **weekly digest email** to owners when SMTP is set up, Docker Compose, health endpoint. |
 
 ---
 
@@ -96,9 +96,11 @@ What works in the local edition:
 - **Free AI is third-party**: the key-free connection calls Pollinations' public text API from your browser. It has no uptime promise, may change its model, and uses the limits above. Add your own key when you need steady speed or more tokens.
 - **Data safety**: JSON export/import (includes revenue, expense and decision records), storage usage indicator, confirmation dialogs before deleting ideas, notes, projects, money entries, decisions, simulations and chat history (single tasks and studio results delete immediately), and a full reset. Imported files are validated, and an import that would replace existing data asks for confirmation. If browser storage is full, the app shows an error instead of pretending the change was saved.
 
-Not in the local edition (use the full self-hosted app for these): multi-user roles, private items, PDF/Word/spreadsheet extraction, embeddings and semantic search, background AI agents and their approvals, email invites, web research, cloud sync. The 3D visuals here are browser-only views of real local data; they do not train or run an AI model.
+Not in the local edition (use the full self-hosted app for these): multi-user roles, private items, PDF/Word/spreadsheet extraction, embeddings and semantic search, background AI agents and their approvals, email invites, web research, cloud sync, saved sources, customer feedback, automatic server backups and the weekly digest email. The 3D visuals here are browser-only views of real local data; they do not train or run an AI model.
 
 The local edition files live in `site/` and are served by the Next.js server at `/local` behind the access gate; the `Dockerfile` copies them into the image. The GitHub Pages workflow publishes only a notice page (and a small script that retires the old service worker and its cache), not the app.
+
+**Which edition is the main codebase:** the full self-hosted app in `src/` (TypeScript, Next.js) is the main product. New features and upgrades go there first. `/local` is the lightweight browser-only demo: it stays available and gets security and data fixes, but it is not grown feature by feature in parallel.
 
 ---
 
@@ -145,8 +147,15 @@ Web research (Opportunity Radar, agents, Brain) needs your own Tavily, Brave Sea
 | `npm run build` | Production build. |
 | `npm run start` | Production server on `PORT` (default 3000). |
 | `npm run typecheck` | TypeScript check. |
+| `npm run lint` | ESLint check (Next.js rules). Warnings are allowed; errors fail. |
+| `npm run test:unit` | Fast unit tests for access, crypto, CSV, rate limit, simulator and report periods. |
 | `npm run db:migrate` | Apply SQL migrations to `DATABASE_URL` (PostgreSQL) or `.data/pgdata` (embedded). |
 | `npm run test:smoke` | End-to-end smoke test (see below). |
+
+## Automatic backups and weekly digest
+
+- **Server backups:** the background worker saves one gzip JSON snapshot per workspace per day in `DATA_DIR/backups` (`avel-<workspace>-<time>.json.gz`). The newest 14 files per workspace are kept. The snapshot holds workspace rows (ideas, projects, tasks, memories, launch data, compliance, decisions, sources, customer feedback, agents, conversations and activity); uploaded files stay in `UPLOAD_DIR`. Owners/admins can turn this off and run a backup now in **Settings → Workspace Settings → Backup, restore and CSV**. Keep `DATA_DIR` and `UPLOAD_DIR` on a persistent volume (Railway) and copy `DATA_DIR/backups` off the server for real disaster recovery.
+- **Weekly digest email:** when a scheduled weekly idea review is generated and an SMTP server is configured in **Settings → Integrations**, the workspace owners receive the report by email. Turn it off in **Workspace Settings → Scheduled reports and data retention**.
 | `scripts/backup.sh` / `scripts/restore.sh` | Backup and restore database + uploads. |
 
 ---
@@ -155,7 +164,7 @@ Web research (Opportunity Radar, agents, Brain) needs your own Tavily, Brave Sea
 
 `npm run test:smoke` drives the real HTTP API on a fresh installation: access gate, onboarding, provider validation, routing, streaming chat with a tool call, memories, ideas and AI studio, project planning, document upload and indexing, briefing, agents with tool call, approval-gated email, emergency stop, team review, simulator, AVEL Launch projects/tasks/compliance/documents/assistant, legal research refusal without a search provider, compliance evidence and official-source guards on create and update, deterministic financial and roadmap documents, Decision Room evaluation, user-only approval, option integrity and date validation, Digital Twin data and viewer permissions (private idea links hidden from shared decisions), invites, role permissions, private items, search, analytics, activity, 3D data feeds and export (version 2). It starts its own local mock OpenAI-compatible server, mock SMTP server and Tavily-compatible mock search provider with mock source pages, so it needs no real keys and no internet access.
 
-The smoke test also runs AVEL Launch legal research end to end against the local mock search provider and mock source pages. It checks country-matched official sources (a Norwegian finding citing a Norwegian official page, a Swedish finding citing a Swedish official page), downgrade of findings that cite a non-official page or an official page from another country, rejection of missing, invalid and out-of-jurisdiction countries, deadline checks (kept only when the real calendar date appears verbatim in the cited source), rerun deduplication (open items updated in place, verified items preserved and marked stale, manual items preserved untouched, absent items marked potentially outdated), exact search query counts for both runs, and source rechecks (first fetch sets a baseline with no false change, unchanged pages report nothing, changed pages report once, refresh the baseline, mark items stale and create one review task per changed item).
+The smoke test also renders every main page for a signed-in user (status 200, no error page), checks the saved-sources and customer-feedback endpoints, runs a server backup and checks the admin-only backup list and the digest/backup settings. It also runs AVEL Launch legal research end to end against the local mock search provider and mock source pages. It checks country-matched official sources (a Norwegian finding citing a Norwegian official page, a Swedish finding citing a Swedish official page), downgrade of findings that cite a non-official page or an official page from another country, rejection of missing, invalid and out-of-jurisdiction countries, deadline checks (kept only when the real calendar date appears verbatim in the cited source), rerun deduplication (open items updated in place, verified items preserved and marked stale, manual items preserved untouched, absent items marked potentially outdated), exact search query counts for both runs, and source rechecks (first fetch sets a baseline with no false change, unchanged pages report nothing, changed pages report once, refresh the baseline, mark items stale and create one review task per changed item).
 
 Use a fresh data directory; the script refuses to run if the installation already has a user.
 
@@ -180,7 +189,7 @@ The mock search server listens on `127.0.0.1:43117`. `RESEARCH_FETCH_GATEWAY=htt
 
 Last checked in the build environment (macOS, Node 26, no Docker):
 
-- **Passed:** `npx tsc --noEmit`; `npm run build`; smoke test **226/226 checks** against the production server (`next start`) with the embedded Postgres database and the access gate enabled (an extra test code came from `ACCESS_CODE`); backup and restore of the embedded database + uploads.
+- **Passed (Dec 2026, after the upgrade batch):** `npm run lint` (0 errors); `npm run test:unit` (6/6); `npx tsc --noEmit`; `npm run build`; smoke test **260/260 checks** against the production server (`next start`) with the embedded Postgres database and the access gate enabled (an extra test code came from `ACCESS_CODE`), including all main pages rendering, saved sources, customer feedback and server backups; backup and restore of the embedded database + uploads. Dependency audit: `mammoth`, `nodemailer`, `zod` and `postcss` upgraded; two advisories remain with no compatible npm fix (the `postcss` copy inside Next.js and `xlsx` 0.18.5).
 - **Legal research smoke (Dec 2026):** the end-to-end smoke test ran AVEL Launch legal research against a local mock Tavily-compatible search provider and mock source pages with `RESEARCH_FETCH_GATEWAY` set. It verified all nine planned queries per run, country-matched official sources, cross-country and non-official downgrades, missing/invalid/out-of-jurisdiction country rejection, deadline presence and calendar checks, rerun deduplication with verified and manual items preserved and absent items marked potentially outdated, and source recheck baselines (no false change on first fetch, no repeat change after the baseline refreshes, stale flags and review tasks).
 - **AVEL Launch UI (Dec 2026):** Chromium checks of the production build covered the launch list, launch detail (stage map, roadmap tasks), Compliance Dashboard, Decision Room, the Digital Twin 2D list and 3D WebGL view, and the Voice Command popover. The voice microphone path and live speech recognition were not exercised in the test browser.
 - **Not verified here (needs your configuration):** real OpenAI, Anthropic, Gemini or Ollama endpoints; real Tavily, Brave or Serper web search; a real SMTP provider; the PostgreSQL + pgvector path via `DATABASE_URL` (covered by code and SQL, the smoke run used embedded Postgres).
@@ -200,7 +209,8 @@ Last checked in the build environment (macOS, Node 26, no Docker):
 - Domain and trademark availability are not checked automatically unless you use an official registry or a configured service; AVEL Launch gives a strategy and checklist, not an availability guarantee.
 - Voice commands depend on the browser Web Speech API and microphone permission. Chrome and Edge support recognition; Firefox and some privacy browsers do not. Speech recognition may use the browser vendor's online service.
 - Local edition (`/local`) is unchanged and does not include AVEL Launch, Compliance, Decision Room or the Digital Twin; use the full self-hosted app for these.
-- Embedded Postgres backups should be taken while the app is stopped; use PostgreSQL for online `pg_dump` backups.
+- Embedded Postgres backups should be taken while the app is stopped; use PostgreSQL for online `pg_dump` backups. The automatic server backups are gzip JSON snapshots of workspace rows; they do not include uploaded files and are not a full database dump.
+- Two published advisories remain in dependencies with no compatible npm fix yet: the `postcss` copy bundled inside Next.js (build-time CSS processing) and `xlsx` 0.18.5 (spreadsheet parsing on uploaded files). The app pins current `mammoth`, `nodemailer`, `zod` and `postcss` versions; check `npm audit` after each dependency update.
 - The interface text is English. AI answers, dates and currencies follow the workspace settings.
 
 ## Documentation

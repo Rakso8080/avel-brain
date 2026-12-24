@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate.ts",
     "brain:build": "tsx scripts/build-brain-surface.ts",
-    "test:smoke": "tsx scripts/smoke-test.ts"
+    "test:smoke": "tsx scripts/smoke-test.ts",
+    "lint": "eslint .",
+    "test:unit": "tsx --test scripts/unit-test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4",
@@ -21,9 +23,9 @@
     "clsx": "2.1.1",
     "framer-motion": "12.23.24",
     "lucide-react": "0.545.0",
-    "mammoth": "1.11.0",
+    "mammoth": "^1.13.1",
     "next": "15.5.31",
-    "nodemailer": "7.0.10",
+    "nodemailer": "^11.1.0",
     "pg": "8.16.3",
     "postprocessing": "^6.39.6",
     "react": "19.2.0",
@@ -34,9 +36,10 @@
     "tsx": "4.20.6",
     "unpdf": "1.4.0",
     "xlsx": "0.18.5",
-    "zod": "3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
     "@types/node": "22.18.12",
     "@types/nodemailer": "7.0.3",
     "@types/pg": "8.15.6",
@@ -44,7 +47,9 @@
     "@types/react-dom": "19.2.1",
     "@types/three": "0.180.0",
     "autoprefixer": "10.4.21",
-    "postcss": "8.5.6",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.5.31",
+    "postcss": "^8.5.35",
     "tailwindcss": "3.4.19",
     "typescript": "5.9.3"
   },

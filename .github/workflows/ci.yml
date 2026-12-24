@@ -17,6 +17,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: sh scripts/check-public-assets.sh
+      - run: npm run lint
+      - run: npm run test:unit
       - run: npm run typecheck
       - run: npm run build
 

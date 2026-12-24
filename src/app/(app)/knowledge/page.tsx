@@ -7,12 +7,14 @@ import {
   AlertTriangle,
   BookOpen,
   BrainCircuit,
+  ExternalLink,
   File,
   FileImage,
   FileSpreadsheet,
   FileText,
   Folder,
   FolderKanban,
+  Link2,
   Lock,
   RefreshCw,
   Search,
@@ -254,6 +256,8 @@ function KnowledgeInner() {
         </div>
       )}
 
+      <SourcesCard canWrite={canWrite} />
+
       <UploadModal
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
@@ -269,6 +273,143 @@ function KnowledgeInner() {
 
       {detailId ? <DocumentDetail id={detailId} onClose={() => setDetailId(null)} onChanged={() => docs.refresh()} onOpenOther={setDetailId} canWrite={canWrite} /> : null}
     </div>
+  );
+}
+
+function SourcesCard({ canWrite }: { canWrite: boolean }) {
+  const { success, error: toastError } = useToast();
+  const sources = useApi<{ sources: any[] }>('/api/sources');
+  const [url, setUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const list: any[] = sources.data?.sources ?? [];
+
+  function host(value: string): string {
+    try {
+      return new URL(value).hostname.replace(/^www\./, '');
+    } catch {
+      return value;
+    }
+  }
+
+  async function addSource() {
+    if (busy) return;
+    if (!url.trim() || !title.trim()) {
+      toastError('Missing fields', 'Add a link and a title.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api('/api/sources', { body: { url: url.trim(), title: title.trim(), note: note.trim() || null } });
+      setUrl('');
+      setTitle('');
+      setNote('');
+      sources.refresh();
+      success('Source saved', 'It is now in your shared sources library.');
+    } catch (err) {
+      toastError('Could not save source', errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeSource(id: string, name: string) {
+    if (!window.confirm(`Delete the source “${name}”?`)) return;
+    try {
+      await api(`/api/sources/${id}`, { method: 'DELETE' });
+      sources.refresh();
+      success('Source deleted');
+    } catch (err) {
+      toastError('Could not delete source', errorMessage(err));
+    }
+  }
+
+  return (
+    <Card className="mt-5 rounded-2xl">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 font-display text-[15px] font-semibold text-mist-50">
+            <Link2 size={15} className="text-azure-300" /> Saved sources
+          </h2>
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-mist-400">
+            Keep useful links together — market reports, competitor pages, regulator sites — so the whole team can find them later.
+          </p>
+        </div>
+        <Badge tone="neutral">{list.length} saved</Badge>
+      </div>
+
+      {canWrite ? (
+        <div className="mt-3.5 grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <Field label="Link">
+            <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/report" maxLength={2000} inputMode="url" />
+          </Field>
+          <Field label="Title">
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What is this source?" maxLength={300} />
+          </Field>
+          <Field label="Note (optional)" className="sm:col-span-2">
+            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why it matters, or what you learned" maxLength={2000} />
+          </Field>
+          <div className="sm:col-span-2">
+            <Button variant="primary" size="sm" loading={busy} onClick={addSource}>
+              Save source
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-4 border-t border-white/[0.06] pt-3">
+        {sources.loading && !sources.data ? (
+          <Skeleton className="h-14 w-full rounded-xl" />
+        ) : sources.error && !sources.data ? (
+          <InfoNote tone="red">{sources.error}</InfoNote>
+        ) : list.length === 0 ? (
+          <p className="text-[12.5px] leading-relaxed text-mist-500">No saved sources yet. Add the first link above.</p>
+        ) : (
+          <div className="space-y-2">
+            {list.map((s) => (
+              <div key={s.id} className="glass flex items-start gap-3 rounded-xl px-3.5 py-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-azure-200">
+                  <Link2 size={16} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <a
+                    href={s.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="group inline-flex max-w-full items-center gap-1.5 text-[13.5px] font-medium text-mist-50 hover:text-azure-200"
+                  >
+                    <span className="truncate">{s.title}</span>
+                    <ExternalLink size={12} className="shrink-0 text-mist-500 group-hover:text-azure-300" />
+                  </a>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-mist-500">
+                    <span>{host(s.url)}</span>
+                    <span>· saved {relativeTime(s.created_at)}</span>
+                    {s.visibility === 'private' ? (
+                      <span className="inline-flex items-center gap-1 text-amber-300/80">
+                        <Lock size={10} /> Private
+                      </span>
+                    ) : null}
+                  </p>
+                  {s.note ? <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-mist-400">{s.note}</p> : null}
+                </div>
+                {canWrite ? (
+                  <button
+                    type="button"
+                    onClick={() => removeSource(s.id, s.title)}
+                    aria-label={`Delete source ${s.title}`}
+                    className="shrink-0 rounded-lg p-2 text-mist-500 transition hover:bg-rose-500/10 hover:text-rose-300"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 
