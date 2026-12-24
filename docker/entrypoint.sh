@@ -2,6 +2,9 @@
 set -eu
 cd /app
 
+echo "AVEL BRAIN: checking required public assets..."
+sh scripts/check-public-assets.sh
+
 echo "AVEL BRAIN: applying database migrations..."
 ./node_modules/.bin/tsx scripts/migrate.ts
 
