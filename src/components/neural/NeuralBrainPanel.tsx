@@ -185,7 +185,7 @@ export function NeuralBrainPanel({
 
           {!show3d ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-2 z-10 text-center font-mono text-[8px] uppercase tracking-[0.18em] text-mist-500">
-              Live region state · 3D is off on this device or with reduced motion
+              {sceneFailed ? 'Live region state · 3D view could not load, showing live data' : 'Live region state · 3D is off on this device or with reduced motion'}
             </div>
           ) : null}
         </div>
