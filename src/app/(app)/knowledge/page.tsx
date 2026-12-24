@@ -107,7 +107,7 @@ function KnowledgeInner() {
 
       <div className="mb-4 grid gap-3 xl:grid-cols-[minmax(0,1fr)_264px]">
         <Card className="rounded-2xl p-3.5">
-          <KnowledgeConstellation docs={list} onOpen={(id) => setDetailId(id)} />
+          <KnowledgeConstellation docs={list} onOpen={(id) => setDetailId(id)} onChanged={() => docs.refresh()} />
         </Card>
         <div className="flex flex-col gap-2.5">
           <div className="grid grid-cols-2 gap-2.5">

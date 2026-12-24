@@ -273,7 +273,7 @@ function AgentsInner() {
       ) : (
         <>
           {/* AI Activity Space */}
-          <AgentSpace agents={spaceAgents} selectedId={selectedId} onSelect={setSelectedId} halted={halted} recentRuns={data?.recent_runs ?? []} />
+          <AgentSpace agents={spaceAgents} selectedId={selectedId} onSelect={setSelectedId} halted={halted} recentRuns={data?.recent_runs ?? []} onChanged={refreshAll} />
 
           {/* Selected agent detail OR agent grid */}
           <div className="mt-5">

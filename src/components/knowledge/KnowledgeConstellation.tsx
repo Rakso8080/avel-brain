@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Boxes, FileText, List } from 'lucide-react';
+import { Boxes, FileText, List, RefreshCw } from 'lucide-react';
 import clsx from 'clsx';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
 import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
+import { CosmosActionPanel, type CosmosPanelNotice } from '@/components/cosmos/CosmosActionPanel';
+import { api } from '@/lib/client';
 
 const KnowledgeScene = dynamic(() => import('./KnowledgeScene'), {
   ssr: false,
@@ -56,13 +58,18 @@ const STATUS_COLOR: Record<string, string> = {
 export function KnowledgeConstellation({
   docs,
   onOpen,
+  onChanged,
   className,
 }: {
   docs: ConstellationDoc[];
   onOpen: (id: string) => void;
+  onChanged?: () => void;
   className?: string;
 }) {
   const [hover, setHover] = useState<ConstellationDoc | null>(null);
+  const [pinned, setPinned] = useState<ConstellationDoc | null>(null);
+  const [notice, setNotice] = useState<CosmosPanelNotice | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [view, setView] = useState<'3d' | '2d'>('3d');
   const [can3d, setCan3d] = useState(false);
   const [sceneFailed, setSceneFailed] = useState(false);
@@ -85,8 +92,41 @@ export function KnowledgeConstellation({
     if (doc) {
       selApplied.current = true;
       setHover(doc);
+      setPinned(doc);
     }
   }, [docs]);
+
+  useEffect(() => {
+    setNotice(null);
+  }, [pinned?.id]);
+
+  // Drop the pinned panel if the document leaves the list after a refresh.
+  useEffect(() => {
+    if (pinned && !docs.some((d) => d.id === pinned.id)) setPinned(null);
+  }, [docs, pinned]);
+
+  function selectDoc(id: string) {
+    const doc = docs.find((d) => d.id === id) ?? null;
+    if (doc) {
+      setPinned(doc);
+      setHover(doc);
+    }
+    onOpen(id);
+  }
+
+  async function reprocess() {
+    if (!pinned || busy) return;
+    setBusy('reprocess');
+    setNotice(null);
+    try {
+      await api(`/api/documents/${pinned.id}/reprocess`, { method: 'POST' });
+      setNotice({ tone: 'ok', text: 'Re-processing started. The star will glow while it extracts text.' });
+      onChanged?.();
+    } catch (e) {
+      setNotice({ tone: 'error', text: (e as Error)?.message || 'Could not re-process this document.' });
+    }
+    setBusy(null);
+  }
 
   const { nodes, folders } = useMemo(() => {
     const shown = docs.slice(0, 48);
@@ -178,7 +218,7 @@ export function KnowledgeConstellation({
                 docs={docs}
                 hoveredId={hover?.id ?? null}
                 onHover={(d) => setHover(d)}
-                onOpen={onOpen}
+                onOpen={selectDoc}
                 reducedMotion={reducedMotion}
               />
             </SceneBoundary>
@@ -284,11 +324,43 @@ export function KnowledgeConstellation({
           <CosmosViewTools
             items={docs.map((d) => ({ key: d.id, label: d.name, sub: d.folder || 'General' }))}
             onPick={(key) => {
-              const doc = docs.find((d) => d.id === key);
-              if (doc) setHover(doc);
+              const doc = docs.find((d) => d.id === key) ?? null;
+              if (doc) {
+                setHover(doc);
+                setPinned(doc);
+              }
             }}
-            selection={hover?.id ?? null}
+            selection={hover?.id ?? pinned?.id ?? null}
           />
+        ) : null}
+
+        {use3d && pinned ? (
+          <CosmosActionPanel
+            eyebrow="Document actions"
+            title={pinned.name}
+            subtitle={`${pinned.folder || 'General'} · ${pinned.status || 'ready'}`}
+            accent={STATUS_COLOR[pinned.status || 'ready'] ?? '#7f9cc2'}
+            onClose={() => {
+              setPinned(null);
+              setHover(null);
+            }}
+            notice={notice}
+            actions={[
+              { key: 'open', label: 'Open document', icon: FileText, variant: 'primary', onClick: () => onOpen(pinned.id) },
+              {
+                key: 'reprocess',
+                label: 'Re-process',
+                icon: RefreshCw,
+                onClick: reprocess,
+                busy: busy === 'reprocess',
+                disabled: pinned.status === 'processing',
+                title: pinned.status === 'processing' ? 'Already processing' : 'Extract the text and index this document again',
+              },
+            ]}
+          >
+            <p className="text-[11.5px] leading-relaxed text-mist-400">Open the full document to read, cite or edit it. Re-process rebuilds its place in the archive planet.</p>
+            {pinned.project_name ? <p className="mt-2 text-[11px] text-mist-500">Linked project: {pinned.project_name}</p> : null}
+          </CosmosActionPanel>
         ) : null}
 
         {hover && active ? (

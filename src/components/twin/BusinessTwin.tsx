@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import {
   ArrowUpRight,
@@ -20,6 +21,7 @@ import { TWIN_TYPE_COLORS } from './twinColors';
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
 import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
+import { CosmosActionPanel } from '@/components/cosmos/CosmosActionPanel';
 
 const TwinScene = dynamic(() => import('./TwinScene'), {
   ssr: false,
@@ -67,6 +69,7 @@ function metaLabel(key: string): string {
 }
 
 export function BusinessTwin() {
+  const router = useRouter();
   const apiData = useApi<any>('/api/twin');
   const [view, setView] = useState<'3d' | 'list'>('3d');
   const [can3d, setCan3d] = useState(false);
@@ -308,6 +311,49 @@ export function BusinessTwin() {
                   onPick={(key) => setSelectedId(key)}
                   selection={selectedId}
                 />
+                {selected ? (
+                  <CosmosActionPanel
+                    eyebrow={`${TYPE_LABELS[selected.type]} actions`}
+                    title={selected.label}
+                    subtitle={selected.sublabel}
+                    accent={TWIN_TYPE_COLORS[selected.type] ?? '#93c2ff'}
+                    onClose={() => setSelectedId(null)}
+                    actions={[
+                      {
+                        key: 'open',
+                        label: 'Open record',
+                        icon: ArrowUpRight,
+                        variant: 'primary',
+                        onClick: () => {
+                          if (selected.href) router.push(selected.href);
+                        },
+                        disabled: !selected.href,
+                        title: selected.href ? `Open in its module` : 'This record has no module page',
+                      },
+                    ]}
+                  >
+                    <p className="text-[11.5px] leading-relaxed text-mist-400">
+                      {neighbours.length} real {neighbours.length === 1 ? 'relationship' : 'relationships'} connect this record to the rest of your business.
+                    </p>
+                    {neighbours.length > 0 ? (
+                      <div className="mt-2 space-y-1">
+                        <p className="font-mono text-[8.5px] font-medium uppercase tracking-[0.18em] text-mist-500">Related records</p>
+                        {neighbours.slice(0, 4).map(({ node, relation }) => (
+                          <button
+                            key={`${node.id}-${relation}`}
+                            type="button"
+                            onClick={() => setSelectedId(node.id)}
+                            className="flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[11.5px] text-mist-300 transition hover:bg-white/[0.06] hover:text-mist-50"
+                          >
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: TWIN_TYPE_COLORS[node.type] }} />
+                            <span className="truncate">{node.label}</span>
+                            <span className="ml-auto shrink-0 text-[10px] text-mist-500">{relation.replace(/_/g, ' ')}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </CosmosActionPanel>
+                ) : null}
               </>
             ) : null}
           </div>

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -24,6 +25,7 @@ import type { BrainMapLink, BrainMapNode, BrainPulse } from './DreamingBrainScen
 import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 import { useMotionReduced } from '@/components/cosmos/motionPref';
 import { CosmosViewTools } from '@/components/cosmos/CosmosTools';
+import { CosmosActionPanel } from '@/components/cosmos/CosmosActionPanel';
 
 const DreamingBrainScene = dynamic(() => import('./DreamingBrainScene'), {
   ssr: false,
@@ -82,6 +84,7 @@ function eventTone(type: string): string {
 }
 
 export function BrainMap({ className, onOpenMemory }: { className?: string; onOpenMemory?: (id: string) => void }) {
+  const router = useRouter();
   const map = useApi<BrainMapData>('/api/brain/map');
   const [events, setEvents] = useState<BrainEvent[]>([]);
   const [pulse, setPulse] = useState<BrainPulse | null>(null);
@@ -249,55 +252,43 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
               />
             ) : null}
 
-            {/* Selected node inspector */}
-            <AnimatePresence>
-              {selected ? (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 8 }}
-                  className="glass-strong absolute bottom-12 left-3 right-3 z-30 mx-auto max-w-md rounded-lg p-3.5 sm:bottom-14 sm:left-4 sm:right-auto sm:w-[320px]"
-                >
-                  <div className="flex items-start gap-3">
-                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]" style={{ color: selected.color }}>
-                      {selected.type === 'idea' ? <Lightbulb size={15} /> : <BrainCircuit size={15} />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-mist-500">{selected.type === 'idea' ? 'Idea' : MEMORY_CATEGORY_LABELS[selected.category as MemoryCategory] ?? selected.category}</p>
-                      <p className="mt-0.5 line-clamp-2 font-display text-[14px] font-semibold text-mist-50">{selected.label}</p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <Badge tone={selected.visibility === 'private' ? 'amber' : 'neutral'}>{selected.visibility === 'private' ? 'Private' : 'Shared'}</Badge>
-                        {selected.type === 'idea' && selected.score != null ? <Badge tone="cyan">Score {selected.score.toFixed(1)}/10</Badge> : null}
-                        <span className="text-[10.5px] text-mist-500">Updated {relativeTime(selected.updated_at)}</span>
-                      </div>
-                      <div className="mt-3 flex items-center gap-2">
-                        {selected.type === 'idea' ? (
-                          <>
-                            <Link href={`/ideas/${selected.id}`} className="btn btn-primary btn-sm">
-                              Open idea <ArrowUpRight size={13} />
-                            </Link>
-                            <Link href={`/ideas/atlas?sel=${selected.id}`} className="btn btn-secondary btn-sm">
-                              Show in Idea Tree
-                            </Link>
-                          </>
-                        ) : onOpenMemory ? (
-                          <button onClick={() => onOpenMemory(selected.id)} className="btn btn-primary btn-sm">
-                            Open memory <ArrowUpRight size={13} />
-                          </button>
-                        ) : (
-                          <Link href={`/brain?tab=memories&id=${selected.id}`} className="btn btn-primary btn-sm">
-                            Open memory <ArrowUpRight size={13} />
-                          </Link>
-                        )}
-                        <button onClick={() => setSelectedKey(null)} className="btn btn-ghost btn-sm" aria-label="Close inspector">
-                          <X size={13} /> Close
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
+            {/* Selected node action panel */}
+            {use3d && selected ? (
+              <CosmosActionPanel
+                eyebrow={selected.type === 'idea' ? 'Idea actions' : 'Memory actions'}
+                title={selected.label}
+                subtitle={selected.type === 'idea' ? `Idea · ${selected.status ?? ''}` : MEMORY_CATEGORY_LABELS[selected.category as MemoryCategory] ?? selected.category}
+                accent={selected.color}
+                onClose={() => setSelectedKey(null)}
+                actions={
+                  selected.type === 'idea'
+                    ? [
+                        { key: 'open', label: 'Open idea', icon: ArrowUpRight, variant: 'primary', onClick: () => router.push(`/ideas/${selected.id}`) },
+                        { key: 'tree', label: 'Show in Idea Tree', icon: GitBranch, onClick: () => router.push(`/ideas/atlas?sel=${selected.id}`) },
+                      ]
+                    : [
+                        {
+                          key: 'memory',
+                          label: 'Open memory',
+                          icon: ArrowUpRight,
+                          variant: 'primary',
+                          onClick: () => (onOpenMemory ? onOpenMemory(selected.id) : router.push(`/brain?tab=memories&id=${selected.id}`)),
+                        },
+                      ]
+                }
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone={selected.visibility === 'private' ? 'amber' : 'neutral'}>{selected.visibility === 'private' ? 'Private' : 'Shared'}</Badge>
+                  {selected.type === 'idea' && selected.score != null ? <Badge tone="cyan">Score {selected.score.toFixed(1)}/10</Badge> : null}
+                  <span className="text-[10.5px] text-mist-500">Updated {relativeTime(selected.updated_at)}</span>
+                </div>
+                <p className="mt-2.5 text-[11.5px] leading-relaxed text-mist-400">
+                  {selected.type === 'idea'
+                    ? 'Open this idea to edit it, or jump to its leaf in the Idea Tree with it already selected.'
+                    : 'Open this memory to read and edit it in the memories panel.'}
+                </p>
+              </CosmosActionPanel>
+            ) : null}
           </div>
         </div>
 
