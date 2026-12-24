@@ -339,8 +339,6 @@ export function HoloFloor({
   y?: number;
   size?: number;
   glow?: string;
-  /** Accepted for caller compatibility; every scene now uses the dark pool floor. */
-  polished?: boolean;
 }) {
   const poolMat = useRef<THREE.ShaderMaterial>(null);
   const poolUniforms = useMemo(

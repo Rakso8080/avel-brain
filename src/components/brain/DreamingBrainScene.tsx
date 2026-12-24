@@ -735,7 +735,7 @@ function SceneContent({ nodes, links, pulse, selectedKey, onSelect }: Props) {
         {targetPos && impulseRef.current > 0.02 ? <PulseRipple position={targetPos} impulseRef={impulseRef} /> : null}
       </group>
       </HoloParallax>
-      <HoloFloor y={-1.56} size={52} polished glow="#3f8cff" />
+      <HoloFloor y={-1.56} size={52} glow="#3f8cff" />
       <HoloDais y={-1.5} radius={3.32} color="#58c8ff" ticks={84} />
       <HoloParticles count={profile.low ? 130 : 220} radius={4.4} height={3.1} size={0.028} colorA="#7fdcff" colorB="#b09aff" speed={0.2} seed={77} opacity={0.58} />
       {profile.low ? null : <HoloBloom intensity={0.56} />}

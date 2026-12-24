@@ -18,15 +18,13 @@ import { CORE_MODES, type CoreMode } from './coreState';
  * expands once to mark the event. In idle the core stays calm and slow.
  */
 export function AvelCore({
-  mode = 'idle',
+  mode,
   low = false,
   position = [0, 0, 0] as [number, number, number],
-  scale = 1,
 }: {
-  mode?: CoreMode;
+  mode: CoreMode;
   low?: boolean;
   position?: [number, number, number];
-  scale?: number;
 }) {
   const root = useRef<THREE.Group>(null);
   const shell = useRef<THREE.Mesh>(null);
@@ -194,7 +192,7 @@ export function AvelCore({
       root.current.rotation.y += dt * 0.045 * (0.5 + sp);
       root.current.rotation.x = Math.sin(t * 0.16) * 0.035;
       root.current.position.y = position[1] + Math.sin(t * 0.42) * 0.02 + pw * 0.012;
-      root.current.scale.setScalar((1 + Math.sin(t * 1.1) * 0.007 + pw * 0.03) * scale);
+      root.current.scale.setScalar(1 + Math.sin(t * 1.1) * 0.007 + pw * 0.03);
     }
     if (shell.current) {
       shell.current.rotation.y -= dt * (0.035 + energy.current * 0.03);
@@ -243,7 +241,7 @@ export function AvelCore({
   });
 
   return (
-    <group ref={root} position={position} scale={scale}>
+    <group ref={root} position={position}>
       <HoloFresnelShell
         colorA={meta.color}
         colorB={meta.accent}

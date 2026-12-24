@@ -1,6 +1,6 @@
 'use client';
 
-import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -8,6 +8,7 @@ import { ArrowUpRight, Boxes, GitBranch, List, Network, RefreshCw, X } from 'luc
 import clsx from 'clsx';
 import { relativeTime, useApi } from '@/lib/client';
 import { Badge, Card, EmptyState, InfoNote, Skeleton } from '@/components/ui';
+import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 
 const IdeaTreeScene = dynamic(() => import('./IdeaTreeScene'), {
   ssr: false,
@@ -49,33 +50,6 @@ const STATUS_COLORS: Record<string, string> = {
   archived: '#64748b',
 };
 
-class SceneBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch() {
-    this.props.onError();
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-let webglProbe: boolean | null = null;
-function hasWebGL(): boolean {
-  if (webglProbe !== null) return webglProbe;
-  try {
-    const c = document.createElement('canvas');
-    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
-    webglProbe = !!gl;
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return webglProbe;
-  } catch {
-    webglProbe = false;
-    return false;
-  }
-}
 
 export function IdeaTree({ initialSelect, className }: { initialSelect?: string | null; className?: string }) {
   const graph = useApi<{ ideas: GraphIdea[]; links: GraphLink[] }>('/api/ideas/graph');

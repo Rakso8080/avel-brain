@@ -1,6 +1,6 @@
 'use client';
 
-import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {
@@ -17,6 +17,7 @@ import { relativeTime, useApi } from '@/lib/client';
 import type { TwinLink, TwinNode, TwinNodeType } from '@/server/twin';
 import { Button, Card, EmptyState, InfoNote, Input, Select, Skeleton } from '@/components/ui';
 import { TWIN_TYPE_COLORS } from './twinColors';
+import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 
 const TwinScene = dynamic(() => import('./TwinScene'), {
   ssr: false,
@@ -49,33 +50,6 @@ const TYPE_LABELS: Record<TwinNodeType, string> = {
 
 const TYPE_ORDER: TwinNodeType[] = ['launch', 'idea', 'project', 'task', 'decision', 'compliance', 'document', 'memory', 'agent', 'simulation', 'opportunity'];
 
-class SceneBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch() {
-    this.props.onError();
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-let webglProbe: boolean | null = null;
-function hasWebGL(): boolean {
-  if (webglProbe !== null) return webglProbe;
-  try {
-    const c = document.createElement('canvas');
-    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
-    webglProbe = !!gl;
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return webglProbe;
-  } catch {
-    webglProbe = false;
-    return false;
-  }
-}
 
 function metaValue(value: unknown): string {
   if (value == null || value === '') return '—';

@@ -1248,14 +1248,6 @@ body {
   outline-offset: 2px;
 }
 
-/* Analytics surfaces: tighter technical headers with a fine left index rule. */
-html[data-module='analytics'] .glass h2 {
-  letter-spacing: -0.005em;
-}
-html[data-module='analytics'] .glass th {
-  border-bottom-color: rgba(255, 255, 255, 0.085);
-}
-
 /* ═══════════════════════════════════════════════════════════════
    VISUAL EVOLUTION IV · command glint, finance terminal, simulation
    readout, sharper ops panels and environment arrival light.
@@ -1276,12 +1268,19 @@ html[data-module='analytics'] .glass th {
 .ops-panel {
   border-radius: 5px;
 }
-html[data-module='command'] .ops-panel .rounded-xl,
-html[data-module='command'] .ops-panel .rounded-lg {
-  border-radius: 4px;
-}
-html[data-module='command'] .ops-panel > div:first-child h2 {
-  letter-spacing: -0.004em;
+/* Small index mark beside section headings inside operations panels. */
+.ops-heading::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  width: 8px;
+  height: 8px;
+  margin-right: 2px;
+  border-left: 1px solid rgba(var(--env-a), 0.9);
+  border-bottom: 1px solid rgba(var(--env-a), 0.9);
+  transform: rotate(-45deg) translateY(-1px);
+  opacity: 0.85;
 }
 
 /* Environment arrival: one fast light wash across the top of a new module. */
@@ -1312,54 +1311,36 @@ html[data-module='command'] .ops-panel > div:first-child h2 {
   }
 }
 
-/* Finance terminal — Business Analytics. */
-html[data-module='analytics'] .glass {
+/* Finance terminal — Business Analytics cards, headings and KPI strip. */
+.terminal-card {
   border-radius: 4px;
   backdrop-filter: blur(20px) saturate(132%);
   -webkit-backdrop-filter: blur(20px) saturate(132%);
 }
-html[data-module='analytics'] .instrument-panel {
-  border-radius: 3px;
+.terminal-heading {
+  letter-spacing: -0.005em;
 }
-html[data-module='analytics'] .instrument-cell {
-  background:
-    radial-gradient(120% 100% at 100% 0%, rgba(var(--env-a), 0.05) 0%, transparent 56%),
-    linear-gradient(180deg, rgba(9, 15, 25, 0.96) 0%, rgba(4, 7, 13, 0.97) 100%);
-}
-html[data-module='analytics'] .glass h2::before,
-html[data-module='simulations'] .glass h2::before {
+.terminal-heading::before {
   content: '';
   display: inline-block;
   flex: none;
   vertical-align: middle;
-}
-html[data-module='analytics'] .glass h2::before {
   width: 10px;
   height: 1px;
   margin-right: 2px;
   background: linear-gradient(90deg, rgba(var(--env-a), 0.95), rgba(var(--env-a), 0.1));
 }
-html[data-module='analytics'] .glass .rounded-xl {
+.instrument-panel.terminal-strip {
   border-radius: 3px;
 }
-html[data-module='analytics'] .glass th {
-  letter-spacing: 0.14em;
+.terminal-strip .instrument-cell {
+  background:
+    radial-gradient(120% 100% at 100% 0%, rgba(var(--env-a), 0.05) 0%, transparent 56%),
+    linear-gradient(180deg, rgba(9, 15, 25, 0.96) 0%, rgba(4, 7, 13, 0.97) 100%);
 }
 
-/* Future Simulator — sharper scenario controls and headers. */
-html[data-module='simulations'] .glass {
-  border-radius: 5px;
-}
-html[data-module='simulations'] .glass h2::before {
-  width: 8px;
-  height: 8px;
-  margin-right: 2px;
-  border-left: 1px solid rgba(var(--env-a), 0.9);
-  border-bottom: 1px solid rgba(var(--env-a), 0.9);
-  transform: rotate(-45deg) translateY(-1px);
-  opacity: 0.85;
-}
-html[data-module='simulations'] .instrument-panel {
+/* Future Simulator — sharper KPI strip; cards use the shared ops panel. */
+.instrument-panel.sim-strip {
   border-radius: 4px;
 }
 

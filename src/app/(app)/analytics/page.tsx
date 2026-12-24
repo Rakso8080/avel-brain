@@ -137,7 +137,7 @@ export default function AnalyticsPage() {
 
       {everythingEmpty ? (
         <div className="mb-5">
-          <Card className="rounded-2xl">
+          <Card className="terminal-card">
             <EmptyState
               compact
               icon={BarChart3}
@@ -161,7 +161,7 @@ export default function AnalyticsPage() {
         </p>
         <p className="hud-label">{me.workspace.currency} · {me.workspace.timezone}</p>
       </div>
-      <div className="instrument-panel mb-5 grid grid-cols-2 lg:grid-cols-4">
+      <div className="instrument-panel terminal-strip mb-5 grid grid-cols-2 lg:grid-cols-4">
         {kpis.map((k, i) => (
           <div key={k.label} className="instrument-cell relative px-4 py-3.5">
             <span aria-hidden className="absolute left-0 top-0 h-px w-10 bg-gradient-to-r from-[rgba(var(--env-a),0.85)] to-transparent" style={{ opacity: i < 4 ? 1 : 0.35 }} />
@@ -181,9 +181,9 @@ export default function AnalyticsPage() {
       <div className="space-y-5">
         {/* Ideas — asymmetric terminal split: status rail beside category depth */}
         <div className="grid gap-5 lg:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
-          <Card className="rounded-2xl">
+          <Card className="terminal-card">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+              <h2 className="terminal-heading inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
                 <Lightbulb size={14} className="text-violet-300" /> Ideas by status
               </h2>
               <Link href="/ideas" className="text-[11.5px] text-azure-300 hover:text-azure-200">
@@ -192,8 +192,8 @@ export default function AnalyticsPage() {
             </div>
             <HBarChart data={ideasByStatus} emptyLabel="No ideas yet" />
           </Card>
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <Brain size={14} className="text-violet-300" /> Ideas by category
             </h2>
             <HBarChart data={ideasByCategory} emptyLabel="No ideas yet" />
@@ -201,9 +201,9 @@ export default function AnalyticsPage() {
         </div>
 
         {/* Projects + execution */}
-        <Card className="rounded-2xl">
+        <Card className="terminal-card">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+            <h2 className="terminal-heading inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <FolderKanban size={14} className="text-emerald-300" /> Project execution
             </h2>
             <Link href="/projects" className="text-[11.5px] text-azure-300 hover:text-azure-200">
@@ -216,7 +216,7 @@ export default function AnalyticsPage() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-left">
                 <thead>
-                  <tr className="border-b border-white/[0.06] text-[10.5px] font-medium uppercase tracking-[0.12em] text-mist-500">
+                  <tr className="border-b border-white/[0.06] text-[10.5px] font-medium uppercase tracking-[0.14em] text-mist-500">
                     <th className="pb-2 pr-3 font-medium">Project</th>
                     <th className="pb-2 pr-3 font-medium">Status</th>
                     <th className="pb-2 pr-3 font-medium">Progress</th>
@@ -259,9 +259,9 @@ export default function AnalyticsPage() {
         </Card>
 
         <div className="grid gap-5 lg:grid-cols-3">
-          <Card className="rounded-2xl lg:col-span-2">
+          <Card className="terminal-card lg:col-span-2">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+              <h2 className="terminal-heading inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
                 <ListTodo size={14} className="text-azure-300" /> Tasks completed per week
               </h2>
               <span className="inline-flex items-center gap-1 text-[11px] text-mist-500">
@@ -270,8 +270,8 @@ export default function AnalyticsPage() {
             </div>
             <VBarChart data={tasksWeekly} height={130} emptyLabel="No tasks completed in the last 10 weeks yet" />
           </Card>
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <ListTodo size={14} className="text-azure-300" /> Tasks by status
             </h2>
             <HBarChart data={tasksByStatus} emptyLabel="No tasks yet" />
@@ -280,9 +280,9 @@ export default function AnalyticsPage() {
 
         {/* Agents */}
         <div className="grid gap-5 lg:grid-cols-3">
-          <Card className="rounded-2xl lg:col-span-2">
+          <Card className="terminal-card lg:col-span-2">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+              <h2 className="terminal-heading inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
                 <Activity size={14} className="text-violet-300" /> Agent runs — last 14 days
               </h2>
               <div className="flex items-center gap-3 text-[10.5px] text-mist-400">
@@ -299,8 +299,8 @@ export default function AnalyticsPage() {
             </div>
             <VBarChart data={runsDaily} height={130} emptyLabel="No agent runs in the last 14 days" />
           </Card>
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <Bot size={14} className="text-violet-300" /> Runs by status
             </h2>
             <HBarChart data={runsByStatus} emptyLabel="No agent runs yet" />
@@ -309,9 +309,9 @@ export default function AnalyticsPage() {
 
         {/* AI usage */}
         <div className="grid gap-5 lg:grid-cols-3">
-          <Card className="rounded-2xl lg:col-span-2">
+          <Card className="terminal-card lg:col-span-2">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+              <h2 className="terminal-heading inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
                 <CircleDollarSign size={14} className="text-amber-300" /> AI usage — last 14 days
               </h2>
               <div className="flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.025] p-0.5">
@@ -329,8 +329,8 @@ export default function AnalyticsPage() {
             <VBarChart data={usageMetric === 'cost' ? usageCost : usageTokens} height={130} format={(n) => (usageMetric === 'cost' ? formatMoney(n, 'USD') : formatNumber(n))} emptyLabel="No AI usage recorded in the last 14 days" />
             <p className="mt-2 text-[11px] text-mist-500">Costs are estimates from the built-in price table, based on token usage reported by your AI providers. Check your provider dashboard for billing.</p>
           </Card>
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <Sparkles size={14} className="text-amber-300" /> Usage by role
             </h2>
             <HBarChart
@@ -343,8 +343,8 @@ export default function AnalyticsPage() {
 
         {/* Knowledge + opportunities */}
         <div className="grid gap-5 lg:grid-cols-3">
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <BookOpen size={14} className="text-azure-300" /> Knowledge base
             </h2>
             <div className="grid grid-cols-2 gap-3">
@@ -354,7 +354,7 @@ export default function AnalyticsPage() {
                 ['Chunks', docs.chunks ?? 0],
                 ['Embedded', docs.embedded_chunks ?? 0],
               ].map(([l, v]) => (
-                <div key={String(l)} className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+                <div key={String(l)} className="rounded-[3px] border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
                   <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-mist-500">{l}</p>
                   <p className="mt-0.5 text-[17px] font-semibold tabular-nums text-mist-50">{formatNumber(Number(v))}</p>
                 </div>
@@ -371,14 +371,14 @@ export default function AnalyticsPage() {
               Open Knowledge Center →
             </Link>
           </Card>
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <Brain size={14} className="text-violet-300" /> Memories by category
             </h2>
             <HBarChart data={memoryByCategory} emptyLabel="No memories stored yet" />
           </Card>
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <TrendingUp size={14} className="text-emerald-300" /> Opportunities found
             </h2>
             <HBarChart data={opposite} emptyLabel="No opportunities discovered yet" />
@@ -389,8 +389,8 @@ export default function AnalyticsPage() {
         </div>
 
         <div className="grid gap-5 lg:grid-cols-2">
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <Brain size={14} className="text-azure-300" /> Workspace totals
             </h2>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12.5px]">
@@ -409,8 +409,8 @@ export default function AnalyticsPage() {
               ))}
             </dl>
           </Card>
-          <Card className="rounded-2xl">
-            <h2 className="mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
+          <Card className="terminal-card">
+            <h2 className="terminal-heading mb-3 inline-flex items-center gap-2 font-display text-[14px] font-semibold text-mist-50">
               <TrendingUp size={14} className="text-azure-300" /> Task flow
             </h2>
             <LineChart

@@ -1,6 +1,6 @@
 'use client';
 
-import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
 import { Activity, Boxes, List, Radio } from 'lucide-react';
@@ -8,6 +8,7 @@ import clsx from 'clsx';
 import { relativeTime } from '@/lib/client';
 import type { AgentEffectiveStatus, SpaceAgent } from './AgentSpaceScene';
 import { CORE_MODES, coreSignalsFromAgentState, deriveCoreMode } from '@/components/three/coreState';
+import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 
 const AgentSpaceScene = dynamic(() => import('./AgentSpaceScene'), {
   ssr: false,
@@ -23,34 +24,6 @@ const AgentSpaceScene = dynamic(() => import('./AgentSpaceScene'), {
     </div>
   ),
 });
-
-class SpaceBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch() {
-    this.props.onError();
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-let webglProbe: boolean | null = null;
-function hasWebGL(): boolean {
-  if (webglProbe !== null) return webglProbe;
-  try {
-    const c = document.createElement('canvas');
-    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
-    webglProbe = !!gl;
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return webglProbe;
-  } catch {
-    webglProbe = false;
-    return false;
-  }
-}
 
 export const AGENT_STATUS_META: Record<AgentEffectiveStatus, { label: string; color: string; chip: string }> = {
   running: { label: 'Working', color: '#63a6ff', chip: 'text-azure-200 border-azure-400/25 bg-azure-500/10' },
@@ -95,7 +68,6 @@ export function AgentSpace({
   }, []);
 
   const use3d = view === '3d' && can3d && !failed;
-  const select = useCallback((id: string | null) => onSelect(id), [onSelect]);
   const active = agents.filter((a) => a.effective_status === 'running').length;
   const waiting = agents.filter((a) => a.effective_status === 'waiting_approval').length;
   const errors = agents.filter((a) => a.effective_status === 'error').length;
@@ -119,11 +91,11 @@ export function AgentSpace({
         <div className="relative h-[500px] w-full sm:h-[620px]">
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(var(--env-a),0.11),transparent_62%)]" />
           {use3d ? (
-            <SpaceBoundary onError={() => setFailed(true)}>
-              <AgentSpaceScene agents={agents} selectedId={selectedId} onSelect={select} halted={halted} mode={coreMode} />
-            </SpaceBoundary>
+            <SceneBoundary onError={() => setFailed(true)}>
+              <AgentSpaceScene agents={agents} selectedId={selectedId} onSelect={onSelect} halted={halted} mode={coreMode} />
+            </SceneBoundary>
           ) : (
-            <AgentListFallback agents={agents} selectedId={selectedId} onSelect={select} />
+            <AgentListFallback agents={agents} selectedId={selectedId} onSelect={onSelect} />
           )}
 
           <div className="pointer-events-none absolute left-12 top-4 z-20 flex max-w-[calc(100%-11rem)] items-center gap-2 pr-1 sm:max-w-none">

@@ -1,9 +1,10 @@
 'use client';
 
-import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Boxes, FileText, List } from 'lucide-react';
 import clsx from 'clsx';
+import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 
 const KnowledgeScene = dynamic(() => import('./KnowledgeScene'), {
   ssr: false,
@@ -44,33 +45,6 @@ const STATUS_COLOR: Record<string, string> = {
   failed: '#ff6f80',
 };
 
-let webglProbe: boolean | null = null;
-function hasWebGL(): boolean {
-  if (webglProbe !== null) return webglProbe;
-  try {
-    const c = document.createElement('canvas');
-    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
-    webglProbe = !!gl;
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return webglProbe;
-  } catch {
-    webglProbe = false;
-    return false;
-  }
-}
-
-class KnowledgeSceneBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch() {
-    this.props.onError();
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
 
 /**
  * Knowledge universe: real documents grouped by folder in a live 3D spatial map
@@ -185,7 +159,7 @@ export function KnowledgeConstellation({
 
         {use3d ? (
           <div className="absolute inset-0 z-10">
-            <KnowledgeSceneBoundary onError={() => setSceneFailed(true)}>
+            <SceneBoundary onError={() => setSceneFailed(true)}>
               <KnowledgeScene
                 docs={docs}
                 hoveredId={hover?.id ?? null}
@@ -193,7 +167,7 @@ export function KnowledgeConstellation({
                 onOpen={onOpen}
                 reducedMotion={reducedMotion}
               />
-            </KnowledgeSceneBoundary>
+            </SceneBoundary>
             <div className="pointer-events-none absolute left-12 top-4 z-20 font-mono text-[8px] uppercase tracking-[0.2em] text-mist-500">
               Archive core · {folders.length} cluster{folders.length === 1 ? '' : 's'}
             </div>

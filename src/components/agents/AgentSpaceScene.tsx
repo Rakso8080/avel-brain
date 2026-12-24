@@ -39,7 +39,7 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   halted: boolean;
-  mode?: CoreMode;
+  mode: CoreMode;
 }
 
 const STATUS_COLOR: Record<AgentEffectiveStatus, string> = {
@@ -71,7 +71,7 @@ function AgentNode({
   const ringOuter = useRef<THREE.Mesh>(null);
   const orbitRef = useRef<THREE.InstancedMesh>(null);
   const color = useMemo(() => new THREE.Color(agent.avatar || '#63a6ff'), [agent.avatar]);
-  const statusColor = STATUS_COLOR[agent.effective_status] || '#5f708a';
+  const statusColor = STATUS_COLOR[agent.effective_status];
   const dummy = useMemo(() => new THREE.Object3D(), []);
   const status = halted ? 'idle' : agent.effective_status;
   const shards = useMemo(
@@ -341,7 +341,7 @@ function UplinkBeams({ agents, positions, halted }: { agents: SpaceAgent[]; posi
       {agents.map((a, i) => {
         const p = positions[i];
         if (!p) return null;
-        const color = halted ? '#ff6274' : STATUS_COLOR[a.effective_status] ?? '#5f708a';
+        const color = halted ? '#ff6274' : STATUS_COLOR[a.effective_status];
         const active = !halted && a.effective_status === 'running';
         const waiting = !halted && a.effective_status === 'waiting_approval';
         const h = Math.max(0.25, p[1] - 0.44 - floorY);
@@ -377,7 +377,7 @@ function UplinkBeams({ agents, positions, halted }: { agents: SpaceAgent[]; posi
   );
 }
 
-function SceneContent({ agents, selectedId, onSelect, halted, mode = 'idle' }: Props) {
+function SceneContent({ agents, selectedId, onSelect, halted, mode }: Props) {
   // Poll refreshes create new objects; key geometry on stable ids/statuses so buffers are not rebuilt every poll.
   const idKey = agents.map((a) => a.id).join('|');
   const flowKey = agents.map((a) => `${a.id}:${a.effective_status}`).join('|');

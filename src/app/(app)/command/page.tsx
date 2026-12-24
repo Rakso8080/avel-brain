@@ -319,11 +319,11 @@ export default function CommandCenterPage() {
           <Card className="ops-panel" padded={false}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-azure-400/25 bg-azure-500/10 text-azure-200">
+                <span className="flex h-8 w-8 items-center justify-center rounded-[4px] border border-azure-400/25 bg-azure-500/10 text-azure-200">
                   <Sparkles size={15} />
                 </span>
                 <div>
-                  <h2 className="font-display text-[14.5px] font-semibold tracking-tight text-mist-50">AI daily briefing</h2>
+                  <h2 className="font-display text-[14.5px] font-semibold tracking-[-0.004em] text-mist-50">AI daily briefing</h2>
                   <p className="text-[11px] text-mist-500">
                     {o?.briefing ? `Generated ${relativeTime(o.briefing.generated_at)} from real workspace data` : 'A short, grounded summary of your workspace'}
                   </p>
@@ -362,7 +362,7 @@ export default function CommandCenterPage() {
           {/* Active projects */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <FolderKanban size={14} className="text-azure-300" /> Active projects
               </h2>
               <Link href="/projects" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
@@ -391,7 +391,7 @@ export default function CommandCenterPage() {
                 activeProjects.map((p) => {
                   const pct = p.task_count ? Math.round((p.tasks_done / p.task_count) * 100) : 0;
                   return (
-                    <Link key={p.id} href={`/projects/${p.id}`} className="group flex items-center gap-4 rounded-xl px-3 py-3 transition hover:bg-white/[0.04]">
+                    <Link key={p.id} href={`/projects/${p.id}`} className="group flex items-center gap-4 rounded-[4px] px-3 py-3 transition hover:bg-white/[0.04]">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <p className="truncate text-[13.5px] font-medium text-mist-50">{p.name}</p>
@@ -426,7 +426,7 @@ export default function CommandCenterPage() {
           {/* Ideas */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <Lightbulb size={14} className="text-violet-300" /> Idea pipeline
               </h2>
               <Link href="/ideas" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
@@ -455,7 +455,7 @@ export default function CommandCenterPage() {
                 topIdeas.map((idea) => {
                   const score = idea.analysis?.overall_score;
                   return (
-                    <Link key={idea.id} href={`/ideas/${idea.id}`} className="group flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-white/[0.04]">
+                    <Link key={idea.id} href={`/ideas/${idea.id}`} className="group flex items-center gap-3 rounded-[4px] px-3 py-2.5 transition hover:bg-white/[0.04]">
                       <span className="h-8 w-1 shrink-0 rounded-full bg-gradient-to-b from-azure-400 to-violet-400/50" />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13.5px] font-medium text-mist-50">{idea.name}</p>
@@ -464,7 +464,7 @@ export default function CommandCenterPage() {
                         </p>
                       </div>
                       {typeof score === 'number' ? (
-                        <span className="shrink-0 rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-2 py-1 text-[11px] font-semibold tabular-nums text-cyan-200">{score.toFixed(1)}/10</span>
+                        <span className="shrink-0 rounded-[4px] border border-cyan-400/20 bg-cyan-400/10 px-2 py-1 text-[11px] font-semibold tabular-nums text-cyan-200">{score.toFixed(1)}/10</span>
                       ) : (
                         <span className="shrink-0 text-[11px] text-mist-500">Not analyzed</span>
                       )}
@@ -482,7 +482,7 @@ export default function CommandCenterPage() {
           {/* Recommended next steps */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <Zap size={14} className="text-amber-300" /> Recommended next steps
               </h2>
             </div>
@@ -490,7 +490,7 @@ export default function CommandCenterPage() {
               {!o ? (
                 <Skeleton className="h-24 w-full" />
               ) : o.suggestions.length === 0 ? (
-                <div className="flex items-start gap-2.5 rounded-xl bg-emerald-400/[0.05] px-3.5 py-3 text-[12.5px] text-emerald-100">
+                <div className="flex items-start gap-2.5 rounded-[4px] bg-emerald-400/[0.05] px-3.5 py-3 text-[12.5px] text-emerald-100">
                   <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-300" />
                   You are on top of everything. Explore Discover to find new opportunities, or ask the Brain for the highest-leverage next move.
                 </div>
@@ -500,7 +500,7 @@ export default function CommandCenterPage() {
                     key={s.title}
                     href={s.href}
                     className={clsx(
-                      'group flex items-start gap-3 rounded-xl border px-3.5 py-3 transition',
+                      'group flex items-start gap-3 rounded-[4px] border px-3.5 py-3 transition',
                       s.tone === 'warn'
                         ? 'border-amber-400/20 bg-amber-400/[0.05] hover:border-amber-400/35'
                         : s.tone === 'good'
@@ -523,7 +523,7 @@ export default function CommandCenterPage() {
           {/* Pending approvals */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <ShieldCheck size={14} className="text-amber-300" /> Pending approvals
                 {counts?.pending_approvals ? <Badge tone="amber">{counts.pending_approvals}</Badge> : null}
               </h2>
@@ -539,7 +539,7 @@ export default function CommandCenterPage() {
               ) : (
                 <div className="space-y-2">
                   {o.pending_approvals.map((a: any) => (
-                    <Link key={a.id} href="/approvals" className="flex items-start gap-2.5 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2.5 transition hover:border-amber-400/35">
+                    <Link key={a.id} href="/approvals" className="flex items-start gap-2.5 rounded-[4px] border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2.5 transition hover:border-amber-400/35">
                       <Clock size={14} className="mt-0.5 shrink-0 text-amber-300" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[12.5px] font-medium text-mist-50">{a.agent_name || 'Agent'} · {a.action.replace(/_/g, ' ')}</span>
@@ -556,7 +556,7 @@ export default function CommandCenterPage() {
           {/* Agent status */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <Bot size={14} className="text-azure-300" /> Agent team
               </h2>
               <Link href="/agents" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">
@@ -571,8 +571,8 @@ export default function CommandCenterPage() {
                   const st = a.last_run?.status;
                   const running = st === 'running' || st === 'queued';
                   return (
-                    <Link key={a.id} href="/agents" className="flex items-center gap-3 rounded-xl px-3 py-2 transition hover:bg-white/[0.04]">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10" style={{ background: `${a.avatar}22`, color: a.avatar }}>
+                    <Link key={a.id} href="/agents" className="flex items-center gap-3 rounded-[4px] px-3 py-2 transition hover:bg-white/[0.04]">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] border border-white/10" style={{ background: `${a.avatar}22`, color: a.avatar }}>
                         <span className="h-2.5 w-2.5 rotate-45 rounded-[2px]" style={{ background: a.avatar }} />
                       </span>
                       <span className="min-w-0 flex-1">
@@ -590,7 +590,7 @@ export default function CommandCenterPage() {
           {/* Recent activity */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-tight text-mist-50">
+              <h2 className="flex items-center gap-2 font-display text-[13.5px] font-semibold tracking-[-0.004em] text-mist-50">
                 <Activity size={14} className="text-mist-300" /> Recent activity
               </h2>
               <Link href="/activity" className="inline-flex items-center gap-1 text-[12px] font-medium text-azure-300 hover:text-azure-200">

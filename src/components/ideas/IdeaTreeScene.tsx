@@ -399,7 +399,7 @@ function TreeContent({ ideas, links, categoryFilter, selectedId, onSelect }: Pro
         <pointLight position={[0, 0.9, 0.2]} color="#62e8d2" intensity={3.4} distance={5} decay={2} />
       </group>
       </HoloParallax>
-      <HoloFloor y={-1.48} size={44} polished glow="#3fd6c2" />
+      <HoloFloor y={-1.48} size={44} glow="#3fd6c2" />
       <HoloDais y={-1.42} radius={3.2} color="#58d6c2" ticks={84} />
       <HoloParticles count={profile.low ? 170 : 280} radius={3.6} height={3.5} size={0.03} colorA="#8ff2e0" colorB="#c0a4ff" speed={0.16} seed={811} opacity={0.42} />
       {profile.low ? null : <HoloBloom intensity={0.42} />}

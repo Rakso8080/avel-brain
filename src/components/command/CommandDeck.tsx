@@ -1,39 +1,12 @@
 'use client';
 
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { WorkspaceOrbit, type OrbitCounts } from './WorkspaceOrbit';
 import { CORE_MODES, type CoreMode } from '@/components/three/coreState';
+import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 
 const CommandDeckScene = dynamic(() => import('./CommandDeckScene'), { ssr: false });
-
-class DeckBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch() {
-    this.props.onError();
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-let webglProbe: boolean | null = null;
-function hasWebGL(): boolean {
-  if (webglProbe !== null) return webglProbe;
-  try {
-    const c = document.createElement('canvas');
-    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
-    webglProbe = !!gl;
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return webglProbe;
-  } catch {
-    webglProbe = false;
-    return false;
-  }
-}
 
 function Legend({ counts }: { counts: OrbitCounts }) {
   const items = [
@@ -68,13 +41,12 @@ export function CommandDeck({ counts, halted, mode }: { counts: OrbitCounts; hal
   const [can3d, setCan3d] = useState(false);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
+  const handleReady = useCallback(() => setReady(true), []);
 
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const small = window.innerWidth < 900;
-    const ok = hasWebGL() && !reduced && !small;
-    setCan3d(ok);
-    if (!ok) setReady(false);
+    setCan3d(hasWebGL() && !reduced && !small);
   }, []);
 
   const show3d = can3d && !failed;
@@ -127,9 +99,9 @@ export function CommandDeck({ counts, halted, mode }: { counts: OrbitCounts; hal
 
       {show3d ? (
         <div className="absolute inset-0 z-[5] transition-opacity duration-1000" style={{ opacity: ready ? 1 : 0 }}>
-          <DeckBoundary onError={() => setFailed(true)}>
-            <CommandDeckScene counts={counts} mode={mode} onReady={() => setReady(true)} />
-          </DeckBoundary>
+          <SceneBoundary onError={() => setFailed(true)}>
+            <CommandDeckScene counts={counts} mode={mode} onReady={handleReady} />
+          </SceneBoundary>
         </div>
       ) : null}
 
@@ -151,7 +123,7 @@ export function CommandDeck({ counts, halted, mode }: { counts: OrbitCounts; hal
         </span>
       ) : null}
 
-      {!show3d && ready === false ? (
+      {!show3d ? (
         <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 text-center font-mono text-[8px] uppercase tracking-[0.2em] text-mist-500">
           Workspace signal · {meta.label} · interactive fallback
         </p>

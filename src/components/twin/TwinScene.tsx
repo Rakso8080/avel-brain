@@ -518,7 +518,7 @@ function SceneContent({
           return <NodeMesh key={n.id} node={n} position={p} selected={selectedId === n.id} onSelect={onSelect} animate={animate} />;
         })}
       </HoloParallax>
-      <HoloFloor y={-2.72} size={84} polished glow="#4f96ff" />
+      <HoloFloor y={-2.72} size={84} glow="#4f96ff" />
       <HoloDais y={-2.66} radius={8.35} color="#6aa8ff" ticks={96} thickness={0.12} />
       {/* floor map: one anchor ring per real cluster, sitting just above the dais surface (-2.60) */}
       {clusterAnchors.map(({ type, center, color }) => (

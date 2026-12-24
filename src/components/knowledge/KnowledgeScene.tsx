@@ -470,7 +470,7 @@ function SceneContent({ docs, hoveredId, onHover, onOpen, reducedMotion }: Props
       ))}
       </HoloParallax>
 
-      <HoloFloor y={-1.18} size={44} polished glow="#3fd6c2" />
+      <HoloFloor y={-1.18} size={44} glow="#3fd6c2" />
       <HoloDais y={-1.12} radius={3.5} color="#58dccb" ticks={84} />
       <HoloParticles count={profile.low ? 150 : 240} radius={4.1} height={3.1} size={0.028} colorA="#8ff2e0" colorB="#a8a4ff" speed={0.16} seed={911} opacity={0.52} />
       <OrbitControls

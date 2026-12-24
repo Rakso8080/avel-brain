@@ -224,13 +224,12 @@ function Core({ counts, mode, low }: { counts: OrbitCounts; mode: CoreMode; low:
   );
 }
 
-function Scene({ counts, mode, onReady }: { counts: OrbitCounts; mode: CoreMode; onReady?: () => void }) {
+function Scene({ counts, mode, onReady }: { counts: OrbitCounts; mode: CoreMode; onReady: () => void }) {
   const profile = useMemo(() => sceneProfile(), []);
   const meta = CORE_MODES[mode];
   useEffect(() => {
-    onReady?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    onReady();
+  }, [onReady]);
   return (
     <>
       <fogExp2 attach="fog" args={['#03070d', 0.024]} />
@@ -272,12 +271,12 @@ function Scene({ counts, mode, onReady }: { counts: OrbitCounts; mode: CoreMode;
 
 export default function CommandDeckScene({
   counts,
-  mode = 'idle',
+  mode,
   onReady,
 }: {
   counts: OrbitCounts;
-  mode?: CoreMode;
-  onReady?: () => void;
+  mode: CoreMode;
+  onReady: () => void;
 }) {
   const profile = useMemo(() => sceneProfile(), []);
   const meta = CORE_MODES[mode];

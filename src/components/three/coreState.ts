@@ -113,7 +113,7 @@ export interface CoreRunSnapshot {
 }
 
 /** A completion only counts as a live state for this long after it finishes. */
-export const RECENT_COMPLETION_MS = 90_000;
+const RECENT_COMPLETION_MS = 90_000;
 
 /**
  * One shared selector for agent-backed core state. Command and Agent HQ both read

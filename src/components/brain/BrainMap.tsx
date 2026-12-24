@@ -1,6 +1,6 @@
 'use client';
 
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -21,6 +21,7 @@ import { relativeTime, useApi } from '@/lib/client';
 import { MEMORY_CATEGORY_COLORS, MEMORY_CATEGORY_LABELS, type MemoryCategory } from '@/lib/types';
 import { Badge, Button, Card, EmptyState, InfoNote, Skeleton } from '@/components/ui';
 import type { BrainMapLink, BrainMapNode, BrainPulse } from './DreamingBrainScene';
+import { hasWebGL, SceneBoundary } from '@/components/three/sceneGuards';
 
 const DreamingBrainScene = dynamic(() => import('./DreamingBrainScene'), {
   ssr: false,
@@ -67,35 +68,6 @@ function SceneLoading() {
       </div>
     </div>
   );
-}
-
-class SceneErrorBoundary extends Component<{ children: ReactNode; onError: () => void }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch() {
-    this.props.onError();
-  }
-  render() {
-    if (this.state.failed) return null;
-    return this.props.children;
-  }
-}
-
-let webglProbe: boolean | null = null;
-function hasWebGL(): boolean {
-  if (webglProbe !== null) return webglProbe;
-  try {
-    const c = document.createElement('canvas');
-    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null;
-    webglProbe = !!gl;
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    return webglProbe;
-  } catch {
-    webglProbe = false;
-    return false;
-  }
 }
 
 function eventTone(type: string): string {
@@ -216,9 +188,9 @@ export function BrainMap({ className, onOpenMemory }: { className?: string; onOp
           <div className="relative h-[490px] w-full sm:h-[590px]">
             <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(var(--env-a),0.12),transparent_62%)]" />
             {use3d ? (
-              <SceneErrorBoundary onError={() => setSceneFailed(true)}>
+              <SceneBoundary onError={() => setSceneFailed(true)}>
                 <DreamingBrainScene nodes={nodes} links={links} pulse={pulse} selectedKey={selectedKey} onSelect={onSelect} />
-              </SceneErrorBoundary>
+              </SceneBoundary>
             ) : (
               <BrainListFallback nodes={nodes} links={links} selectedKey={selectedKey} onSelect={onSelect} />
             )}

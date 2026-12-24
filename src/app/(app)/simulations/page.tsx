@@ -357,7 +357,7 @@ export default function SimulationsPage() {
         <div className="space-y-5">
           <Card className="ops-panel">
             <div className="mb-4 flex items-center justify-between gap-2">
-              <h2 className="inline-flex items-center gap-2 font-display text-[15px] font-semibold text-mist-50">
+              <h2 className="ops-heading inline-flex items-center gap-2 font-display text-[15px] font-semibold text-mist-50">
                 <FlaskConical size={15} className="text-azure-300" /> Assumptions
               </h2>
               {previewing ? (
@@ -456,7 +456,7 @@ export default function SimulationsPage() {
 
           {/* Save panel */}
           <Card className="ops-panel">
-            <h2 className="mb-3 font-display text-[15px] font-semibold text-mist-50">Save this simulation</h2>
+            <h2 className="ops-heading mb-3 font-display text-[15px] font-semibold text-mist-50">Save this simulation</h2>
             {saveError ? (
               <div className="mb-3">
                 <InfoNote tone="red">{saveError}</InfoNote>
@@ -494,7 +494,7 @@ export default function SimulationsPage() {
           {/* Saved list */}
           <Card className="ops-panel" padded={false}>
             <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3.5">
-              <h2 className="font-display text-[14px] font-semibold text-mist-50">Saved simulations</h2>
+              <h2 className="ops-heading font-display text-[14px] font-semibold text-mist-50">Saved simulations</h2>
               <span className="text-[11px] tabular-nums text-mist-500">{simulations.length}</span>
             </div>
             <div className="max-h-[420px] space-y-2 overflow-y-auto p-3">
@@ -612,7 +612,7 @@ export default function SimulationsPage() {
                   </p>
 
                   {/* Headline numbers — one instrument strip, not four cards */}
-                  <div className="instrument-panel grid grid-cols-2 lg:grid-cols-4">
+                  <div className="instrument-panel sim-strip grid grid-cols-2 lg:grid-cols-4">
                     {[
                       { label: 'Total revenue', value: money(scenario.totals.revenue, currency, true), tone: 'text-mist-50' },
                       { label: 'Net profit', value: money(scenario.totals.profit, currency, true), tone: scenario.totals.profit >= 0 ? 'text-emerald-300' : 'text-rose-300' },
@@ -662,7 +662,7 @@ export default function SimulationsPage() {
                   {/* Chart */}
                   <Card className="ops-panel">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="font-display text-[14px] font-semibold text-mist-50">
+                      <h2 className="ops-heading font-display text-[14px] font-semibold text-mist-50">
                         {overlayActive ? 'Scenario overlay — base, best and worst' : `${scenario.label} — monthly projection`}
                       </h2>
                       <div className="flex flex-wrap items-center gap-2">
@@ -748,7 +748,7 @@ export default function SimulationsPage() {
 
                   {/* Compare scenarios */}
                   <Card className="ops-panel">
-                    <h2 className="mb-3 font-display text-[14px] font-semibold text-mist-50">Compare scenarios</h2>
+                    <h2 className="ops-heading mb-3 font-display text-[14px] font-semibold text-mist-50">Compare scenarios</h2>
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[520px] text-right text-[12.5px]">
                         <thead>
@@ -797,7 +797,7 @@ export default function SimulationsPage() {
 
                   {results.notes?.length ? (
                     <Card className="ops-panel">
-                      <h2 className="mb-2 font-display text-[14px] font-semibold text-mist-50">Assumptions & method</h2>
+                      <h2 className="ops-heading mb-2 font-display text-[14px] font-semibold text-mist-50">Assumptions & method</h2>
                       <ul className="space-y-1.5">
                         {results.notes.map((n, i) => (
                           <li key={i} className="flex gap-2 text-[12px] leading-relaxed text-mist-400">
